@@ -10,7 +10,7 @@
 | 查不到记录，或搜索结果为空 | [搜索区域与 coverage](#reader-search-coverage) |
 | 不理解请求、响应与解释的区别 | 第 4 节操作详解与报文解读；[阅读辅助的边界](#principle-reading) |
 | 想知道图中的关系从哪里来 | 第 5 节图例与轨迹方法；[身份、类型与关系](#principle-attribution) |
-| 想比较成本、错误与分析结论 | [统计口径](#reader-usage-fields)、[诊断原理](#principle-diagnose)，再看第 6 节研究方法 |
+| 想比较成本、错误与分析结论 | [统计方法](#reader-usage-fields)、[诊断原理](#principle-diagnose)，再看第 6 节研究方法 |
 | 想理解压实、归档与删除 | [存储原理](#principle-storage) |
 | 想通过接口操作 | [实例与接口边界](#reader-api-boundaries)，具体 Agent 帮助仍由软件提供 |
 | 担心数据去了哪里 | [保存与网络操作](#reader-data-destinations) |
@@ -31,7 +31,7 @@
 | 文档策略 | 维护清单与规则并入 [开发约定](../../development/开发约定.md) | 只维护开发约定第十一节，不保留单独跳转文档 |
 | 曝光研究 | 官网职责进入正文 | 跨项目教程保留在 `local/notes/`，不随说明书生成 |
 
-当前产品源在 `docs/product/`，开发规则在 `docs/development/`，软件用法与契约在 `docs/usage/`，迁移方法在 `docs/guides/`。`tools/build/build_manual.py` 从本地源生成 `dist/manual/index.html`，HTML 不作为编辑真源。内置帮助的运行读取与打包路径已随目录迁移调整。历史取舍与复算条件留在 issue，原始录制未移动；`public/` 仅保留冻结披露断面。
+当前产品源在 `docs/product/`，开发规则在 `docs/development/`，软件用法与契约在 `docs/usage/`，迁移方法在 `docs/guides/`。`tools/build/build_manual.py` 从本地源生成 `dist/manual/index.html`，HTML 不作为可编辑的原始文件。内置帮助的运行读取与打包路径已随目录迁移调整。历史取舍与复算条件留在 issue，原始录制未移动；`public/` 仅保留冻结的披露文件快照。
 
 ## 冲突怎样处理
 

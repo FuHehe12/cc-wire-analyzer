@@ -79,7 +79,7 @@ flowchart LR
   - 子代理请求带有 `x-openai-subagent` 请求头标签，标签值标明用途（review、compact、memory_consolidation 等），这对行为分类非常有利。
   - 系统提示分层注入：基础提示走顶层 `instructions` 参数或 developer 消息，AGENTS.md 以带包裹标记的 user 消息进入历史。
 - 官方背书：仓库自带一个只转发 Responses 端点的录制代理（`codex-responses-api-proxy`），官方文档演示了把客户端指向它。「代理录制」这条路线本身被官方认可。
-- **复核订正**：本调研原将 Responses 解析器列为「待建」，遗漏了工作区自身的归档成果——`archive/codex-wire-analyzer-260807/` 是从本仓库 v0.4.9 分叉出去的 codex 流量分析器，已有基于 86 请求真实样本的 Responses 解析实现与报文解读文档。详见「本地复核」第一条。
+- **复核订正**：本调研原将 Responses 解析器列为「待建」，遗漏了工作区自身的归档成果：`archive/codex-wire-analyzer-260807/` 是从本仓库 v0.4.9 分叉出去的 codex 流量分析器，已有基于 86 请求真实样本的 Responses 解析实现与报文解读文档。详见「本地复核」第一条。
 
 ### opencode v2
 
@@ -87,7 +87,7 @@ flowchart LR
 - wire 协议：按 provider 而定，同一工具下多种并存。模型目录里有 222 个 provider：大多数走 Chat Completions API（含智谱编码套餐、DeepSeek、OpenRouter 等），少数走 Responses API、Anthropic Messages API、Gemini 或 Bedrock Converse。
 - 版本过渡期注意：v2 正在从 Vercel AI SDK 迁移到自研 LLM 层，新旧两套配置键在当前版本并存；旧写法在 v2.0.8 上仍正常工作，新写法的完整行为未逐项验证。
 - base URL 覆盖：`opencode.json` 的 `provider.<id>.options.baseURL` 是官方一等能力，源码注释明确支持「经代理或网关路由」的场景。OAuth 模式只影响 token 获取，模型请求端点仍可被覆盖。
-- **本机注意（260919 复核）**：本机的 `opencode.json` 由 cc-switch 管理，会被程序化改写、快照写回旧值。手工改的 baseURL 可能在下次切换时被吃掉，且失败是静默的——实测前要确认这一条，否则会误判成「覆盖不生效」。
+- **本机注意（260919 复核）**：本机的 `opencode.json` 由 cc-switch 管理，会被程序化改写、快照写回旧值。手工改的 baseURL 可能在下次切换时被吃掉，且失败时不报错。实测前要确认这一条，否则会误判成「覆盖不生效」。
 - harness 行为：
   - 标题生成存在，且 wire 特征极易识别：system 为空、不带工具、首条消息是固定的「Generate a title for this conversation」句式。
   - 上下文压缩存在，使用固定的结构化模板（目标、细节、工作状态等小节），是主对话之外的独立请求。
@@ -117,7 +117,7 @@ flowchart LR
 - 身份：earendil-works 组织（负责人 Mario Zechner，libGDX 作者）的开源极简编码 agent，源码在 github.com/earendil-works/pi，TypeScript 项目。核对时本机版本为 0.84.1。
 - wire 协议：经 pi-ai 统一抽象层支持十种 api 类型，覆盖 Anthropic Messages、Chat Completions、Responses、Gemini、Bedrock 等。
 - base URL 覆盖：`~/.pi/agent/models.json` 的 `providers.<id>.baseUrl` 是官方一等能力，官方文档的示例场景就是「把现有 provider 经代理重定向」。OAuth 订阅模式同样走覆盖后的地址。
-- 关键发现：pi 在使用 Claude 订阅 OAuth 鉴权时会在 wire 上伪装成 Claude Code——使用同一个 OAuth client id、同样的 `anthropic-beta` 请求头，并把工具名改写成 Claude Code 的大小写规范。这部分流量用现有的 Anthropic Messages 解析器很可能直接可解析。
+- 关键发现：pi 在使用 Claude 订阅 OAuth 鉴权时会在 wire 上伪装成 Claude Code：使用同一个 OAuth client id、同样的 `anthropic-beta` 请求头，并把工具名改写成 Claude Code 的大小写规范。这部分流量用现有的 Anthropic Messages 解析器很可能直接可解析。
 - **来源边界（260919 修订）**：共享或仿照 Claude Code 的报文特征，会降低来源推断的可信度；静态材料不足以证明所有实例在 wire 上不可区分。若仍按 Claude Code 专属规则解释混合数据，存在误归因风险，但这不妨碍按实际报文协议分析通信；未知客户端来源应保留未知，见「本地复核」第五条。
 - WebSocket 与压缩障碍：pi 在使用 Codex 订阅时默认先尝试 WebSocket，SSE 回退路径的请求体是 zstd 压缩。源码里有强制 SSE 的配置项，但未实测。
 - OAuth 刷新流量钩不住：授权与刷新 token 的端点是源码常量，不受 base URL 覆盖影响；这只影响刷新请求的录制，不影响模型请求。
