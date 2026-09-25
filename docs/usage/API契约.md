@@ -301,8 +301,7 @@ data: {...}
 
 ### `GET /api/actions?date=YYYY-MM-DD&lane=…&since=0` — 上下文账本（外环观测者用）
 
-把一条录制流还原成**外环观测者**能直接读的对话全文。外环观测者 = 另开一个独立的 AI，
-跟踪被观测 agent 做了什么、在做什么、接下来要做什么。
+把一条录制流还原成**外环观测者**能直接读的对话全文，这份逐请求去重累积出来的全文就是标题里的「上下文账本」（context ledger，逐请求累积的上下文清单）。外环观测者 = 另开一个独立的 AI，跟踪被观测 agent 做了什么、在做什么、接下来要做什么。「外环／内环」对应业界的 outer loop / inner loop：内环是被观测 agent 自己的执行循环，外环是围绕它另开的观测循环。
 
 **为什么另开一个端点**（260908 实测，样本 `2026-09-06` 的 54 步主线）：
 
@@ -416,7 +415,16 @@ wire 上的真实次序，中间只隔一个步头，不为了好看把答复挪
 
 `lane` 是分类器现算的（索引里没有），本端点走 `/api/dag` 那份缓存取，同一天不重算。
 
-`include_aux=true|false` 默认 true；false 过滤辅助安全检查，保留子代理。非法值返回400 bad_include_aux，响应回显布尔值。`next` 统一使用 date/source 原始索引位置（筛选及去重前），不是 total 或去重计数；空增量 done:true 保持 next，不重新读历史。每步标题标注真实“泳道=ID”。session 范围推荐 view=dialog&include_aux=false，日期/来源/筛选范围变化须分别维护读取进度。
+`include_aux` 与续读的规则：
+
+- `include_aux=true|false` 默认 true。
+- 给 `false` 时过滤辅助安全检查，保留子代理。
+- 非法值返回 400 `bad_include_aux`，响应回显布尔值。
+- `next` 统一使用 date/source 原始索引位置（筛选及去重前），不是 total 或去重计数。
+- 空增量 `done:true` 时保持 `next` 不变，不重新读历史。
+- 每步标题标注真实“泳道=ID”。
+- session 范围推荐 `view=dialog&include_aux=false`。
+- 日期、来源、筛选范围变化时须分别维护读取进度。
 
 ### `GET|POST /api/observations` — 外环观测状态（一个路径两个方法）
 
