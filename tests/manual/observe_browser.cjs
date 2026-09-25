@@ -10,7 +10,7 @@ const {chromium}=require('playwright');
 const base=process.env.CCWA_TEST_URL || 'http://127.0.0.1:53908';
 const oid=process.env.CCWA_OBSERVATION_ID;
 if(!oid || !['127.0.0.1','localhost'].includes(new URL(base).hostname)) throw Error('Set CCWA_OBSERVATION_ID and a loopback CCWA_TEST_URL');
-const out=process.env.CCWA_QA_OUTPUT || 'local/artifacts/observe-review/browser-qa';fs.mkdirSync(out,{recursive:true});
+const out=process.env.CCWA_QA_OUTPUT || 'build/observe-qa';fs.mkdirSync(out,{recursive:true});
 (async()=>{
  const browser=await chromium.launch({channel:process.env.CCWA_BROWSER || 'msedge',headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];

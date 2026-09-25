@@ -42,7 +42,8 @@ def audit() -> dict:
                 'tools/build/build_manual.py', 'tools/checks/doc_audit.py']
     errors.extend(f'Required current file missing: {name}' for name in required if not (ROOT / name).is_file())
     # public/ 是重构前的旧披露快照，260925 整个删除（issue 260925_public清空与界面导览挪位）。
-    retired = ['public', 'docs/reference', 'docs/product-manual.html', 'handbook', 'research',
+    # local/ 是旧的临时目录，260925 删除并由 tmp/ 取代（issue 260925_local清理与定位）。
+    retired = ['public', 'local', 'docs/reference', 'docs/product-manual.html', 'handbook', 'research',
                'qa', 'README.zh.md', 'README.ja.md', '.github/workflows/pages.yml']
     errors.extend(f'Retired maintenance path still exists: {name}' for name in retired if (ROOT / name).exists())
     errors.extend(f'Test still mixed into runtime source: {p.name}' for p in (ROOT / 'src').glob('*selftest.py'))

@@ -67,7 +67,7 @@ except Exception:
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC, DOCS = ROOT / "src", ROOT / "docs"
-# 当前规范按职责分类；local/ 与 issues/ 是过程资料，不作为当前规范。
+# 当前规范按职责分类；issues/ 是过程资料，不作为当前规范。
 DEVELOPMENT = DOCS / "development"
 USAGE = DOCS / "usage"
 GUIDE = DEVELOPMENT / "开发约定.md"

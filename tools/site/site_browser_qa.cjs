@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 const root = path.resolve(__dirname, '..', '..');
-const qa = path.resolve(process.env.CCWA_SITE_QA || path.join(root, 'local', 'artifacts', 'site-qa'));
+const qa = path.resolve(process.env.CCWA_SITE_QA || path.join(root, 'build', 'site-qa'));
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.svg': 'image/svg+xml', '.ttf': 'font/ttf' };
 const widths = [1600, 2560, 390, 320];
 const sections = ['read', 'flow', 'observe', 'compare', 'reading-assistance', 'agent', 'start'];

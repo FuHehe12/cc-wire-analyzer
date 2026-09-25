@@ -4,7 +4,7 @@ const fs=require('fs'),path=require('path'),assert=require('assert');
 const {chromium}=require('playwright');
 const base=process.env.CCWA_TEST_URL,oid=process.env.CCWA_OBSERVATION_ID;
 if(!base || !oid || !['127.0.0.1','localhost'].includes(new URL(base).hostname)) throw Error('Set loopback CCWA_TEST_URL and CCWA_OBSERVATION_ID');
-const out=process.env.CCWA_QA_OUTPUT || 'local/artifacts/observe-goal-browser';fs.mkdirSync(out,{recursive:true});
+const out=process.env.CCWA_QA_OUTPUT || 'build/observe-goal-qa';fs.mkdirSync(out,{recursive:true});
 (async()=>{
  const browser=await chromium.launch({channel:process.env.CCWA_BROWSER || 'msedge',headless:true});
  const page=await browser.newPage({viewport:{width:1280,height:900}}),errors=[];

@@ -35,13 +35,12 @@ port.txt
 # 本地维护文件（工作区规范，不上传开源仓库）
 # CLAUDE.md = 给 AI 的本地维护说明；issues/ = 本地迭代记录（issue 先行）
 # .claude/ = 本地操作规程（workflows/self-audit.md 等，含本机路径与采集姿势）
-# local/ = 整理资料用的临时区，不进任何 git（包括私有账本），整理完会被清除。
 CLAUDE.md
 issues/
-local/
 .claude/
 # CLAUDE.md、issues/、.claude/ 由本机的私有账本另记版本（数据在 .git-private/.git，只在本机，不推远程）
 .git-private/
 
-# Legacy local QA output (new output goes to local/artifacts).
-.site-qa/
+# tmp/ = 手工试东西的草稿区，随时可以整个清空，不进任何 git（包括私有账本）。
+# 程序和检查生成、之后要看的输出放 build/；脚本用完就扔的中间文件用系统临时目录。
+tmp/

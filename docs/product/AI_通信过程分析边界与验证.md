@@ -121,4 +121,4 @@ CCWA 的目标是透明采集和分析模型通信，在指定的保留、脱敏
 - [OpenAI Function calling](https://developers.openai.com/api/docs/guides/function-calling)：工具调用、结果引用与流式参数。
 - [OpenAI Conversation state](https://developers.openai.com/api/docs/guides/conversation-state)：显式历史和服务端状态引用的区别。
 - 源码：`src/proxy.py` 的 `forward`、`_finalize`、`_parse_sse`；`src/capture_store.py` 的写入与索引；`src/observe_trace.py` 的 `_results`；`src/classifier.py` 的索引与未知字段检查。
-- 本地过程：issue `260919_通信过程分析独立性验证`；`local/artifacts/h1-260919/` 中的合成探针、读样输入与运行报告仅为可重跑的本地产物，不随发布分发。
+- 本地过程：issue `260919_通信过程分析独立性验证`；当时的合成探针、读样输入与运行报告是本地临时产物，已于 260925 随本地临时目录清理删除；结论、样本形状与覆盖边界以本文和该 issue 为准，需要复跑时按 issue 记录重建。
