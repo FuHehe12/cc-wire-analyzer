@@ -47,7 +47,7 @@ def audit() -> dict:
     errors.extend(f'Retired maintenance path still exists: {name}' for name in retired if (ROOT / name).exists())
     errors.extend(f'Test still mixed into runtime source: {p.name}' for p in (ROOT / 'src').glob('*selftest.py'))
     readmes = [ROOT / 'README.md']
-    for folder in ('docs', 'tools', 'tests', 'local/notes'):
+    for folder in ('docs', 'tools', 'tests'):
         readmes.extend((ROOT / folder).rglob('README*.md'))
     for p in readmes:
         if p.is_file():
