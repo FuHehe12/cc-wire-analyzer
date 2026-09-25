@@ -67,7 +67,7 @@ def sync_version_file(version: str) -> bool:
     """
     vp = ROOT / "src" / "_version.py"
     line = (f'VERSION = "{version}"'
-            '  # CI 从 tag 注入，勿手改（见 docs/development/开发约定.md「任何地方都不写死版本号」）\n')
+            '  # CI 从 tag 注入，勿手改（见 docs/3-development/开发约定.md「任何地方都不写死版本号」）\n')
     try:
         cur = vp.read_text(encoding="utf-8") if vp.exists() else ""
     except OSError:
@@ -207,7 +207,7 @@ def self_test() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="ccwa_build_"))
     vp = tmp / "_version.py"
     sync_line = ('VERSION = "0.4.11-test"'
-                 '  # CI 从 tag 注入，勿手改（见 docs/development/开发约定.md「任何地方都不写死版本号」）\n')
+                 '  # CI 从 tag 注入，勿手改（见 docs/3-development/开发约定.md「任何地方都不写死版本号」）\n')
     vp.write_text(sync_line, encoding="utf-8")
     m = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', vp.read_text(encoding="utf-8"), re.M)
     check("_version.py 格式可被正则提取", bool(m) and m.group(1) == "0.4.11-test")

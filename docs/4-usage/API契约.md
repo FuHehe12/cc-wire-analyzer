@@ -5,7 +5,7 @@
 > `tools/checks/doc_audit.py` 机器对账「代码里有的端点这里有没有」。
 > 配套：[AI_USAGE.md](AI_USAGE.md)（怎么用 agent 驱动它，比本篇更新得勤）/
 > [界面导览.md](界面导览.md)（这些数据在界面上长什么样）/
-> [开发约定.md](../development/开发约定.md)（改代码时不能破什么）。
+> [开发约定.md](../3-development/开发约定.md)（改代码时不能破什么）。
 
 所有 UI 路由前缀 `/api/`（代理 catch-all 不碰这个前缀）。返回 JSON，UTF-8，
 响应头显式带 `charset=utf-8`（260909 补）。
@@ -83,7 +83,7 @@
   UI 应提示"外部接管，点重新接管收编新上游"。
 
 > **自检**：加新代理状态字段时，必须同步更新 `_proxy_state()` 函数（`src/app.py`）+ 此契约
-> + `docs/usage/AI_USAGE.md` 的 status 表 + 前端 `templates/index.html` 的 `refreshStatus()` 渲染。
+> + `docs/4-usage/AI_USAGE.md` 的 status 表 + 前端 `templates/index.html` 的 `refreshStatus()` 渲染。
 
 ### `GET /api/settings/upstream-history` — 上游配置历史
 
@@ -118,7 +118,7 @@
 - `current.recording`：代理是否正在 patch 态。前端据此决定「当前 BASE_URL」那行显示内存里的
   原上游（录制中）还是文件真值（未录制）。代理从未成功启动过时内存快照是空的。
 - `current.needs_fix`：当前 BASE_URL 是本机地址**且代理没在录制** → 中了"本机地址被固化进
-  切换工具的 profile"这个病（录制期间 cc-switch 保存 profile 所致，见 `docs/usage/AI_USAGE.md`
+  切换工具的 profile"这个病（录制期间 cc-switch 保存 profile 所致，见 `docs/4-usage/AI_USAGE.md`
   「与 cc-switch 等配置工具共存」）。代理正在录制时本机地址是正常的，此字段为 `false`。
 
 ### `POST /api/settings/upstream-restore` — 一键还原
@@ -648,7 +648,7 @@ HTTP 写入还支持 `cover_span:{first_rid,last_rid}`（放在 add_item 或 upd
 见下面「读冷藏的天会怎样」。
 
 压实做的是内容寻址去重 + 逐块 zstd，**逐字节可还原**（压实前全量比对，通过才删原文件）。
-为什么值得做、实测省下多少、随机读多快，见 [开发约定.md](../development/开发约定.md) 的「为什么要压实
+为什么值得做、实测省下多少、随机读多快，见 [开发约定.md](../3-development/开发约定.md) 的「为什么要压实
 （数字先于设计）」。那一节是这些数字的出处，别在这里抄第二份。
 
 ### `POST /api/captures/compact` — 压实（原地缩小，不删数据）
@@ -822,7 +822,7 @@ CLI 对应 `--source`。
 一起删，脱敏改无条件恒开。老 config.json 里残留该键会被忽略。
 
 > **自检**：加新配置字段必须三处都接通：`config.py::_DEFAULTS` 默认值 + 前端设置页 UI +
-> 实际消费点。任何一处断了就是新的"死配置"（[开发约定.md](../development/开发约定.md) 惯犯 bug ①）。
+> 实际消费点。任何一处断了就是新的"死配置"（[开发约定.md](../3-development/开发约定.md) 惯犯 bug ①）。
 
 ### `POST /api/config`
 
@@ -871,7 +871,7 @@ data: {"error_code": "...", "error": "..."}    // 错误时替代 done
 - 隔离头尾代码写死，设置只能改任务描述段（防注入不可被配置绕开）
 
 > **自检**：改 SSE event 格式时，必须同步改前端 `llmToolAction()`（`templates/index.html`）
-> + 此契约 + `docs/usage/AI_USAGE.md`。改隔离定界符时必须同步改 `_translate_parts` /
+> + 此契约 + `docs/4-usage/AI_USAGE.md`。改隔离定界符时必须同步改 `_translate_parts` /
 > `_explain_parts`（`src/app.py`）。
 
 ### `POST /api/translate/test` — LLM 连通测试
@@ -991,7 +991,7 @@ data: {"error_code": "...", "error": "..."}    // 错误时替代 done
    数据目录 / 录制目录 / 被接管的 settings.json / 日志路径，全部是**绝对路径**。
    动机：文档正文写的是 `~/.cc-wire-analyzer/` 与"端口从 5051 起挑"，而调用方需要的是这台机器上
    的确切值。
-2. **完整用法说明正文**：`docs/usage/AI_USAGE.md`，随产物打包（`build.spec` / `build-mac.spec` 的
+2. **完整用法说明正文**：`docs/4-usage/AI_USAGE.md`，随产物打包（`build.spec` / `build-mac.spec` 的
    `datas`），冻结态从 `_MEIPASS/docs/` 读、源码模式从仓库 `docs/` 读。
 
 **永不 500、永不空**：两条路径都取不到文件时回落到内置的最小速查（端点表 + 三条铁律），并在
@@ -1008,7 +1008,7 @@ data: {"error_code": "...", "error": "..."}    // 错误时替代 done
 ## 7. 就地更新
 
 **"点一下就换好"，不是"自动升级"**：没有定时检查、没有静默安装，每个端点都对应界面上的
-一次点击。安全边界见 [开发约定](../development/开发约定.md)「自更新只做用户点的那一步，且只认硬编码的那一个来源」（来源硬编码 / 逐跳 host 白名单 /
+一次点击。安全边界见 [开发约定](../3-development/开发约定.md)「自更新只做用户点的那一步，且只认硬编码的那一个来源」（来源硬编码 / 逐跳 host 白名单 /
 校验和有则必比、无则明说 / 半成品先落 `.part`）。
 
 ### `GET /api/update/check` — 查最新 release
@@ -1758,7 +1758,7 @@ GET /api/ai-guide?format=html                            → 排好版的说明�
 数组元素同构且并集列数 ≤ 40 时渲染成可横向滚动的表格；超过则退回列表并在页面上写明原因
 （**任何情况下都不砍列**）。长字符串折叠，但一律带「展开全文（N 字符）」。
 
-不变量与理由见 [开发约定](../development/开发约定.md)「浏览面只呈现，不改变」；自测 `tests/view_selftest.py`。
+不变量与理由见 [开发约定](../3-development/开发约定.md)「浏览面只呈现，不改变」；自测 `tests/view_selftest.py`。
 
 ---
 
@@ -1774,9 +1774,9 @@ GET /api/ai-guide?format=html                            → 排好版的说明�
   - 主线泳道：`s-<md5(session_id)[:8]>`（session_id 来自 `X-Claude-Code-Session-Id` 头，回落 `metadata.user_id` 内 session_id）
   - 子代理泳道：`agent-<md5(派生者id + 派生prompt前200字)[:8]>`（对齐命中时）或 `agent-<agent_fp>`（对齐未命中回落，agent_fp = system block[2] md5 短码）
   - 辅助调用：`aux`（所有会话的 title/security/count_tokens/compact/quota_probe/hook_eval/notify_eval/self_prompt/other 合一列）
-- **kind 枚举**（唯一出处 `src/classifier.py` 的 `KIND_ORDER`）：`main` / `subagent` / `title` / `compact` / `security` / `count_tokens` / `quota_probe` / `hook_eval` / `notify_eval` / `self_prompt` / `other`。`quota_probe`（CC 配额嗅探：`user="quota"`+maxtok=1）与 `hook_eval`（StopConditions hook 评估）260802 前落 `other`、`notify_eval`（走开通知的状态判定：无工具 + system 含 `whether to notify the user`）260902 前落 `other`，现均固化；`self_prompt`（CC 自己发起的一整轮：建议补全 / 离开回顾 / 内部检索派发）260902 前判 `main`，现按 CC 自己的记录改判辅助（那三族在 jsonl 里没有 `promptId`）；其余未知形状仍落 `other`。完整语义见 [架构总览.md](../development/架构总览.md) "2.1 分类与 DAG"。
+- **kind 枚举**（唯一出处 `src/classifier.py` 的 `KIND_ORDER`）：`main` / `subagent` / `title` / `compact` / `security` / `count_tokens` / `quota_probe` / `hook_eval` / `notify_eval` / `self_prompt` / `other`。`quota_probe`（CC 配额嗅探：`user="quota"`+maxtok=1）与 `hook_eval`（StopConditions hook 评估）260802 前落 `other`、`notify_eval`（走开通知的状态判定：无工具 + system 含 `whether to notify the user`）260902 前落 `other`，现均固化；`self_prompt`（CC 自己发起的一整轮：建议补全 / 离开回顾 / 内部检索派发）260902 前判 `main`，现按 CC 自己的记录改判辅助（那三族在 jsonl 里没有 `promptId`）；其余未知形状仍落 `other`。完整语义见 [架构总览.md](../2-design/架构总览.md) "2.1 分类与 DAG"。
 - **err_kind 枚举**（唯一出处 `src/proxy.py` 错误分类段）：`connect` / `timeout` / `http_error` / `upstream_4xx` / `upstream_5xx` / `stream_error`（HTTP 200 但 SSE 流内报错，260731 补）。
-- **harness 声明面字段**（索引项，`IDX_SCHEMA=6` 起）：`beta`（`anthropic-beta` 拆成的特性数组，即 CC 声明启用了哪些协议扩展）/ `agent_id`（`x-claude-code-agent-id`，CC 给的子代理实例 ID）/ `ctx_mgmt` / `diagnostics` / `stop_seqs_n` / `thinking_budget`。这些是**发现录制盲区的信号源**，不是判别位。子代理判别仍以 system block[0] 计费头的 `cc_is_subagent` 为准（见 [开发约定.md](../development/开发约定.md) 子代理判别定案）。
+- **harness 声明面字段**（索引项，`IDX_SCHEMA=6` 起）：`beta`（`anthropic-beta` 拆成的特性数组，即 CC 声明启用了哪些协议扩展）/ `agent_id`（`x-claude-code-agent-id`，CC 给的子代理实例 ID）/ `ctx_mgmt` / `diagnostics` / `stop_seqs_n` / `thinking_budget`。这些是**发现录制盲区的信号源**，不是判别位。子代理判别仍以 system block[0] 计费头的 `cc_is_subagent` 为准（见 [开发约定.md](../3-development/开发约定.md) 子代理判别定案）。
 - **大字段**：`request.body` / `response.content_blocks` 可能很大（MB 级），详情接口一次性返回；前端用虚拟滚动/折叠渲染。
 - **错误透传**：上游 4xx/5xx 也要录（response 存原文 snippet），原样返回给 CC，不破坏 CC 错误处理。
 - **路径前缀**：UI 所有路由必须 `/api/` 开头，否则会被代理 catch-all 当成上游流量转发。
@@ -1786,6 +1786,6 @@ GET /api/ai-guide?format=html                            → 排好版的说明�
 - **`format=html` 是保留 query 参数**：任何 GET 端点都不该把 `format` 用作业务参数，否则会
   与浏览面的渲染开关撞车。现有端点均未使用。
 
-**本文档维护**：按[开发约定](../development/开发约定.md#十一改动流程issue-先行)「文档维护：一个事实只在一处定义」的 SSOT（唯一出处）原则：枚举的唯一出处在各模块
+**本文档维护**：按[开发约定](../3-development/开发约定.md#十一改动流程issue-先行)「文档维护：一个事实只在一处定义」的 SSOT（唯一出处）原则：枚举的唯一出处在各模块
 docstring，本契约引用而不重复定义。改字段集必须 bump `IDX_SCHEMA` 并同步此契约 + AI_USAGE
 + 界面导览 + 架构总览四份文档的相关段。

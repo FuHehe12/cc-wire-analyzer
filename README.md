@@ -21,8 +21,8 @@ CC Wire Analyzer 用来查看 Claude Code 与模型服务之间实际交换的�
 
 只有需要修改或核对某个细节时，再进入对应文件：
 
-- 准备开发：读[本地工作约定](CONTRIBUTING.md)与[开发约定](docs/development/开发约定.md)；仓库根的 CLAUDE.md 是维护者本机的目录说明，不随仓库分发。
-- 让 Agent 操作已安装的软件：读 [AI_USAGE](docs/usage/AI_USAGE.md)。
+- 准备开发：读[本地工作约定](CONTRIBUTING.md)与[开发约定](docs/3-development/开发约定.md)；仓库根的 CLAUDE.md 是维护者本机的目录说明，不随仓库分发。
+- 让 Agent 操作已安装的软件：读 [AI_USAGE](docs/4-usage/AI_USAGE.md)。
 - 查看最近变化或历史演进：读[变更记录](CHANGELOG.md)和[变更历史](CHANGELOG-history.md)。
 - 查正文放在哪里：读[文档导航](docs/README.md)。
 

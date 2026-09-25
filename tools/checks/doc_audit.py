@@ -10,10 +10,10 @@
 第一个有意不公开的内部端点就会卡住发版，接着有人会加 `|| true`，闸门永久失效。
 
 这一步是它从"报告"变成"门"的关键：一个永远 exit 0 的检查靠人记得跑、记得看，而
-`docs/development/开发约定.md`「机器门禁与人工核对」自己的判据就是**需要人工定期同步的药方自己就是下一处腐化**。
+`docs/3-development/开发约定.md`「机器门禁与人工核对」自己的判据就是**需要人工定期同步的药方自己就是下一处腐化**。
 `.github/workflows/release.yml` 在 PyInstaller 之前跑它，fail-fast。
 
-为什么存在（旧文档策略里挂了很久的"待实现"，现行规则见 `docs/development/开发约定.md`「机器门禁与人工核对」）：
+为什么存在（旧文档策略里挂了很久的"待实现"，现行规则见 `docs/3-development/开发约定.md`「机器门禁与人工核对」）：
 那份策略自己给出的判据是——**给腐化开的药方如果需要人工定期同步，它自己就是下一处腐化**。
 文档矩阵已有 8 份、24 万字符，靠"改功能时记得回读"守不住：已经发生过的实例包括
 CONTRIBUTING 复述的开发约定失真（自测停在 2 条、不变量停在 3 条、"dev server 实时读模板"
@@ -68,10 +68,11 @@ except Exception:
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC, DOCS = ROOT / "src", ROOT / "docs"
 # 当前规范按职责分类；issues/ 是过程资料，不作为当前规范。
-DEVELOPMENT = DOCS / "development"
-USAGE = DOCS / "usage"
+DESIGN = DOCS / "2-design"
+DEVELOPMENT = DOCS / "3-development"
+USAGE = DOCS / "4-usage"
 GUIDE = DEVELOPMENT / "开发约定.md"
-REQUIRED_DOCS = [GUIDE, DEVELOPMENT / "架构总览.md"] + [
+REQUIRED_DOCS = [GUIDE, DESIGN / "架构总览.md"] + [
     USAGE / name for name in ("AI_USAGE.md", "API契约.md", "界面导览.md", "报文解读.md")]
 
 # 具名参考文档的正文下限（字符）。**防的是「文件在、正文没了」**：260906 一次文档合并把
@@ -1096,7 +1097,7 @@ def _selftest() -> int:
     # 分组覆盖软检查（260912 / issue 260911）：缺口要能被检出（否则这条检查自己就是摆设），
     # 真实架构总览必须全覆盖；段落锚点要真的解析到 §3.1 正文——锚点漂移时失效方向必须是
     # 吵（covered 为空、所有组一起报），不能静默通过。
-    _ov = _read_required(DEVELOPMENT / "架构总览.md")
+    _ov = _read_required(DESIGN / "架构总览.md")
     _ovm = re.search(r"^### 3\.1 .*?$(.*?)(?=^### )", _ov, re.M | re.S)
     ecases += [
         ("真实架构总览分组全覆盖", not audit()["uncovered_route_groups"]),

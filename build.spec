@@ -19,7 +19,7 @@ datas = [
     ('src/static', 'static'),         # vendored 前端库（marked/DOMPurify），离线 exe 必须（审计 260712 #3）
     # 给 AI 的用法说明必须随产物走：用户下载到的是单个 exe，仓库 docs/ 一份都不跟着来，
     # 而 serve 模式的消费者正是 AI。/api/ai-guide 从这里读（issue 260801）。
-    ('docs/usage/AI_USAGE.md', 'docs'),
+    ('docs/4-usage/AI_USAGE.md', 'docs'),
 ] + runtime_metadata()  # Flask/Werkzeug 的 dist-info（uv venv 下 PyInstaller 自动 hook 漏收）
 
 # pywebview 在 Windows 用 EdgeChromium（WebView2）后端

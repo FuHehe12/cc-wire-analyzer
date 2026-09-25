@@ -20,7 +20,7 @@ const root=path.resolve(__dirname,'../..'),out=path.join(root,'build/manual'),qa
  const collaborationKey='AI_三类文档与项目协作.md';
  await p.locator('#collaboration').click();
  assert.equal(await p.locator('#bookSelect').inputValue(),collaborationKey);
- assert.equal(await p.evaluate(k=>BOOK.documents[k].text,collaborationKey),fs.readFileSync(path.join(root,'docs/product/reading',collaborationKey),'utf8').replace(/\r\n/g,'\n'));
+ assert.equal(await p.evaluate(k=>BOOK.documents[k].text,collaborationKey),fs.readFileSync(path.join(root,'docs/manual/reading',collaborationKey),'utf8').replace(/\r\n/g,'\n'));
  for(const width of [1440,390,320]){
   await p.setViewportSize({width,height:960});
   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -55,7 +55,7 @@ const root=path.resolve(__dirname,'../..'),out=path.join(root,'build/manual'),qa
  const model=await p.locator('#data').textContent();
  assert(!model.includes('验收条件：'));
  assert(!/D:[\\/]|C:[\\/]Users[\\/]|AI_历史决策复核|AI_存量矛盾裁定/.test(model),'model must exclude internal paths and obsolete adjudication');
- for(const [folder,key] of [['development','开发约定.md'],['development','架构总览.md'],['usage','API契约.md'],['usage','界面导览.md'],['usage','报文解读.md']]){
+ for(const [folder,key] of [['3-development','开发约定.md'],['2-design','架构总览.md'],['4-usage','API契约.md'],['4-usage','界面导览.md'],['4-usage','报文解读.md']]){
   assert.equal(await p.evaluate(k=>BOOK.documents[k].text,key),fs.readFileSync(path.join(root,'docs',folder,key),'utf8'),key+' source parity');
  }
  assert.equal(await p.locator('a').filter({hasText:'项目官网'}).count(),0);
