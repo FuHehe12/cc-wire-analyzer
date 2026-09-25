@@ -71,5 +71,6 @@ const root=path.resolve(__dirname,'../..'),out=path.join(root,'dist/manual'),qa=
  }
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);await b.close();
  fs.writeFileSync(path.join(qa,'book-qa.json'),JSON.stringify({standalone:true,isolated,bytes:fs.statSync(file).size,manuals:9,documents:keys.length,widths:[1440,390,320],externalRequests:external,errors,checks:['single copied HTML','collaboration entry and source parity','collaboration deep link and reopen','dialog fit and focus restoration','inline scripts','all images decode','manual filter','source archive','Escape close','basis toggle','export byte equality']},null,2));
+ fs.rmSync(isolated,{recursive:true,force:true}); // 通过就删掉这次的副本；失败时留着便于排查
  console.log('PASS: standalone HTML, 9 manuals, public images and reference documents, downloads; zero external requests');
 })().catch(e=>{console.error(e);process.exit(1)});
