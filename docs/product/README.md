@@ -30,4 +30,4 @@ Agent 层面的调整与研究统一归独立项目 `ai-harness-observability-26
 
 运行 `node tests/manual/verify_manual.cjs` 验证独立 HTML、参考正文、搜索、图片、窄屏和导出。需要 Playwright；可通过当前环境的 NODE_PATH 指向已配置的 Node 模块目录，不在脚本中固定机器路径。验证结果写入 `build/manual-qa/`。
 
-公开材料仅保留在 `public/` 冻结的快照里；本构建不更新它，也不生成站点。原 V1/V2、废弃开发参考 JSON、历史裁定报告及未消费图片没有迁入。
+本构建不生成站点。原 V1/V2、废弃开发参考 JSON、历史裁定报告及未消费图片没有迁入。

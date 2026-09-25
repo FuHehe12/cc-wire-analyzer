@@ -67,7 +67,7 @@ except Exception:
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC, DOCS = ROOT / "src", ROOT / "docs"
-# 当前规范按职责分类；public/ 是冻结披露，local/ 与 issues/ 是过程资料，均不作为当前规范。
+# 当前规范按职责分类；local/ 与 issues/ 是过程资料，不作为当前规范。
 DEVELOPMENT = DOCS / "development"
 USAGE = DOCS / "usage"
 GUIDE = DEVELOPMENT / "开发约定.md"
@@ -646,7 +646,7 @@ def _check_guide_refs(texts: dict[str, str], names: set[str]) -> list[str]:
 
 
 def _guide_ref_errors() -> list[str]:
-    """扫仓库里会被人或 AI 读到的代码与文档。`public/` 冻结不改、生成物不是正文、
+    """扫仓库里会被人或 AI 读到的代码与文档。生成物不是正文、
     开发约定自己内部用「」引标题不带前缀、本脚本里有正则字面量，这几处不扫。"""
     names = _guide_heading_names(_read_required(GUIDE))
     files = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "CLAUDE.md"]

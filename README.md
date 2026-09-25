@@ -32,4 +32,4 @@ CC Wire Analyzer 用来查看 Claude Code 与模型服务之间实际交换的�
 
 如果还没有生成 HTML，运行 `uv run python tools/build/build_manual.py`，再打开 `dist/manual/index.html`。HTML 可单独复制阅读；修改内容应回到源文件，重新构建。
 
-旧公开材料集中在 `public/` 保留为披露快照，分批下线中，不更新正文。软件发版不受影响，更新从本仓库的 Release 页获取。
+软件更新从本仓库的 Release 页获取。
