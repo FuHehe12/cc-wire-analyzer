@@ -10,10 +10,10 @@
 第一个有意不公开的内部端点就会卡住发版，接着有人会加 `|| true`，闸门永久失效。
 
 这一步是它从"报告"变成"门"的关键：一个永远 exit 0 的检查靠人记得跑、记得看，而
-`docs/development/开发约定.md` 第十一节 自己的判据就是**需要人工定期同步的药方自己就是下一处腐化**。
+`docs/development/开发约定.md`「机器门禁与人工核对」自己的判据就是**需要人工定期同步的药方自己就是下一处腐化**。
 `.github/workflows/release.yml` 在 PyInstaller 之前跑它，fail-fast。
 
-为什么存在（`docs/development/开发约定.md` 第十一节 策略五挂了很久的"待实现"）：
+为什么存在（旧文档策略里挂了很久的"待实现"，现行规则见 `docs/development/开发约定.md`「机器门禁与人工核对」）：
 那份策略自己给出的判据是——**给腐化开的药方如果需要人工定期同步，它自己就是下一处腐化**。
 文档矩阵已有 8 份、24 万字符，靠"改功能时记得回读"守不住：已经发生过的实例包括
 CONTRIBUTING 复述的开发约定失真（自测停在 2 条、不变量停在 3 条、"dev server 实时读模板"
@@ -35,6 +35,9 @@ CONTRIBUTING 复述的开发约定失真（自测停在 2 条、不变量停在 
      `RELEASE_NOTES.md` 三语齐全且自报 tag 与 CHANGELOG 里那一版一致
   10. 架构总览 §3.1 端点分组表的**组覆盖**（软，260912）：每个 `/api/<组>` 前缀在表里出现过——
       只查组、不查具体端点，所以表里的通配写法（`/api/snapshots/*`）天然兼容
+  11. 引用开发约定的写法（硬，260925）：代码注释、文档、本地 CLAUDE.md 里「开发约定」后面跟的
+      「小节标题」必须是开发约定里真实存在的标题；按节号引用（第 X 节 / § / 不变量 N）一律报错。
+      节号会随章节调整变，引用它的地方不会跟着变：260925 实查 43 处数字引用约 17 处已经指错
 
 最后一项是 v0.4.7 加的，来由与前面几项一样：三主题落地后，"新加的 token 要三套都定义"
 这条只存在于人的记忆里——实测当时就有 7 个 token 定义了从没被引用。为了让它可判定，
@@ -605,6 +608,62 @@ def _mentioned_anywhere(text: str, value: str) -> bool:
     return re.search(rf"(?<![a-z_0-9]){re.escape(value)}(?![a-z_0-9])", text) is not None
 
 
+# 第 11 项：引用开发约定的写法。两种形态都锚在「开发约定」这个词上，前面可带 `.md`、反引号、
+# markdown 链接的 `](...)`：`开发约定「X」` / `[开发约定](开发约定.md)「X」` / `开发约定.md「X」`。
+_GUIDE_REF_HEAD = r"开发约定(?:\.md)?`?(?:\]\([^)\s]*\))?[ \t]*"
+_GUIDE_REF_NAME = re.compile(_GUIDE_REF_HEAD + r"「([^」\n]{1,80})」")
+_GUIDE_REF_NUM = re.compile(_GUIDE_REF_HEAD + r"(?:的[ \t]*)?(第[一二三四五六七八九十]+节|§\s*\d|不变量\s*\d+)")
+_GUIDE_REF_EXT = {".py", ".md", ".html", ".js", ".cjs", ".css", ".yml", ".yaml", ".json"}
+
+
+def _guide_heading_names(guide_text: str) -> set[str]:
+    """开发约定里每个标题的可引用写法：去掉加粗与反引号、去掉「一、」「1. 」这类编号；
+    带尾部括注的标题（`（加解析逻辑前先读这节）`）去掉括注的短写法也算。"""
+    names = set()
+    for h in re.findall(r"^#{2,4}[ \t]+(.+?)[ \t]*$", guide_text, re.M):
+        n = _norm_guide_name(h)
+        names.add(n)
+        names.add(re.sub(r"（[^（）]*）$", "", n).strip())
+    return names
+
+
+def _norm_guide_name(s: str) -> str:
+    s = s.replace("**", "").replace("`", "").strip()
+    return re.sub(r"^(?:[一二三四五六七八九十]+、|\d+\.[ \t]*)", "", s).strip()
+
+
+def _check_guide_refs(texts: dict[str, str], names: set[str]) -> list[str]:
+    """texts: {相对路径: 正文}。返回「路径:行 → 问题」列表。拆出来是为了自测能喂假数据。"""
+    errs = []
+    for rel, text in texts.items():
+        for i, line in enumerate(text.splitlines(), 1):
+            for m in _GUIDE_REF_NUM.finditer(line):
+                errs.append(f"{rel}:{i} → 按节号引用「{m.group(1)}」，改写小节标题")
+            for m in _GUIDE_REF_NAME.finditer(line):
+                if _norm_guide_name(m.group(1)) not in names:
+                    errs.append(f"{rel}:{i} → 开发约定里没有标题「{m.group(1)}」")
+    return errs
+
+
+def _guide_ref_errors() -> list[str]:
+    """扫仓库里会被人或 AI 读到的代码与文档。`public/` 冻结不改、生成物不是正文、
+    开发约定自己内部用「」引标题不带前缀、本脚本里有正则字面量，这几处不扫。"""
+    names = _guide_heading_names(_read_required(GUIDE))
+    files = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "CLAUDE.md"]
+    for d in ("src", "tests", "tools", "docs", ".github"):
+        files += [p for p in (ROOT / d).rglob("*") if p.is_file() and p.suffix in _GUIDE_REF_EXT]
+    skip = {GUIDE.resolve(), pathlib.Path(__file__).resolve()}
+    texts = {}
+    for p in files:
+        if not p.exists() or p.resolve() in skip:
+            continue
+        parts = set(p.relative_to(ROOT).parts)
+        if parts & {"__pycache__", "vendor", "fonts"} or p.name == "_version.py":
+            continue
+        texts[p.relative_to(ROOT).as_posix()] = _read(p)
+    return _check_guide_refs(texts, names)
+
+
 def audit() -> dict:
     for path in REQUIRED_DOCS:
         _read_required(path)
@@ -613,7 +672,7 @@ def audit() -> dict:
     doc_text["app.py(_AI_GUIDE_FALLBACK)"] = _read(GUIDE_FALLBACK)
     joined = "\n".join(doc_text.values())
 
-    # 1. 端点：代码有、契约没写。**只认 API契约.md**——开发约定 第十一节 指定它是端点的
+    # 1. 端点：代码有、契约没写。**只认 API契约.md**——开发约定「文档维护：一个事实只在一处定义」指定它是端点的
     #    单一真源，"某份文档里提过"不算数（/api/grep 与 /api/stats 就是这么漏的：
     #    AI_USAGE 有、契约没有，union 式对账查不出来）。
     contract = doc_text.get("API契约.md", "")
@@ -774,10 +833,11 @@ def audit() -> dict:
         "dead_links": dead_links,
         "idx_schema_drift": schema_drift,
         "missing_selftest_files": sorted(set(missing_selftests)),
+        "guide_ref_errors": _guide_ref_errors(),
         "tokens": _theme_tokens(),
         "note": ("硬差异（ghost_routes / dead_links / duplicate_endpoint_sections / ghost_methods / "
                  "ghost_query_args / missing_paths / idx_schema_drift / "
-                 "missing_selftest_files / changelog_hard_wrapped / changelog_layout / "
+                 "missing_selftest_files / guide_ref_errors / changelog_hard_wrapped / changelog_layout / "
                  "tokens.theme_gaps / tokens.shared_leaked / "
                  "tokens.unresolved_refs）"
                  "是文档说错了，会挡发版；软差异（undocumented_*、uncovered_route_groups、dead_tokens）只是文档没写，"
@@ -806,6 +866,8 @@ def _rows(r: dict) -> tuple[list, list]:
             ("IDX_SCHEMA 数值不一致", [f"{x['doc']} 写 {x['says']}，代码 {x['code']}"
                                        for x in r["idx_schema_drift"]]),
             ("自测清单里不存在的文件", r["missing_selftest_files"]),
+            # 归硬类：指错的引用会把读者带到一节不相干的内容上，照着做就会做错。
+            ("指错或按节号写的开发约定引用", r.get("guide_ref_errors", [])),
             ("某套外观缺取值的 token（会变成隐形字）", [f"{g['theme']} 缺 {', '.join(g['missing'])}"
                                                         for g in tk["theme_gaps"]]),
             ("共用块与深色块重复定义的 token", tk["shared_leaked"]),
@@ -956,6 +1018,21 @@ def _selftest() -> int:
         ("未登记子命令不挡", n_hard(undocumented_cli=["secret"]) == 0),
         ("死 token 不挡",
          n_hard(tokens={**base["tokens"], "dead_tokens": ["--unused"]}) == 0),
+        ("指错的开发约定引用挡", n_hard(guide_ref_errors=["x.py:1 → 开发约定里没有标题「乙」"]) == 1),
+    ]
+    # 第 11 项：拿真开发约定的标题喂三种写法，确认合法的放行、写错的和按节号的都报。
+    _gn = _guide_heading_names(_read_required(GUIDE))
+    _gr = _check_guide_refs({
+        "ok.py": "见开发约定「测危险路径不许动真配置」；[开发约定](x.md)「一、安全不变量（绝不破坏）」；"
+                 "开发约定.md「harness 事实的权威来源」；开发约定「1. 代理路径只改 `ANTHROPIC_BASE_URL` 一个字段」",
+        "bad.py": "见开发约定「根本没有这一节」",
+        "num.md": "见开发约定第五节；[开发约定.md](x.md) 不变量 10；开发约定.md §2.5",
+    }, _gn)
+    cases += [
+        ("合法的小节标题引用放行", not [e for e in _gr if e.startswith("ok.py")]),
+        ("不存在的标题能检出", sum(e.startswith("bad.py") for e in _gr) == 1),
+        ("三种节号引用都能检出", sum(e.startswith("num.md") for e in _gr) == 3),
+        ("真实仓库零错误引用", _guide_ref_errors() == []),
     ]
     for name, passed in cases:
         print("[闸门分类]", ("PASS " if passed else "FAIL ") + name)

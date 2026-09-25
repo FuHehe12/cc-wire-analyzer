@@ -30,7 +30,7 @@ except Exception:
     pass
 
 # **两个都要隔离**：只隔离 CCWA_HOME 会让 settings 那一半仍指向用户真配置
-# （见开发约定第五节）。本自测会写录制、会删录制，绝不能碰到真目录。
+# （见开发约定「测危险路径不许动真配置」）。本自测会写录制、会删录制，绝不能碰到真目录。
 _HOME = Path(tempfile.mkdtemp(prefix="ccwa_rollhome_"))
 os.environ["CCWA_HOME"] = str(_HOME)
 os.environ["CCWA_CLAUDE_SETTINGS"] = str(_HOME / "fake_settings.json")

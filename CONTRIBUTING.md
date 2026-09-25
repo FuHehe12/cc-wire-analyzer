@@ -10,6 +10,6 @@
 - 文档检查：`uv run python tools/checks/doc_audit.py`；具体测试与前端检查见[开发约定的验证章节](docs/development/开发约定.md#八验证改完必须跑什么)。
 - 目录与冻结披露文件检查：`uv run python tools/checks/workspace_audit.py`；验证 `public` 原始文件哈希及本地入口边界。
 
-改动前写 issue，按任务读取[开发约定](docs/development/开发约定.md)相关章节。新功能、字段、用法和约束同步到唯一正文；验证记录回填 issue。机械检查不能代替真实界面和语义核对，平台未实测应明确记录。
+改动前写 issue，读[开发约定](docs/development/开发约定.md)「一、安全不变量（绝不破坏）」和与任务相关的章节。新功能、字段、用法和约束同步到唯一正文；验证记录回填 issue。机械检查不能代替真实界面和语义核对，平台未实测应明确记录。
 
-`public/` 已冻结，不修改里面的旧披露文件。发版流程已于 260908 恢复：本地迭代验证通过后可以推送、打 `v*` tag 触发 CI 构建并发布 Release，步骤见[开发约定第十二节](docs/development/开发约定.md)。不改动原始录制，不覆盖其他 agent 的未提交成果。
+`public/` 已冻结，不修改里面的旧披露文件。发版按[开发约定](docs/development/开发约定.md)「发版步骤」一张表走。不改动原始录制，不覆盖其他 agent 的未提交成果。

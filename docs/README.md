@@ -14,6 +14,6 @@
 
 Markdown 和产品源文件可编辑；`uv run python tools/build/build_manual.py` 将它们生成一本本地说明书，结果在 `dist/manual/index.html`。HTML 是阅读产物，不是另一份可编辑的原始文件。
 
-`AI_USAGE.md` 随软件打包，必须在没有源码仓库时也足以完成操作；必要重复保留。维护规则见[开发约定第十一节](development/开发约定.md#十一改动流程issue-先行)。
+`AI_USAGE.md` 随软件打包，必须在没有源码仓库时也足以完成操作；必要重复保留。维护规则见[开发约定](development/开发约定.md#十一改动流程issue-先行)「文档维护：一个事实只在一处定义」。
 
 历史依据与验收在 `issues/`，本地笔记在 `local/notes/`。`public/` 是冻结的旧披露文件快照，本阶段不往里写回，也不同步。

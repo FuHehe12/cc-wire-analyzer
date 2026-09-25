@@ -28,7 +28,7 @@
 | API 契约 | 使用路径进入正文；[完整 API 契约](../../usage/API契约.md) 收入开发参考，保留全部字段与错误规格 | 正文在 `docs/usage/API契约.md` 维护，检查工具直接读取 Markdown 规范 |
 | 软件内置 AI_USAGE | 本书只说明其入口和作用 | 正文在 `docs/usage/AI_USAGE.md`；运行读取与打包路径同步到此处，帮助保持离线自足 |
 | 官网、三语 README | 产品问题、入门步骤、隐私与数据去向 | 披露材料冻结在 `public/`，当前不回写、不发布、不建立同步 |
-| 文档策略 | 维护清单与规则并入 [开发约定](../../development/开发约定.md) | 只维护开发约定第十一节，不保留单独跳转文档 |
+| 文档策略 | 维护清单与规则并入 [开发约定](../../development/开发约定.md) | 只维护开发约定「文档维护：一个事实只在一处定义」，不保留单独跳转文档 |
 | 曝光研究 | 官网职责进入正文 | 跨项目教程保留在 `local/notes/`，不随说明书生成 |
 
 当前产品源在 `docs/product/`，开发规则在 `docs/development/`，软件用法与契约在 `docs/usage/`，迁移方法在 `docs/guides/`。`tools/build/build_manual.py` 从本地源生成 `dist/manual/index.html`，HTML 不作为可编辑的原始文件。内置帮助的运行读取与打包路径已随目录迁移调整。历史取舍与复算条件留在 issue，原始录制未移动；`public/` 仅保留冻结的披露文件快照。

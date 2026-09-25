@@ -35,7 +35,7 @@ except Exception:
     pass
 
 TMP = Path(tempfile.mkdtemp(prefix="ccwa_upd_"))
-# 两个变量是一对（开发约定第五节）：只隔离 CCWA_HOME，settings 那一半仍会指向用户真配置。
+# 两个变量是一对（开发约定「测危险路径不许动真配置」）：只隔离 CCWA_HOME，settings 那一半仍会指向用户真配置。
 os.environ["CCWA_HOME"] = str(TMP)
 os.environ["CCWA_CLAUDE_SETTINGS"] = str(TMP / "fake_settings.json")
 

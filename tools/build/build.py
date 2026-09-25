@@ -12,7 +12,7 @@
 还是光秃秃的 `cc-wire-analyzer.exe`。两份逻辑（CI 的 bash + 本地的手敲 mv）
 必然分叉——这个脚本把它们收口到一处。
 
-**版本真源仍是 git tag**（开发约定第九节）。本脚本绝不写死任何真实版本号，
+**版本真源仍是 git tag**（开发约定「任何地方都不写死版本号」）。本脚本绝不写死任何真实版本号，
 只是把"从 tag 取版本"这件事在本地也能做。
 """
 from __future__ import annotations
@@ -67,7 +67,7 @@ def sync_version_file(version: str) -> bool:
     """
     vp = ROOT / "src" / "_version.py"
     line = (f'VERSION = "{version}"'
-            '  # CI 从 tag 注入，勿手改（见 docs/development/开发约定.md 第九节）\n')
+            '  # CI 从 tag 注入，勿手改（见 docs/development/开发约定.md「任何地方都不写死版本号」）\n')
     try:
         cur = vp.read_text(encoding="utf-8") if vp.exists() else ""
     except OSError:
@@ -207,7 +207,7 @@ def self_test() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="ccwa_build_"))
     vp = tmp / "_version.py"
     sync_line = ('VERSION = "0.4.11-test"'
-                 '  # CI 从 tag 注入，勿手改（见 docs/development/开发约定.md 第九节）\n')
+                 '  # CI 从 tag 注入，勿手改（见 docs/development/开发约定.md「任何地方都不写死版本号」）\n')
     vp.write_text(sync_line, encoding="utf-8")
     m = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', vp.read_text(encoding="utf-8"), re.M)
     check("_version.py 格式可被正则提取", bool(m) and m.group(1) == "0.4.11-test")

@@ -2,7 +2,7 @@
 
 跑法：`uv run python tests/observe_selftest.py`
 
-**走临时目录**（`CCWA_HOME` 指到 tmp），不碰真实数据目录——同开发约定第八节那条。
+**走临时目录**（`CCWA_HOME` 指到 tmp），不碰真实数据目录——同开发约定「测危险路径不许动真配置」那条。
 """
 
 from __future__ import annotations
