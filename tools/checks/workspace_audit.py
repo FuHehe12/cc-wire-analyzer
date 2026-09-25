@@ -43,7 +43,10 @@ def snapshot_errors(folder: Path) -> list[str]:
 
 def readme_errors(path: Path) -> list[str]:
     text = path.read_text(encoding='utf-8')
-    disclosure = re.compile(r'https?://(?:fuhehe12\.github\.io|github\.com/fuhe(?:he)?12/cc-wire-analyzer)', re.I)
+    # 260925：本仓库的 github.com 链接解禁（发版已恢复，README 的 Releases 入口是正版引导，
+    # issue 260925_语义偏差裁决与修正）；继续禁的只剩旧披露站 fuhehe12.github.io——
+    # 那是冻结期的临时公开面，README 不该再往那里引。
+    disclosure = re.compile(r'https?://fuhehe12\.github\.io', re.I)
     errors = [f'Disclosure link remains in {path}' for _ in disclosure.finditer(text)]
     for href in re.findall(r'\[[^\]]*\]\(([^)]+)\)', text):
         href = href.strip('<>').split('#')[0]

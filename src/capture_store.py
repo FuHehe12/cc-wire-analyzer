@@ -1142,7 +1142,7 @@ def unknowns(date: str | None = None, exclude_session: str = "",
         if r.get("cc_version"):
             ccver_assoc[key][r["cc_version"]] += 1
 
-    for r in list_index(date, exclude_session, session):
+    for r in list_index(date, exclude_session, session, source):
         records += 1
         u = r.get("unknowns") or {}
         # degraded 是本工具自己的降级标记，不算"协议未知"——分开计数，否则
@@ -1509,7 +1509,8 @@ def enforce_retention(days: int) -> list[str]:
 #
 # 三个动作的边界（命名先划清，否则 UI 上会打架，snapshot_store 头部那份声明同步过）：
 #   compact_date()      原地压实成 pack，**不删任何东西**，读取侧透明——纯瘦身
-#   archive_date()      打成可搬运的单文件 .ccwa，默认**归档后删原录制**——清理动作
+#   archive_date()      打成可搬运的单文件 .ccwa，**默认保留**原录制；`keep=False` 才删
+#                       （clear 端点与 clear 命令显式传 False，保住「归档后清除」语义）
 #   enforce_retention() 按天数自动删——唯一会自动删数据的动作
 #   snapshot_*          用户显式保存的拷贝——永不自动清理
 #
@@ -1951,10 +1952,12 @@ def uncompact_date(date: str, source: str = "") -> dict:
             "bytes": day.jsonl.stat().st_size}
 
 
-def archive_date(date: str, source: str = "", label: str = "", keep: bool = False) -> dict:
-    """归档某天成单文件 `.ccwa`（可拷到另一台机器导入）。默认归档后删原录制（清理语义）。
+def archive_date(date: str, source: str = "", label: str = "", keep: bool = True) -> dict:
+    """归档某天成单文件 `.ccwa`（可拷到另一台机器导入）。默认归档后**保留**原录制。
 
-    `keep=True` 只导出不删——跨机排查时源机器往往还要继续用自己的录制。
+    `keep=False` 才在归档后删原录制（清理语义）。界面与 CLI 入口都显式传参，
+    这里的默认值只保护「按文档直接调函数」的调用方——归档语义先于删除语义（260925 裁决，
+    与快照层 snapshot_store 的声明一致）。
     今天也能归档（此前的 archive_date 就支持"清除到目前为止"），走的是先压实到临时目录
     再打包的路子，**不动正在录的那个文件**。
     """

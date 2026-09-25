@@ -622,7 +622,8 @@ def level1(record: dict, budget: int = L1_BUDGET) -> dict:
 
     rows = [base_row(s) for s in steps]
     skeleton: dict = {"availability": av, "steps": rows}
-    if av["tier"] == "B":
+    if av["tier"] != "A":
+        # 与 level0 同判：B（没开思考）和 C（思考被加密）都附行为链，说明书写的就是两种都附。
         skeleton["behavior"] = behavior_chain(record)
 
     # 骨架本身就超预算（步数极多）→ 先砍步数。留给摘录的比例只取两成：

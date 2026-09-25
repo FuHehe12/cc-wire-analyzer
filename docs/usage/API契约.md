@@ -722,7 +722,8 @@ HTTP 写入还支持 `cover_span:{first_rid,last_rid}`（放在 add_item 或 upd
 `cold_dates` 里；请求的就是冷藏那天时，响应带 `"cold": true` 且 `items` 为空。
 
 其余按日期读录制的端点（`/api/grep`、`/api/stats`、`/api/unknowns`、`/api/dag`、`/api/actions`、
-`/api/observations/trace`）返回 **409** `{"error":"cold","detail":"…","date":…}`。
+`/api/observations/trace`、`/api/diagnose/errors`，以及带 `date` 的 `/api/captures/<id>` 单条详情）
+返回 **409** `{"error":"cold","detail":"…","date":…}`。
 
 **为什么不回空**：回一个空结果等于说"那天什么都没录到"，分析 Agent 会据此下结论。
 收到 409 就先 `POST /api/captures/thaw`，再重试原请求。
@@ -1143,7 +1144,7 @@ settings.json）。macOS 认得出 `.app` 布局时与 Windows 相同（就地�
 
 ### `GET /api/diagnose/errors?date=YYYY-MM-DD&limit=20` — 失败聚合
 
-**查询参数**：`date`（可选，默认今天）、`limit`（默认 20，最大 200）
+**查询参数**：`date`（可选，默认今天）、`limit`（默认 20，最大 200）、`source`（可选，看导入来源；260925 起生效）
 
 **响应** `200`：
 ```json

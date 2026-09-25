@@ -103,7 +103,20 @@ def _serve() -> None:
     try:   # 自动 patch（serve 的目的就是录制，一步到位）。**与 GUI 的 /api/proxy/start 调同一个
            # 函数**——260807 之前这里是抄过去的三行，新增的上游历史采集只加进了路由那份，
            # serve 模式的历史于是永远是空的。声称"同一套逻辑"就得真的是同一个函数。
-        flask_app.begin_recording(port)
+        # 260925（W04）：patch 前先跑体检，和 GUI 入口同一道闸。有 error 级问题就只起服务
+        # 不录制（错误配置上开代理会把病搅得更难查），状态如实显示 running=false，
+        # agent 可 GET /api/doctor 看细节、修好后再 POST /api/proxy/start。serve 没有
+        # force 逃生门：人不在场，规则按只读体检的既定结论走，误报的代价只是不自动录。
+        import doctor
+        health = doctor.check(port)
+        if health["ok"]:
+            flask_app.begin_recording(port)
+        else:
+            errs = [i.get("code") for i in health.get("issues", [])
+                    if i.get("severity") == "error"]
+            logging.getLogger(__name__).warning(
+                "体检发现 error 级问题（%s），服务已起但不自动录制。"
+                "GET /api/health/config 看细节，修复后 POST /api/proxy/start 开始录制。", errs)
     except Exception as e:
         # 260807：patch 失败**不再退出**，服务照常起，只是没在录。
         #

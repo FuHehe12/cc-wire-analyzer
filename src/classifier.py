@@ -31,6 +31,10 @@ from urllib.parse import urlparse
 #   subagent: x-anthropic-billing-header: cc_version=2.1.220.a83; cc_entrypoint=sdk-cli; cc_is_subagent=true;
 SUBAGENT_BILLING_KEY = "cc_is_subagent"
 SUBAGENT_BILLING_VALUE = "true"
+# 认「派生子代理」的工具名唯一名单：时序图挂载（_task_prompts）与快照子代理挂载
+# （app.py 的 prompts 收集）都从这里取。两处各写一份名单时，dispatch_agent 只在一边被认，
+# 快照里就挂不上线（260925 对照表 W07）。加新工具名只改这里。
+SPAWN_TOOLS = ("Task", "Agent", "dispatch_agent")
 _BILLING_RE = re.compile(r"x-anthropic-billing-header:\s*([^\n]*)", re.IGNORECASE)
 # CC 注入的上下文块：子代理首条 user 也带它，派生 prompt 被推到其后（260717 预测、260725 实测证实）
 _REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
@@ -1171,7 +1175,7 @@ def _task_prompts(record: dict) -> list[str]:
     for blk in resp.get("content_blocks") or []:
         if blk.get("type") != "tool_use":
             continue
-        if blk.get("name") not in ("Task", "Agent", "dispatch_agent"):
+        if blk.get("name") not in SPAWN_TOOLS:
             continue
         p = (blk.get("input") or {}).get("prompt") or ""
         if p:

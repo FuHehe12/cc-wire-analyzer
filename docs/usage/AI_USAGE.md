@@ -31,7 +31,7 @@
 ## agent 工作流
 
 ```bash
-# 1. 启动后台服务（同时 patch settings.json + 开始录制）
+# 1. 启动后台服务（先体检；体检通过则同时 patch settings.json + 开始录制）
 cc-wire-analyzer.exe serve &          # 或：Start-Process cc-wire-analyzer.exe -ArgumentList serve
 # 2. 读它落在哪个端口
 port=$(cat ~/.cc-wire-analyzer/port.txt)
@@ -45,6 +45,10 @@ curl "127.0.0.1:$port/api/captures?date=2026-07-13"
 ```
 
 **先起 `serve`，再起要录制的会话**。已经在跑的会话可能在启动时就读了 `settings.json`。
+
+serve 启动时先跑配置体检（与界面开代理同一道闸）。体检发现 error 级问题时**只起服务不录制**：
+`/api/proxy/status` 显示 `running=false`，日志里有原因，`GET /api/health/config` 看细节；修复后
+`POST /api/proxy/start` 即开始录制。
 
 ### 停服务
 

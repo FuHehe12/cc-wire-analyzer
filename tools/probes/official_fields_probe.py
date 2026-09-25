@@ -9,24 +9,19 @@ import json, sys, collections
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+import capture_store  # noqa: E402
 
-CAP = Path.home() / ".cc-wire-analyzer" / "captures"
+# 走统一读取（iter_records）：认 CCWA_HOME，压实过的天透明。别再自己拼 captures 路径。
+# 冷藏的天不在 available_dates 里（要解冻才回来），探针看不到它们是预期行为。
 header_keys = collections.Counter()
 per_day_version = collections.defaultdict(collections.Counter)
 body_keys = collections.Counter()
 meta_keys = collections.Counter()
 total = 0
 
-for f in sorted(CAP.glob("*.jsonl")):
-    if ".idx." in f.name:
-        continue
-    day = f.name.split(".")[0]
-    for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
-        if not line.strip():
-            continue
-        try:
-            r = json.loads(line)
-        except json.JSONDecodeError:
+for day in capture_store._available_dates():
+    for r in capture_store.iter_records(day):
+        if not isinstance(r, dict):
             continue
         req = r.get("request") or {}
         hs = req.get("headers_safe") or {}

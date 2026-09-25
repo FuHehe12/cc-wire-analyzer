@@ -198,14 +198,34 @@ def _cold_housekeeper():
 _COLD_THREAD: threading.Thread | None = None
 
 
+def _retention_housekeeper():
+    """按保留天数周期清理（260925 W23）。启动那一次在 import 期（上方），这里补的是
+    「软件连开一个月不重启」的情形——此前只在启动那一刻清一次，设置页写的却是
+    「自动清理」。每 6 小时跑一次，与冷藏同周期；每次现读 config（用户改天数立即生效）。
+    结果同样进 _RETENTION_REMOVED，经 /api/about 可见。"""
+    global _RETENTION_REMOVED
+    while True:
+        try:
+            removed = capture_store.enforce_retention(
+                CFG.get_config().get("retention_days", 30))
+            if removed:
+                _RETENTION_REMOVED.extend(removed)
+                log.info("retention: purged %d day(s): %s", len(removed), removed)
+        except Exception as e:
+            log.error("retention housekeeper sweep failed: %s", e)
+        time.sleep(6 * 3600)
+
+
 def start_cold_housekeeper() -> None:
     """由**真正要长期跑下去的进程**显式启动（三个入口：desktop 的 GUI / serve，与
     `app.py` 直跑），不在 import 时起，也不挂在 `set_listen_port` 上。
 
-    与 retention / rolling 那两个不同，这一个会**搬数据**（一天从 captures 根挪进 cold/）。
+    与 rolling 那个不同，这里起的两个会**动数据**（cold 搬进 cold/，retention 按天数删）。
     `import app` 的场合不只有起服务：自测、体检、离线工具都会 import，其中有些还会为了
     拿端口号去调 `set_listen_port`。在那些场合起一个会自己动数据的线程，测到一半存储形态
     就变了（view_selftest 的「/api/storage 逐字节不变」正是这么被冻掉一天而失败的）。
+    retention 的周期线程并到这里起（260925 W23）：删数据的线程和搬数据的一样，
+    只在真要长期跑的进程里活。
     """
     global _COLD_THREAD
     if _COLD_THREAD and _COLD_THREAD.is_alive():
@@ -213,6 +233,8 @@ def start_cold_housekeeper() -> None:
     _COLD_THREAD = threading.Thread(target=_cold_housekeeper, daemon=True,
                                     name="cold-housekeeper")
     _COLD_THREAD.start()
+    threading.Thread(target=_retention_housekeeper, daemon=True,
+                     name="retention-housekeeper").start()
 
 # 上一次就地更新留下的 `<exe>.old` / `.new`：那时它们还被占用着删不掉（正在跑的就是旧文件），
 # 只能等下一次启动。删不掉也不报错——残留一个 30MB 的旧 exe 是小事，
@@ -624,15 +646,21 @@ def diagnose_errors():
         limit = max(1, min(200, int(request.args.get("limit", diagnose.DEFAULT_LIMIT))))
     except (TypeError, ValueError):
         limit = diagnose.DEFAULT_LIMIT
+    # 冷藏门（260925 W17）：不给 date 时按"今天"判，与 _cold_block 内部一致；冷藏天聚合出
+    # 零失败会被当成"没有失败"，和静默空结果同一条理由。
+    blocked = _cold_block(date, request.args.get("source", ""))
+    if blocked is not None:
+        return blocked
     try:
         # date 走 capture_store 的校验（格式 + 语义，防路径穿越）——它 raise StoreError，不返回 bool
         if date:
             capture_store._validate_date(date)
         return jsonify(diagnose.aggregate(capture_store.list_index(
             date, request.args.get("exclude_session", ""),
-            request.args.get("session", "")), limit=limit))
+            request.args.get("session", ""),
+            request.args.get("source", "")), limit=limit))
     except capture_store.StoreError as e:
-        return jsonify({"error": e.code, "detail": str(e)}), 400
+        return jsonify({"error": e.code, "detail": str(e)}), _store_status(e)
 
 
 @app.route("/api/diagnose/trends")
@@ -656,11 +684,12 @@ def diagnose_trends():
     kind = request.args.get("kind") or None
     excl = request.args.get("exclude_session", "")
     sess = request.args.get("session", "")
+    src = request.args.get("source", "")
     dates = diagnose.span_dates(span)      # 日期算法与 CLI 共用，别两边各算一份
     records_by_date = {}
     for d in dates:
         try:
-            records_by_date[d] = capture_store.list_index(d, excl, sess)
+            records_by_date[d] = capture_store.list_index(d, excl, sess, src)
         except capture_store.StoreError:
             records_by_date[d] = []   # 无录制日 / 文件缺失 → 空，曲线记 0
     return jsonify(diagnose.trends(records_by_date, model=model, kind=kind, limit=limit))
@@ -781,10 +810,22 @@ def captures_list():
             return default  # 非数字入参回退默认，避免 500（审计 260712 #10）
     limit = min(_to_int(request.args.get("limit", 200), 200), 1000)
     offset = max(_to_int(request.args.get("offset", 0), 0), 0)
-    return jsonify(capture_store.list_captures(
-        date, limit, offset,
-        request.args.get("exclude_session", ""), request.args.get("session", ""),
-        request.args.get("source", "")))
+    try:
+        return jsonify(capture_store.list_captures(
+            date, limit, offset,
+            request.args.get("exclude_session", ""), request.args.get("session", ""),
+            request.args.get("source", "")))
+    except capture_store.StoreError as e:
+        # 非法 source 等参数错此前冒成未处理 500（260925 W15 实测 ?source=../x 即 500）。
+        return jsonify({"error": e.code, "detail": str(e)}), _store_status(e)
+
+
+def _store_status(e: "capture_store.StoreError") -> int:
+    """StoreError 该回 400 还是 500（260925 W15）：code 以 `_failed` 结尾的是程序失败
+    （delete/seal/merge/archive_failed），回 500；其余（bad_date/bad_label/not_found/
+    already_packed/is_today）是调用方给错了参数或状态，回 400。此前同类错误各端点
+    各回各的，AI 按状态码判断会判错。"""
+    return 500 if e.code.endswith("_failed") else 400
 
 
 def _cold_block(date: str = "", source: str = ""):
@@ -859,15 +900,24 @@ def api_unknowns():
     blocked = _cold_block(request.args.get("date", ""), request.args.get("source", ""))
     if blocked:
         return blocked
-    return jsonify(capture_store.unknowns(request.args.get("date"),
-                                          request.args.get("exclude_session", ""),
-                                          request.args.get("session", ""),
-                                          request.args.get("source", "")))
+    try:
+        return jsonify(capture_store.unknowns(request.args.get("date"),
+                                              request.args.get("exclude_session", ""),
+                                              request.args.get("session", ""),
+                                              request.args.get("source", "")))
+    except capture_store.StoreError as e:
+        # 同 /api/captures：非法 source 此前冒成未处理 500（260925 W15）。
+        return jsonify({"error": e.code, "detail": str(e)}), _store_status(e)
 
 
 @app.route("/api/captures/<rid>")
 def capture_detail(rid):
     date = request.args.get("date") or None  # 历史日期详情要带 date（审计 260712 #4）；空串=没给
+    # 冷藏门（260925 W17）：冷藏的天 get_capture 安静返回 None → 404，会被当成"这条没了"。
+    if date:
+        blocked = _cold_block(date, request.args.get("source", ""))
+        if blocked is not None:
+            return blocked
     rec = capture_store.get_capture(rid, date, request.args.get("source", ""))
     if rec is None:
         return jsonify({"error": "not_found", "id": rid}), 404
@@ -968,7 +1018,7 @@ def actions_view():
     try:
         capture_store._validate_date(date)      # 格式 + 语义，防路径穿越（不变量 5）
     except capture_store.StoreError as e:
-        return jsonify({"error": e.code, "detail": str(e)}), 400
+        return jsonify({"error": e.code, "detail": str(e)}), _store_status(e)
 
     rows = list(enumerate(capture_store.list_index(date, "", "", src)))   # seq 在过滤前定
     dag = _dag_of(date, src)
@@ -1282,7 +1332,7 @@ def _store_call(fn, *args, **kw):
     try:
         return jsonify({"ok": True, **(fn(*args, **kw) or {})})
     except capture_store.StoreError as e:
-        return jsonify({"ok": False, "error_code": e.code, "error": str(e)}), 400
+        return jsonify({"ok": False, "error_code": e.code, "error": str(e)}), _store_status(e)
     except Exception as e:
         log.exception("存储动作失败：%s", fn.__name__)
         return jsonify({"ok": False, "error_code": "internal", "error": str(e)}), 500
@@ -1305,14 +1355,15 @@ def captures_clear():
     try:
         if mode == "archive":
             info = capture_store.archive_date(date, source=source,
-                                              label=data.get("label") or "")
+                                              label=data.get("label") or "",
+                                              keep=False)
             return jsonify({"ok": True, "removed": info["removed"],
                             "archive": {"path": info["path"], "size": info["size"],
                                         "count": info["count"]}})
         removed = capture_store.purge_date(date, source)
         return jsonify({"ok": True, "removed": removed})
     except capture_store.StoreError as e:
-        return jsonify({"ok": False, "error_code": e.code, "error": str(e)}), 500
+        return jsonify({"ok": False, "error_code": e.code, "error": str(e)}), _store_status(e)
     except Exception as e:
         return jsonify({"ok": False, "error_code": "internal", "error": str(e)}), 500
 
@@ -1377,7 +1428,7 @@ def captures_freeze():
             return jsonify({"ok": True, "frozen": [capture_store.freeze_date(date, source)],
                             "failed": []})
         except capture_store.StoreError as e:
-            return jsonify({"ok": False, "error_code": e.code, "error": str(e)}), 500
+            return jsonify({"ok": False, "error_code": e.code, "error": str(e)}), _store_status(e)
     older = data.get("older_than")
     if not isinstance(older, int) or older <= 0:
         older = (CFG.get_config().get("cold_storage") or {}).get("days") or 0
@@ -2495,6 +2546,7 @@ def _record_home(rid: str, date: str):
 def _task_prompts_by_step(rec: dict) -> dict:
     """{步号: [该步派发的 Task prompt 全文]}。步号与 steps_of 同一套（每条 assistant 消息一步）,
     两边错位就会把子代理挂到隔壁步上，所以这里不另立计数规则。"""
+    import classifier
     body = (rec.get("request") or {}).get("body") or {}
     msgs = body.get("messages") if isinstance(body, dict) else []
     out: dict = {}
@@ -2509,7 +2561,7 @@ def _task_prompts_by_step(rec: dict) -> dict:
         for b in c:
             if not (isinstance(b, dict) and b.get("type") == "tool_use"):
                 continue
-            if b.get("name") not in ("Task", "Agent"):
+            if b.get("name") not in classifier.SPAWN_TOOLS:
                 continue
             inp = b.get("input")
             pr = inp.get("prompt") if isinstance(inp, dict) else None
@@ -3279,7 +3331,12 @@ LANE_SUMMARY_CLIP = 300
 
 
 def _generate_lane_summary(agent: dict, briefs: list, lang: str) -> dict:
+    # 三段全喂（260925 W09）：现行步级简报是 title/why/got，此前只喂 title 和旧字段
+    # detail，线级结论拿不到「为什么」和「得到了什么」。detail 保留给旧格式缓存
+    # （单段/两段时代的产物，_brief_rows 归一时并进 detail）。
     rows = [{"step": b["step"], "title": b.get("title"),
+             "why": (b.get("why") or "")[:TURN_ROLLUP_DETAIL_CLIP],
+             "got": (b.get("got") or "")[:TURN_ROLLUP_DETAIL_CLIP],
              "detail": (b.get("detail") or "")[:TURN_ROLLUP_DETAIL_CLIP]} for b in briefs]
     while len(json.dumps(rows, ensure_ascii=False)) > TURN_ROLLUP_BATCH_CHARS and len(rows) > 6:
         rows = rows[::2]

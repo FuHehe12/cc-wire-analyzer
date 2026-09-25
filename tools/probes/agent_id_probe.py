@@ -10,11 +10,13 @@ import json, sys, collections
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+import capture_store  # noqa: E402
 import classifier  # noqa: E402
 
-CAP = Path.home() / ".cc-wire-analyzer" / "captures"
-idx_files = sorted(CAP.glob("*.idx.jsonl"))
-print(f"idx files: {len(idx_files)}")
+# 走统一读取：认 CCWA_HOME 隔离开关，压实过的天也透明（iter/list 自己处理 pack 形态）。
+# 冷藏的天按产品语义不算「可用」（要解冻才回来），探针看不到它们是预期行为。
+dates = capture_store._available_dates()
+print(f"days available: {len(dates)}")
 
 per_day = collections.defaultdict(lambda: [0, 0])   # day -> [subagent reqs, with agent_id]
 inst = collections.defaultdict(set)                 # 对齐泳道键 -> {agent_id,...}（"NONE"=缺失）
@@ -23,12 +25,14 @@ aid_reqs = collections.Counter()
 fp_reqs = 0
 mismatch_billing = []
 
-for f in idx_files:
-    day = f.name.split(".")[0]
-    for line in f.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        r = json.loads(line)
+for day in dates:
+    recs = capture_store.list_index(day)
+    prompts = []
+    for rr in recs:
+        if classifier.classify_idx(rr) in ("main", "subagent"):
+            for p in rr.get("task_prompts") or []:
+                prompts.append((rr.get("id"), p))
+    for r in recs:
         kind = classifier.classify_idx(r)
         if kind != "subagent":
             continue
@@ -42,12 +46,6 @@ for f in idx_files:
             per_day[day][1] += 1
         # 对齐需要全量 prompts，单日独立重放（与 build_dag 一样按天构建）
         inst_key = None
-        recs = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
-        prompts = []
-        for rr in recs:
-            if classifier.classify_idx(rr) in ("main", "subagent"):
-                for p in rr.get("task_prompts") or []:
-                    prompts.append((rr.get("id"), p))
         for mid, p in prompts:
             if mid == r.get("id"):
                 continue

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -20,6 +21,13 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+# ===== 0. 数据根隔离（必须在 import config 之前）=====
+# 只 monkeypatch 各个路径不够：app import 期的清理会扫真实 sources/，upstream_history
+# 会写真实 upstream_history.json（260925 对照表 W22）。设 CCWA_HOME 让 CONFIG_DIR 及其
+# 全部派生路径（captures/archives/sources）都指向临时目录。
+tmp = Path(tempfile.mkdtemp(prefix="ccwa_e2e_"))
+os.environ["CCWA_HOME"] = str(tmp)
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -29,8 +37,7 @@ except Exception:
 import httpx
 from flask import Flask, Response
 
-# ===== 1. 准备 fake 环境（必须在 import app 前 patch CFG）=====
-tmp = Path(tempfile.mkdtemp(prefix="ccwa_e2e_"))
+# ===== 1. 准备 fake 环境（必须在 import app 前 patch CFG；数据根已在第 0 步隔离）=====
 fake_settings = tmp / "settings.json"
 fake_settings.write_text(json.dumps({
     "env": {

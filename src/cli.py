@@ -139,30 +139,22 @@ def _records(date: str | None, source: str = "") -> list[dict]:
 _usage = classifier.usage_norm   # 键名归一的单一真源在 classifier（别再各抄一份，那正是这个 bug 的根因）
 
 
-def _brief(rec: dict) -> dict:
-    """列表项：摘要 + kind（AI 最常用的定位信息），不含任何 body。"""
-    body = (rec.get("request") or {}).get("body") or {}
-    if not isinstance(body, dict):
-        body = {}
-    resp = rec.get("response") or {}
-    text = ""
-    for blk in resp.get("content_blocks") or []:
-        if blk.get("type") == "text" and blk.get("text"):
-            text = blk["text"][:100]
-            break
+def _brief_idx(idx: dict) -> dict:
+    """列表项（索引版）：字段同 _brief，原料来自 idx 行，kind 走 classify_idx——与 HTTP
+    /api/captures 的 _public_summary 同源。list 不再为每条记录读完整 jsonl（260925 W18）。"""
     return {
-        "id": rec.get("id"),
-        "ts_start": rec.get("ts_start"),
-        "kind": classifier.classify(rec),
-        "model": body.get("model"),
-        "path": rec.get("path"),
-        "status": resp.get("status"),
-        "ttft_ms": resp.get("ttft_ms"),
-        "total_ms": resp.get("total_ms"),
-        "usage": _usage(resp),
-        "stop_reason": resp.get("stop_reason"),
-        "has_error": rec.get("error") is not None,
-        "summary": text,
+        "id": idx.get("id"),
+        "ts_start": idx.get("ts_start"),
+        "kind": classifier.classify_idx(idx),
+        "model": idx.get("model"),
+        "path": idx.get("path"),
+        "status": idx.get("status"),
+        "ttft_ms": idx.get("ttft_ms"),
+        "total_ms": idx.get("total_ms"),
+        "usage": idx.get("usage"),
+        "stop_reason": idx.get("stop_reason"),
+        "has_error": idx.get("has_error"),
+        "summary": idx.get("summary"),
     }
 
 
@@ -308,17 +300,17 @@ def cmd_restore(a) -> None:
 
 
 def cmd_list(a) -> None:
+    """摘要列表。走索引（与 HTTP /api/captures 同源）——全量读整天的 jsonl 大流量天要秒级，
+    且 --kind 必须在算 total 之前过滤：total 是分页依据，算的是过滤前的数量时翻页会翻出
+    空页或漏条（260925 对照表 W18，与 list_captures 的注释同一条理由）。"""
     src = getattr(a, "source", "")
-    recs = _records(a.date, src)
-    if a.session or a.exclude_session:
-        # 会话过滤走索引（与 HTTP API 同一套前缀匹配语义），先取保留 id 集再滤记录。
-        keep = {e.get("id") for e in capture_store.list_index(
-            a.date, exclude_session=a.exclude_session, session=a.session, source=src)}
-        recs = [r for r in recs if r.get("id") in keep]
-    total = len(recs)
-    items = [_brief(r) for r in recs[::-1][a.offset:a.offset + a.limit]]   # 最新的在前
+    entries = capture_store.list_index(
+        a.date, exclude_session=a.exclude_session, session=a.session, source=src)
     if a.kind:
-        items = [i for i in items if i["kind"] == a.kind]
+        import classifier
+        entries = [e for e in entries if classifier.classify_idx(e) == a.kind]
+    total = len(entries)
+    items = [_brief_idx(e) for e in entries[::-1][a.offset:a.offset + a.limit]]   # 最新的在前
     _out({"ok": True, "date": a.date or time.strftime("%Y-%m-%d", time.localtime()),
           "source": src, "total": total, "returned": len(items), "items": items})
 
@@ -413,10 +405,11 @@ def cmd_trends(a) -> None:
     """跨天失败趋势。与 /api/diagnose/trends 同源（diagnose.trends + span_dates）。"""
     import diagnose
     span = max(1, min(30, a.span))
+    src = getattr(a, "source", "")
     by_date = {}
     for d in diagnose.span_dates(span):
         try:
-            by_date[d] = capture_store.list_index(d, a.exclude_session, a.session)
+            by_date[d] = capture_store.list_index(d, a.exclude_session, a.session, src)
         except capture_store.StoreError:
             by_date[d] = []          # 无录制日 → 空，曲线记 0（与路由同语义）
     _out({"ok": True, **diagnose.trends(by_date, model=(a.model or None),
@@ -433,7 +426,8 @@ def cmd_clear(a) -> None:
     src = getattr(a, "source", "")
     try:
         if a.mode == "archive":
-            info = capture_store.archive_date(a.date, source=src, label=a.label)
+            info = capture_store.archive_date(a.date, source=src, label=a.label,
+                                              keep=False)
             _out({"ok": True, "mode": "archive", **info})
         else:
             _out({"ok": True, "mode": "purge", "date": a.date, "source": src,
@@ -544,14 +538,26 @@ def cmd_sources(a) -> None:
 def _serve() -> None:
     """headless 服务（被 daemon 子进程调用）：只起 Flask，不 patch settings——
     patch 由父进程随后 POST /api/proxy/start 触发，保证「改用户 settings.json」这件事
-    全项目只有一条代码路径。"""
+    全项目只有一条代码路径。
+
+    运行模式、自动冷藏与 pid 文件和 desktop 的 serve 同一套（260925 W05）：此前这里
+    不设 run_mode（实例总览显示成开发模式）、不起冷藏线程、不写 serve.pid（`proxy stop`
+    只能靠撞端口的 HTTP 找它）。"""
     CFG.setup_logging()
+    import logging
     import app as flask_app
     port = CFG.find_free_port()
     if not port:
         raise SystemExit("无空闲端口（5051-5100 全占用）")
     flask_app.set_listen_port(port)
     CFG.write_port(port)
+    flask_app.set_run_mode("serve")
+    flask_app.start_cold_housekeeper()
+    logging.getLogger(__name__).info(
+        "=== started mode=serve(cli) pid=%s version=%s port=%s ===",
+        os.getpid(), flask_app.VERSION, port)
+    CFG.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    (CFG.CONFIG_DIR / "serve.pid").write_text(str(os.getpid()), encoding="utf-8")
     flask_app.app.run(host="127.0.0.1", port=port, debug=False,
                       use_reloader=False, threaded=True)
 
@@ -623,7 +629,8 @@ def main(argv=None) -> None:
                     help="搜哪个区域；all=除 tools 外全部（tools 每请求全量重发，噪音大，要搜请显式指定）")
     pr.add_argument("--fixed", action="store_true", help="按字面量而非正则")
     pr.add_argument("--case", action="store_true", help="区分大小写")
-    pr.add_argument("--limit", type=int, default=20)
+    pr.add_argument("--limit", type=int, default=50,
+                    help="默认与 HTTP 搜索一致（50）")
     _session_args(pr)
     _source_arg(pr)
     pr.set_defaults(fn=cmd_grep)
@@ -660,6 +667,7 @@ def main(argv=None) -> None:
                      help="只看该 kind")
     ptr.add_argument("--limit", type=int, default=20, help="最多回几组（默认 20）")
     _session_args(ptr)
+    _source_arg(ptr)
     ptr.set_defaults(fn=cmd_trends)
 
     pc = sub.add_parser("clear", help="清除录制（删除；archive 模式先归档再删）")
