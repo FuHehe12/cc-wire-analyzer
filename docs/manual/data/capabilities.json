@@ -39,11 +39,11 @@
     ],
     "framework": [
       "轨迹框架化方向评估",
-      "issues/open/260811_轨迹框架化方向评估.md"
+      "issues/closed/260811_轨迹框架化方向评估.md"
     ],
     "observer": [
       "Agent 观测者需求评估",
-      "issues/open/260904_Agent观测者_需求与可研.md"
+      "issues/closed/260904_Agent观测者_需求与可研.md"
     ]
   },
   "phases": {
