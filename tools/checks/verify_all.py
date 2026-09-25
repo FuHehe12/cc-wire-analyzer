@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""改完代码必须跑的全部检查，一条命令按顺序跑完。
+
+    uv run python tools/checks/verify_all.py               # 全部跑，任何一条失败就停
+    uv run python tools/checks/verify_all.py --keep-going  # 失败也继续，最后汇总
+    uv run python tools/checks/verify_all.py --list        # 只列出会跑哪些、各查什么
+
+本机和 CI（release.yml 的 verify job）跑的是同一个脚本。**验证清单只在这里维护**：
+以前开发约定和 release.yml 各列一份，`update_selftest` 就曾经在 CI 里跑、文档里漏登。
+新加自测只改下面的 STEPS；`tests/` 下有 `*_selftest.py` / `*_selftest.js` 没登记进来，
+开跑前直接报错。
+
+顺序有意：先语法、再静态对账（秒级，失败得最快），最后跑真起进程的自测。
+不在这里的：需要浏览器的检查（tests/manual/、contrast_probe.js、smoke_probe.js）照旧手动跑；
+官网检查 site_audit 属于官网部署，不挡软件发版。见开发约定「八、验证：改完必须跑什么」。
+"""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+PY = sys.executable
+
+# (阶段, 命令, 查什么)
+STEPS: list[tuple[str, list[str], str]] = [
+    ("语法", [PY, "-m", "compileall", "-q", "src", "tests", "tools"], "全部 Python 文件能编译"),
+    ("说明书", [PY, "tools/build/build_manual.py"], "本地说明书能从源文件构建（README 链向它）"),
+
+    ("静态对账", [PY, "tools/checks/doc_audit.py", "--self-test"], "文档检查自己的判据真会响"),
+    ("静态对账", [PY, "tools/checks/doc_audit.py"],
+     "代码事实 vs 文档说法：端点、CLI、IDX_SCHEMA、语义 token、枚举、开发约定引用；硬差异挡发版"),
+    ("静态对账", [PY, "tools/checks/check_i18n_js.py"], "index.html 三语键集同步 + <script> 语法"),
+    ("静态对账", [PY, "tools/checks/check_render.py"], "DAG 固定高度卡片的内容不被 overflow 裁掉（v0.4.8 同型防线）"),
+    ("静态对账", [PY, "tools/checks/check_refs.py"], "index.html 的 JS 调用与 CSS 类引用都能解析（260807 两个真 bug 的防线）"),
+    ("静态对账", [PY, "tools/checks/workspace_audit.py", "--self-test"], "目录检查自己的判据真会响"),
+    ("静态对账", [PY, "tools/checks/workspace_audit.py"], "必需文件在、已下线路径没回来、README 链接不断、发版工作流的边界"),
+
+    ("自测", [PY, "src/settings_guard.py", "--self-test"], "settings 守卫（含陈旧 marker 不覆盖用户配置）"),
+    ("自测", [PY, "src/upstream_history.py", "--self-test"], "上游配置历史与一键还原（含自指不入历史、订阅态还原=删键）"),
+    ("自测", [PY, "tests/proxy_selftest.py"], "代理 e2e"),
+    ("自测", [PY, "tests/cli_selftest.py"],
+     "CLI e2e（真起 daemon/patch/restore，走临时目录；「[1.5] 盲区雷达」段含工具面两档与 beta 归属的断言）"),
+    ("自测", [PY, "tests/doctor_selftest.py"], "配置体检（规则命中 + 误报 + 健壮性 + 只读）"),
+    ("自测", [PY, "tests/diagnose_selftest.py"], "失败聚合 + 跨天趋势（归并 / 趋势 / 新鲜度 / 有界）"),
+    ("自测", [PY, "tests/snapshot_selftest.py"],
+     "快照存储 / 精确对比 / 思考链抽取 / 多轮对话拼装与批量清理（预算硬约束 / 可得性判档 / 水印级差异 / "
+     "定界逃逸 / 历史截断自陈）+ 归纳管线（并发按序返回 / 一批失败不连坐 / 退避与配置错立刻放弃 / "
+     "一轮不拆两批 / 续跑只补缺口）+ 快照便携包往返（签名非空 / 同 sid 改名不覆盖 / 归纳与问答跟着搬）"),
+    ("自测", [PY, "tests/update_selftest.py"], "就地更新（来源守卫 / 校验 / 前置门 / 替换与回滚，假传输不联网）"),
+    ("自测", [PY, "tests/pack_selftest.py"], "录制压实格式（去重 / 随机访问 / 逐字节还原 / 版本门 / .ccwa 往返）"),
+    ("自测", [PY, "tests/view_selftest.py"],
+     "API 浏览面（不带 format=html 时逐字节不变 / 注入转义 / 流式放行 / 超限明说 / 清单不腐化 / "
+     "样例 URL 拿去真跑必须 200 / 三套外观各有一份 token）"),
+    ("自测", [PY, "tests/llm_selftest.py"], "LLM 输入上限配置（老配置零变化 / 截断事件带配置值 / 花钱旋钮两侧夹取；不真调 LLM）"),
+    ("自测", [PY, "tests/rolling_selftest.py"],
+     "滚动分片压实（切段 / 分片在前尾巴在后的顺序 / 切段前后读取逐条一致 / 压实失败还原成「就像没切过」 / "
+     "断电 sealing 残留靠哈希区分并回与可删 / 合并回单 pack 后逐字节还原 / 删除覆盖分片 / 阈值走真实 append 热路径）"),
+    ("自测", [PY, "tests/observe_selftest.py"],
+     "外环观测状态（幂等重放不增条目 / 一批里有非法操作则整批不生效 / base_revision 冲突不静默覆盖 / "
+     "改判回改原条目并留痕 / 历史与提交流水有界 / id 形状防路径穿越）"),
+    ("自测", [PY, "tests/observe_trace_selftest.py"], "只读增量投影、范围隔离、工具结果归属与缓存失败恢复"),
+    ("自测", [PY, "tests/observe_scope_selftest.py"], "显式首末请求范围、同泳道与 scope 约束、HTTP 重放与版本冲突"),
+    ("自测", [PY, "tests/observe_goal_selftest.py"], "初始理解与目标历史冻结、显式分叉汇合、达成证据要求"),
+    ("自测", [PY, "tests/actions_selftest.py"], "对话去重、原始索引续读、辅助过滤、空轮询不读历史"),
+    ("自测", ["node", "tests/observe_map_selftest.js"], "三语、预测窗口、原判断与核对、缺失/空返回、转义与主题 token"),
+    ("自测", ["node", "tests/observe_guide_selftest.js"],
+     "「复制接入说明」三语×已建/未建观测的文本：走同一条 copyAndReport、含关键契约词、无未解析插值、URL 编码正确"),
+]
+
+
+def _label(cmd: list[str]) -> str:
+    return " ".join("python" if c == PY else c for c in cmd)
+
+
+def unregistered_selftests() -> list[str]:
+    """tests/ 下存在、却没登记进 STEPS 的自测文件。"""
+    registered = {c for _, cmd, _ in STEPS for c in cmd}
+    found = sorted(p.relative_to(ROOT).as_posix()
+                   for pat in ("*_selftest.py", "*_selftest.js")
+                   for p in (ROOT / "tests").glob(pat))
+    return [f for f in found if f not in registered]
+
+
+def main() -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
+    ap = argparse.ArgumentParser(description="改完代码必须跑的全部检查")
+    ap.add_argument("--list", action="store_true", help="只列出会跑哪些、各查什么")
+    ap.add_argument("--keep-going", action="store_true", help="失败也继续，最后汇总")
+    args = ap.parse_args()
+
+    if args.list:
+        for i, (stage, cmd, what) in enumerate(STEPS, 1):
+            print(f"{i:2d}. [{stage}] {_label(cmd)}\n      {what}")
+        return 0
+
+    missing = unregistered_selftests()
+    if missing:
+        print("verify_all: 这些自测没登记进 tools/checks/verify_all.py 的 STEPS，先登记再跑：")
+        for f in missing:
+            print(f"  - {f}")
+        return 1
+
+    failed: list[str] = []
+    started = time.monotonic()
+    for i, (stage, cmd, _) in enumerate(STEPS, 1):
+        label = _label(cmd)
+        print(f"\n===== [{i}/{len(STEPS)}] {stage}：{label}", flush=True)
+        t = time.monotonic()
+        code = subprocess.call(cmd, cwd=ROOT)
+        took = time.monotonic() - t
+        if code != 0:
+            print(f"----- 失败（退出码 {code}，{took:.0f} 秒）：{label}", flush=True)
+            failed.append(label)
+            if not args.keep_going:
+                break
+        else:
+            print(f"----- 通过（{took:.0f} 秒）", flush=True)
+
+    total = time.monotonic() - started
+    print()
+    if failed:
+        print(f"verify_all: {len(failed)} 条失败（共用时 {total:.0f} 秒）：")
+        for f in failed:
+            print(f"  - {f}")
+        if not args.keep_going:
+            print("后面的没有跑。要一次看全部结果加 --keep-going。")
+        return 1
+    print(f"verify_all: 全部 {len(STEPS)} 条通过（共用时 {total:.0f} 秒）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

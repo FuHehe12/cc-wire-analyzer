@@ -24,9 +24,9 @@ jobs:
     name: Verify (self-tests + doc gate)
     runs-on: windows-latest
     # 显式 bash 让多命令 step 中任意一条失败立即停止。
-    # Actions 在 pwsh 下只把**最后一条命令**的 `$LASTEXITCODE` 当作 step 结果。
-    #      下面两个 step 各有 4~6 行命令，那意味着前面几条全失败、只要最后一条成功，
-    #      step 就是绿的 —— **闸门会在 CI 里静默失效**，而这正是它要防的病。
+    # Actions 在 pwsh 下只把**最后一条命令**的 `$LASTEXITCODE` 当作 step 结果：
+    #      一个 step 里写多行命令时，前面几条全失败、只要最后一条成功，step 就是绿的，
+    #      **闸门会在 CI 里静默失效**。现在验证只剩一条命令，保留 bash 是防以后有人加多行时踩坑。
     #      bash 由 Actions 以 `-eo pipefail` 启动，第一条失败就停。
     defaults:
       run:
@@ -42,45 +42,12 @@ jobs:
       - name: Sync dependencies
         run: uv sync
 
-      # 顺序有意：先语法、再静态对账（秒级，失败得最快）、最后跑真起进程的 e2e 自测。
-      - name: Syntax
-        run: uv run python -m compileall -q src tests tools
-
-      - name: Build local manual linked from README
-        run: uv run python tools/build/build_manual.py
-
-      # doc_audit 是**闸门**：文档说了代码里不成立的事就退出 1（幽灵端点/断链/过期 IDX_SCHEMA/
-      # 不存在的自测文件/缺取值的 token）。「代码有、文档没写」只提示，不挡——否则第一个
-      # 有意不公开的内部端点就会卡住发版。判据见 tools/checks/doc_audit.py 的 _rows()。
-      - name: Static reconciliation
-        run: |
-          uv run python tools/checks/doc_audit.py --self-test
-          uv run python tools/checks/doc_audit.py
-          uv run python tools/checks/check_i18n_js.py
-          uv run python tools/checks/check_render.py
-          uv run python tools/checks/check_refs.py
-
-      - name: Self-tests
-        run: |
-          uv run python src/settings_guard.py --self-test
-          uv run python src/upstream_history.py --self-test
-          uv run python tests/proxy_selftest.py
-          uv run python tests/cli_selftest.py
-          uv run python tests/doctor_selftest.py
-          uv run python tests/diagnose_selftest.py
-          uv run python tests/snapshot_selftest.py
-          uv run python tests/update_selftest.py
-          uv run python tests/pack_selftest.py
-          uv run python tests/view_selftest.py
-          uv run python tests/llm_selftest.py
-          uv run python tests/rolling_selftest.py
-          uv run python tests/observe_selftest.py
-          uv run python tests/observe_trace_selftest.py
-          uv run python tests/observe_scope_selftest.py
-          uv run python tests/observe_goal_selftest.py
-          uv run python tests/actions_selftest.py
-          node tests/observe_map_selftest.js
-          node tests/observe_guide_selftest.js
+      # 全部检查（语法 → 说明书构建 → 静态对账 → 自测）由 verify_all.py 按顺序跑，第一条失败就停。
+      # 清单只在那个脚本里维护，这里不再逐条列：以前两处各列一份，update_selftest 曾在这里跑、
+      # 文档里漏登。doc_audit 是其中的闸门：文档说了代码里不成立的事就退出 1；「代码有、文档没写」
+      # 只提示不挡，否则第一个有意不公开的内部端点就会卡住发版。判据见 doc_audit.py 的 _rows()。
+      - name: Verify all
+        run: uv run python tools/checks/verify_all.py
 
   build:
     name: Build (${{ matrix.os }})

@@ -57,6 +57,16 @@ def audit() -> dict:
     #   · `pages: write` —— 部署 Pages 会改动线上网站，那不是发版工作流该做的事
     #   · `schedule:`    —— 无人值守的定时任务会在没人看的时候改动对外产物
     #   · `push: branches:` —— 每次提交都发布，等于取消「验证通过再发」这道人工闸门
+    # 260925：验证清单只在 tools/checks/verify_all.py 维护，发版工作流只调它、不再逐条列自测
+    # （以前两处各列一份，曾经漏登；issue 260925_一条命令跑全部检查与清理uv缓存）。
+    release = ROOT / '.github/workflows/release.yml'
+    if release.is_file():
+        text = release.read_text(encoding='utf-8')
+        if 'tools/checks/verify_all.py' not in text:
+            errors.append('release.yml does not run tools/checks/verify_all.py')
+        # 只看会执行的行：文件头的历史注释里提到过老路径 src/proxy_selftest.py
+        if re.search(r'^[^#\n]*_selftest\.(py|js)', text, re.M):
+            errors.append('release.yml lists self-tests directly; register them in verify_all.py instead')
     for p in (ROOT / '.github/workflows').glob('*.yml'):
         text = p.read_text(encoding='utf-8')
         if 'pages: write' in text:
