@@ -1505,7 +1505,7 @@ mark.ic.hg{text-decoration:underline wavy var(--warn);text-underline-offset:3px;
             </button>
             <button onclick="doCompact(true)">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M12 12v5"/><path d="M9.5 14.5 12 12l2.5 2.5"/></svg>
-              <span><span data-i18n="stor.compactAll">压缩全部过去日期</span><span class="dm-sub" data-i18n="stor.compactAllSub">今天正在录，永远不压</span></span>
+              <span><span data-i18n="stor.compactAll">压缩全部过去日期</span><span class="dm-sub" data-i18n="stor.compactAllSub">今天正在录，交给自动压实</span></span>
             </button>
             <button onclick="doArchive()">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
@@ -2330,7 +2330,7 @@ zh: {
   "clear.purgeOk": "已清除 {n} 条录制", "clear.archiveOk": "已归档并清除 {n} 条（{kb} KB）",
   "clear.fail": "清除失败", "clear.empty": "当天无录制可清除",
   "stor.compact": "压缩当天录制", "stor.compactSub": "原地缩小约 20-30 倍，不删数据，照常查看",
-  "stor.compactAll": "压缩全部过去日期", "stor.compactAllSub": "今天正在录，永远不压",
+  "stor.compactAll": "压缩全部过去日期", "stor.compactAllSub": "今天正在录，交给自动压实",
   "stor.archive": "归档为单文件", "stor.archiveSub": "存到 archives/，可拷到另一台机器查看；原录制保留",
   "stor.working": "处理中…", "stor.fail": "操作失败",
   "stor.compactOk": "已压缩 {n} 天，省下 {saved}", "stor.compactNone": "没有可压缩的日期（今天不压、已压的不再压）",
@@ -2782,7 +2782,7 @@ en: {
   "clear.purgeOk": "Cleared {n} records", "clear.archiveOk": "Archived & cleared {n} records ({kb} KB)",
   "clear.fail": "Clear failed", "clear.empty": "No records to clear for this date",
   "stor.compact": "Compact this date", "stor.compactSub": "Shrinks ~20-30x in place; nothing is deleted, browsing is unchanged",
-  "stor.compactAll": "Compact all past dates", "stor.compactAllSub": "Today is still recording and is never compacted",
+  "stor.compactAll": "Compact all past dates", "stor.compactAllSub": "Today is recording; auto-compaction handles it",
   "stor.archive": "Archive to a single file", "stor.archiveSub": "Saved to archives/, viewable on another machine; originals kept",
   "stor.working": "Working…", "stor.fail": "Action failed",
   "stor.compactOk": "Compacted {n} day(s), saved {saved}", "stor.compactNone": "Nothing to compact (today is skipped, already-compacted days too)",
@@ -3233,7 +3233,7 @@ ja: {
   "clear.purgeOk": "{n} 件を削除しました", "clear.archiveOk": "{n} 件を圧縮保存して削除しました（{kb} KB）",
   "clear.fail": "削除に失敗", "clear.empty": "この日付の録画はありません",
   "stor.compact": "この日を圧縮", "stor.compactSub": "その場で約 20-30 倍に縮小 · データは消えず、閲覧もそのまま",
-  "stor.compactAll": "過去の全日付を圧縮", "stor.compactAllSub": "今日は録画中なので圧縮しません",
+  "stor.compactAll": "過去の全日付を圧縮", "stor.compactAllSub": "今日は録画中、自動圧縮に任せる",
   "stor.archive": "単一ファイルにアーカイブ", "stor.archiveSub": "archives/ に保存 · 別のマシンでも閲覧可 · 元の録画は残す",
   "stor.working": "処理中…", "stor.fail": "操作に失敗",
   "stor.compactOk": "{n} 日分を圧縮し {saved} を節約", "stor.compactNone": "圧縮できる日付がありません（今日と圧縮済みは対象外）",

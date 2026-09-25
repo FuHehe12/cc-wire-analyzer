@@ -377,8 +377,7 @@ def cmd_dag(a) -> None:
         source=getattr(a, "source", "")))
     _out({"ok": True, **dag,
           "note": "主线/子代理判别取自上游权威位（计费头 cc_is_subagent），泳道键=CC 会话 id；"
-                  "子代理另按派生实例分列，trigger 边指向该实例的首条请求。"
-                  "未实测：交互模式（cc_entrypoint=cli）的子代理，此时靠派生 prompt 对齐兜底。"})
+                  "子代理另按派生实例分列，trigger 边指向该实例的首条请求。"})
 
 
 def cmd_doctor(a) -> None:

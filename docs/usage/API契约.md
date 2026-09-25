@@ -817,7 +817,7 @@ CLI 对应 `--source`。
 
 ### `POST /api/config`
 
-请求体同上结构（部分字段可选，白名单合并写入）。`api_key` 写入时前端用 password 输入；读取时返回空串或 mask。
+请求体同上结构（部分字段可选，白名单合并写入）。`api_key` 写入时前端用 password 输入；**读取时返回当前明文**（设置页回填用）。给 agent 的提醒：读一次这个接口，密钥就进了你的会话上下文；只需要判断「配没配」时，看翻译接口的 `error_code`（`no_api_key`）就够了，不要为判断读整份配置。
 
 ---
 
@@ -1026,7 +1026,8 @@ data: {"error_code": "...", "error": "..."}    // 错误时替代 done
 - `asset` **按模式匹配**（`*windows.exe` / `*macos.zip`），不按固定文件名：资产名从 260808 起
   带版本号。没有本平台资产时为 `null`。
 - `can_apply` / `apply_reason` / `in_place` 是**能力自陈**：源码运行 → `apply_reason:"source"`；
-  macOS → `in_place:false`（只下载 + 校验 + 在访达指出，不替换运行中的 `.app`）。
+  macOS 认得出 `.app` 布局 → `in_place:true`（换整个 `.app` 目录并重启）；认不出 →
+  `in_place:false`（只下载 + 校验 + 在访达指出）。
 
 ### `GET /api/update/status` — 进度与阶段
 
@@ -1052,7 +1053,8 @@ data: {"error_code": "...", "error": "..."}    // 错误时替代 done
 
 成功：`{"ok": true, "in_place": true, "restart": true, "path": "…"}`。旧文件改名为
 `<exe>.old`（下次启动清理），1 秒后拉起新版本并让本进程走正常退出路径（先恢复
-settings.json）。macOS 返回 `in_place:false, restart:false` + 解压出的 `.app` 路径。
+settings.json）。macOS 认得出 `.app` 布局时与 Windows 相同（就地换目录并重启）；
+认不出时返回 `in_place:false, restart:false` + 解压出的 `.app` 路径。
 
 失败返回 **409** + `reason`：
 

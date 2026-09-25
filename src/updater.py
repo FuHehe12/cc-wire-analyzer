@@ -577,7 +577,7 @@ def preflight(is_recording: bool) -> tuple[bool, str]:
 
 
 def apply(is_recording: bool, restore_fn) -> dict:
-    """执行替换。Windows 就地换 + 重启；macOS 解压后指路，不动 `.app`。
+    """执行替换。Windows 就地换 + 重启；macOS 认得出 .app 时换整个目录并重启，认不出才解压后指路。
 
     `restore_fn` 由调用方给（`app.py` 传一个"恢复 settings.json"的回调）——
     它只做恢复，不做退出；退出由 `_relaunch` 在恢复之后管，确保顺序是

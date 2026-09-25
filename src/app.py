@@ -2131,7 +2131,8 @@ def update_open_releases():
 
 @app.route("/api/update/apply", methods=["POST"])
 def update_apply():
-    """替换产物。Windows 就地替换后重启；macOS 解压并在 Finder 指出，不动运行中的 .app。
+    """替换产物。Windows 就地替换后重启；macOS 认得出 .app 布局时同样就地换目录并重启，
+    认不出才解压并在 Finder 指出。
 
     录制中一律拒绝（409）——**不代劳停止**：停代理要写用户的 settings.json，
     那是有副作用的动作，不该由"我想升级"这个意图顺带触发。
