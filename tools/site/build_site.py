@@ -2,14 +2,14 @@
 """Assemble the deployable site: copy the handwritten site/ source, add the built manual.
 
 Run: uv run python tools/site/build_site.py
-Requires dist/manual/index.html first (tools/build/build_manual.py).
+Requires build/manual/index.html first (tools/build/build_manual.py).
 """
 from pathlib import Path
 import shutil
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "site"
-MANUAL = ROOT / "dist" / "manual" / "index.html"
+MANUAL = ROOT / "build" / "manual" / "index.html"
 TARGET = ROOT / "dist" / "site"
 
 

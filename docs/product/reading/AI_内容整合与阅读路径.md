@@ -31,7 +31,7 @@
 | 文档策略 | 维护清单与规则并入 [开发约定](../../development/开发约定.md) | 只维护开发约定「文档维护：一个事实只在一处定义」，不保留单独跳转文档 |
 | 曝光研究 | 官网职责进入正文 | 跨项目教程保留在 `local/notes/`，不随说明书生成 |
 
-当前产品源在 `docs/product/`，开发规则在 `docs/development/`，软件用法与契约在 `docs/usage/`，迁移方法在 `docs/guides/`。`tools/build/build_manual.py` 从本地源生成 `dist/manual/index.html`，HTML 不作为可编辑的原始文件。内置帮助的运行读取与打包路径已随目录迁移调整。历史取舍与复算条件留在 issue，原始录制未移动。
+当前产品源在 `docs/product/`，开发规则在 `docs/development/`，软件用法与契约在 `docs/usage/`，迁移方法在 `docs/guides/`。`tools/build/build_manual.py` 从本地源生成 `build/manual/index.html`，HTML 不作为可编辑的原始文件。内置帮助的运行读取与打包路径已随目录迁移调整。历史取舍与复算条件留在 issue，原始录制未移动。
 
 ## 冲突怎样处理
 

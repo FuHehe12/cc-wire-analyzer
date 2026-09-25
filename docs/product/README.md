@@ -1,6 +1,6 @@
 # 产品理解与决策资料
 
-本地阅读入口：构建后打开 `../../dist/manual/index.html`。页面整合需求、当前功能、使用方法及后续设计；它是生成物，不直接编辑。
+本地阅读入口：构建后打开 `../../build/manual/index.html`。页面整合需求、当前功能、使用方法及后续设计；它是生成物，不直接编辑。
 
 我们的文档分工与迭代思路见[三类文档与项目协作](reading/AI_三类文档与项目协作.md)，HTML 顶部提供直达入口。
 
@@ -26,7 +26,7 @@ Agent 层面的调整与研究统一归独立项目 `ai-harness-observability-26
 
 ## 构建与验证
 
-仓库根运行 `.venv/Scripts/python.exe tools/build/build_manual.py`。完整工作产物在 `build/manual/`；交付文件在 `dist/manual/`，包含单文件 HTML、Markdown、OPML、JSON。
+仓库根运行 `.venv/Scripts/python.exe tools/build/build_manual.py`。结果在 `build/manual/`：单文件 HTML，以及 Markdown、OPML、JSON 三份导出。
 
 运行 `node tests/manual/verify_manual.cjs` 验证独立 HTML、参考正文、搜索、图片、窄屏和导出。需要 Playwright；可通过当前环境的 NODE_PATH 指向已配置的 Node 模块目录，不在脚本中固定机器路径。验证结果写入 `build/manual-qa/`。
 

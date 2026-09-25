@@ -12,7 +12,7 @@
 | 确定 0.5.x 协议层范围与证据边界 | [通信过程分析边界与验证](product/AI_通信过程分析边界与验证.md) |
 | 查多客户端接线与协议的历史静态材料 | [多Agent接入可行性调研](product/AI_多Agent接入可行性调研.md) |
 
-Markdown 和产品源文件可编辑；`uv run python tools/build/build_manual.py` 将它们生成一本本地说明书，结果在 `dist/manual/index.html`。HTML 是阅读产物，不是另一份可编辑的原始文件。
+Markdown 和产品源文件可编辑；`uv run python tools/build/build_manual.py` 将它们生成一本本地说明书，结果在 `build/manual/index.html`。HTML 是阅读产物，不是另一份可编辑的原始文件。
 
 `AI_USAGE.md` 随软件打包，必须在没有源码仓库时也足以完成操作；必要重复保留。维护规则见[开发约定](development/开发约定.md#十一改动流程issue-先行)「文档维护：一个事实只在一处定义」。
 

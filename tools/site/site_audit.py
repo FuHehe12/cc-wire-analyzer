@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "dist" / "site"
 PAGES = (SITE / "index.html", SITE / "zh" / "index.html")
 MANUAL = SITE / "manual.html"
-MANUAL_SOURCE = ROOT / "dist" / "manual" / "index.html"
+MANUAL_SOURCE = ROOT / "build" / "manual" / "index.html"
 MANUAL_URL = "https://fuhehe12.github.io/cc-wire-analyzer/manual.html"
 EXPECTED_CANONICALS = {
     "https://fuhehe12.github.io/cc-wire-analyzer/",
@@ -139,7 +139,7 @@ def check_manual() -> tuple[list[str], set[str], set[str]]:
     try:
         source = MANUAL_SOURCE.read_bytes()
         if not (b'<script id="bookData"' in source and b'<script id="data"' in source):
-            raise ValueError("dist/manual/index.html is not a complete manual; run tools/build/build_manual.py")
+            raise ValueError("build/manual/index.html is not a complete manual; run tools/build/build_manual.py")
         content = MANUAL.read_bytes()
         if content != source:
             errors.append("dist/site/manual.html differs from the built manual; run tools/site/build_site.py")

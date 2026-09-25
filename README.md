@@ -17,7 +17,7 @@ CC Wire Analyzer 用来查看 Claude Code 与模型服务之间实际交换的�
 
 ## 接下来读什么
 
-**先用这份 README 了解项目，再打开本地生成的 HTML 说明书（`dist/manual/index.html`，构建命令见下）。** HTML 按工作流展开功能、操作步骤、截图、设计与限制；顶部“三类文档与协作”解释负责人、开发 Agent 和使用软件的 Agent 如何分工。你可以从中理解项目、整理需求，再沿具体问题查看依据。说明书由源文件构建，不随仓库分发。
+**先用这份 README 了解项目，再打开本地生成的 HTML 说明书（`build/manual/index.html`，构建命令见下）。** HTML 按工作流展开功能、操作步骤、截图、设计与限制；顶部“三类文档与协作”解释负责人、开发 Agent 和使用软件的 Agent 如何分工。你可以从中理解项目、整理需求，再沿具体问题查看依据。说明书由源文件构建，不随仓库分发。
 
 只有需要修改或核对某个细节时，再进入对应文件：
 
@@ -30,6 +30,6 @@ CC Wire Analyzer 用来查看 Claude Code 与模型服务之间实际交换的�
 
 启动桌面应用：`uv run python src/desktop.py`。环境和测试命令见[本地工作约定](CONTRIBUTING.md)。
 
-如果还没有生成 HTML，运行 `uv run python tools/build/build_manual.py`，再打开 `dist/manual/index.html`。HTML 可单独复制阅读；修改内容应回到源文件，重新构建。
+如果还没有生成 HTML，运行 `uv run python tools/build/build_manual.py`，再打开 `build/manual/index.html`。HTML 可单独复制阅读；修改内容应回到源文件，重新构建。
 
 软件更新从本仓库的 Release 页获取。

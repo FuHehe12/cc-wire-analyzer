@@ -1,7 +1,7 @@
 const {chromium}=require('playwright');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {pathToFileURL}=require('node:url');
-const root=path.resolve(__dirname,'../..'),out=path.join(root,'dist/manual'),qa=path.join(root,'build/manual-qa');
+const root=path.resolve(__dirname,'../..'),out=path.join(root,'build/manual'),qa=path.join(root,'build/manual-qa');
 (async()=>{
  fs.mkdirSync(qa,{recursive:true});
  const isolated=fs.mkdtempSync(path.join(qa,'standalone-'));
