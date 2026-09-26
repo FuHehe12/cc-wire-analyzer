@@ -1444,7 +1444,7 @@ thinking.type、没在基线里的 beta、不在基线里的内置工具，以�
 当天漏了，用户真机在导入来源下右键备份时首撞。
 
 `where` 三形态（**提示词不只在 `system` 里**，实测一条主线请求的指令来源有五处，
-见 [同类工具构建手册.md](../guides/同类工具构建手册.md)）：
+历史依据在 main 分支的同类工具构建手册）：
 
 - `{"kind": "system", "index": i}`
 - `{"kind": "message", "index": i, "block": j}`
