@@ -27,6 +27,8 @@ from ccwa.query.timeline_contracts import register_timeline
 from ccwa.query.management_contracts import register_management
 from ccwa.query.snapshot_reads import register_snapshot_reads
 from ccwa.query.usage import register_usage, read_usage
+from ccwa.query.storage_catalog import register_storage_catalog
+from ccwa.query.model_contracts import register_models
 
 
 class Services:
@@ -88,6 +90,8 @@ class Services:
             register_timeline(self.registry, self.capture.read)
             register_management(self.registry, self.capture.manage, rebuild_enabled=True)
             register_snapshot_reads(self.registry, self.capture.snapshots)
+            register_storage_catalog(self.registry, self.capture.catalog)
+            register_models(self.registry, self.capture.model, self.capture.model_result)
             register_usage(self.registry, lambda arguments: read_usage(self.usage, self.registry, arguments))
             credential = secrets.token_urlsafe(32)
             self.auth = ControlSessions(instance_id, self.runtime.boot_id, credential, self.runtime.changed,

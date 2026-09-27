@@ -33,6 +33,9 @@ class Capture:
         self.settings = None
         self.management = None
         self.snapshot_reads = None
+        self.storage_catalog = None
+        self.models = None
+        self.model_reads = None
 
     def listeners(self):
         return [("127.0.0.1", self.runtime.port), ("localhost", self.runtime.port), *self.known_listeners]
@@ -75,6 +78,20 @@ class Capture:
         from ccwa.query.snapshot_reads import SnapshotReads
         self.snapshot_reads = SnapshotReads(self.management.snapshots)
         await asyncio.to_thread(self.snapshot_reads.start)
+        from ccwa.query.storage_catalog import StorageCatalog
+        self.storage_catalog = StorageCatalog(self.store.catalog, self.artifacts)
+        await asyncio.to_thread(self.storage_catalog.start)
+        from ccwa.app.outbound import tls_context
+        from ccwa.app.model_client import ModelClient
+        from ccwa.query.model_service import ModelService
+        from ccwa.query.model_reads import ModelReads
+        tls = await asyncio.to_thread(tls_context)
+        model_client = ModelClient(tls, self.listeners)
+        self.models = ModelService(self.jobs, self.reads, self.management.snapshots,
+            self.settings.model, self.settings.test_model, model_client.send)
+        await asyncio.to_thread(self.models.start)
+        self.model_reads = ModelReads(self.models.results)
+        await asyncio.to_thread(self.model_reads.start)
         await asyncio.to_thread(self.jobs.start)
         await self.workers.start()
         await asyncio.to_thread(self.refresh_listeners)
@@ -93,7 +110,7 @@ class Capture:
             line = parse_line(item["spec"], line_id=str(UUID(item["line_id"])))
             self.routes.register(line)
             self.line_specs[line.line_id] = item["spec"]
-        self.forwarder = Forwarder(self.routes, self.store, self.listeners, self.runtime.changed)
+        self.forwarder = Forwarder(self.routes, self.store, self.listeners, self.runtime.changed, tls=tls)
         await self.forwarder.start()
 
     async def configure(self, operation, arguments):
@@ -104,6 +121,15 @@ class Capture:
 
     async def snapshots(self, operation, arguments):
         return await self.snapshot_reads.execute(operation, arguments)
+
+    async def catalog(self, arguments):
+        return await self.storage_catalog.execute(arguments)
+
+    async def model(self, operation, arguments):
+        return await self.models.execute(operation, arguments)
+
+    async def model_result(self, operation, arguments):
+        return await self.model_reads.execute(operation, arguments)
 
     async def close(self):
         self.recording.stop()

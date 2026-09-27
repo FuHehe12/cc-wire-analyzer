@@ -5,12 +5,31 @@ import sys
 
 from ccwa.app.desktop_launcher import attach_or_start
 from ccwa.app.desktop_session import DesktopSession
+from ccwa.app.desktop_saves import NativeSaves
 
 
 class DesktopBridge:
     def __init__(self, session):
         self._session = session
         self._window = None
+        self._saves = NativeSaves(lambda: self._session.trusted(self._window.get_current_url()), self._choose_save)
+
+    def _choose_save(self, name):
+        import webview
+        result = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename=name)
+        return result[0] if result else None
+
+    def save_begin(self, args):
+        return self._saves.begin(args)
+
+    def save_write(self, args):
+        return self._saves.write(args)
+
+    def save_commit(self, args):
+        return self._saves.commit(args)
+
+    def save_abort(self, args):
+        return self._saves.abort(args)
 
     def bootstrap(self):
         # The webview bridge exists on navigated pages too: every capability
@@ -20,6 +39,7 @@ class DesktopBridge:
     def _loaded(self):
         if not self._session.trusted(self._window.get_current_url()):
             try:
+                self._saves.close()
                 self._session.close()
             finally:
                 self._window.destroy()
@@ -36,6 +56,7 @@ class DesktopBridge:
             except Exception:
                 return False  # An unreadable draft state must not discard it.
         try:
+            self._saves.close()
             self._session.close()
         except Exception:
             # No new heartbeat: the service performs owner-scoped expiry.
@@ -60,5 +81,6 @@ def run_desktop(config):
     try:
         webview.start(icon=str(icon), private_mode=True)
     finally:
+        bridge._saves.close()
         session.close()
     return 0

@@ -10,15 +10,16 @@ from ccwa.proxy.headers import recording_headers, recording_target, transport_he
 
 
 class Forwarder:
-    def __init__(self, routes, recorder, listeners, changed):
+    def __init__(self, routes, recorder, listeners, changed, *, tls=True):
         self.routes, self.recorder = routes, recorder
         self.listeners, self.changed = listeners, changed
         self.client = None
         self.active = 0
+        self.tls = tls
 
     async def start(self) -> None:
         import httpx
-        self.client = httpx.AsyncClient(trust_env=False, follow_redirects=False,
+        self.client = httpx.AsyncClient(trust_env=False, follow_redirects=False, verify=self.tls,
             timeout=httpx.Timeout(connect=10, write=60, pool=5, read=180),
             limits=httpx.Limits(max_connections=64, max_keepalive_connections=32))
 

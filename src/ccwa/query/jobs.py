@@ -52,6 +52,9 @@ class JobContext:
     def is_cancelled(self):
         return self._manager.artifacts.get_job(self.job_id)["cancel_requested"]
 
+    def is_interrupted(self):
+        return self._manager._stopping
+
     def checkpoint(self, phase, completed_units, total_units=None, unit=None, cancellable=True):
         definition = self._manager._definitions[self.operation_id]
         if phase not in definition.phases:

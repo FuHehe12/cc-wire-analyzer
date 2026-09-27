@@ -117,6 +117,26 @@ class Settings:
                 raise AppError("not_found", details={"field": "profile_id"})
             return copy.deepcopy(selected), self.value["revision"]
 
+    def test_model(self, profile_id, override):
+        with self.lock:
+            selected = next((item for item in self.value["model_profiles"] if item["profile_id"] == profile_id), None)
+            profile = copy.deepcopy(selected or {"profile_id": profile_id, "name": "Draft", "chunk_chars": 4000,
+                "concurrency": 1, "secret": ""})
+            draft = copy.deepcopy(override)
+            action, secret = draft.pop("secret_action", "keep"), draft.pop("secret", None)
+            if action == "replace" and (not secret or any(char in secret for char in "\r\n\0")):
+                raise bad_parameter("secret", "nonempty_single_line_required")
+            if action != "replace" and secret is not None:
+                raise bad_parameter("secret", "requires_replace_action")
+            profile.update(draft)
+            profile["secret"] = secret if action == "replace" else "" if action == "clear" else profile["secret"]
+            public = self.view()
+            safe = copy.deepcopy(profile)
+            safe["configured"] = bool(safe.pop("secret"))
+            public["model_profiles"] = [safe]
+            self.validate(public)
+            return profile, self.value["revision"]
+
     async def execute(self, operation, arguments):
         if operation == "ui.config.get":
             return self.view()
