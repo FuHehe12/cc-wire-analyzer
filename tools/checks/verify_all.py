@@ -27,8 +27,12 @@ PY = sys.executable
 
 # (阶段, 命令, 查什么)
 STEPS: list[tuple[str, list[str], str]] = [
+    ("运行环境", [PY, "tools/checks/runtime_audit.py", "--self-test"], "Python/SQLite 版本边界的坏样例会失败"),
+    ("运行环境", [PY, "tools/checks/runtime_audit.py"], "验证和双平台打包使用固定 Python 与满足门槛的 SQLite"),
     ("语法", [PY, "-m", "compileall", "-q", "src", "tests", "tools"], "全部 Python 文件能编译"),
     ("说明书", [PY, "tools/build/build_docs.py"], "0.5 文档按当前导航完整编译；旧说明书原料已下线"),
+    ("说明书", [PY, "tools/checks/docs_links_audit.py", "--self-test"], "生成网页链接检查可抓住改写后的断链和目录逃逸"),
+    ("说明书", [PY, "tools/checks/docs_links_audit.py"], "检查生成外壳和 Markdown 渲染后的链接、图片及脚本"),
     ("静态对账", [PY, "tools/checks/design_audit.py", "--self-test"], "规格检查能抓住漏功能、重复接口和坏配图"),
     ("静态对账", [PY, "tools/checks/design_audit.py"], "开发规格覆盖功能台账、接口登记唯一、SVG可解析且安全"),
 

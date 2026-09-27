@@ -111,7 +111,8 @@ DRAFT_05 = {"docs/设计/Agent接口梳理.md", "docs/设计/公共接口.md", "
 # 不免 Markdown 链接，也不免该文档里的其他缺失文件；A0 创建文件后撤下相应声明。
 PLANNED_PATHS = {
     "docs/设计/架构总览.md": {"src/main.py", "src/ccwa/entry.py"},
-    "docs/设计/工程与实施.md": {"src/main.py"},
+    "docs/设计/工程与实施.md": {"src/main.py", "tests/v05/conftest.py"},
+    "docs/设计/前端实现.md": {"src/templates/v05/index.html", "src/templates/v05/view.html"},
 }
 
 # 文档仍引用的外部工具端点才可逐条豁免，并注明所属工具；不能整篇免查。
@@ -1099,10 +1100,16 @@ def _selftest() -> int:
         texts = _document_texts(fixture_paths, fixture_root)
         fallback = fixture_root / "fallback.py"
         fallback.write_text("", encoding="utf-8")
+        fixture_plans = {
+            "docs/设计/架构总览.md": {"src/main.py", "src/ccwa/entry.py"},
+            "docs/设计/工程与实施.md": {"src/main.py"},
+        }
         with patch(__name__ + "._document_texts", return_value=texts.copy()), \
-                patch(__name__ + ".GUIDE_FALLBACK", fallback):
+                patch(__name__ + ".GUIDE_FALLBACK", fallback), \
+                patch(__name__ + ".PLANNED_PATHS", fixture_plans):
             fixture_result = audit()
-        with patch(__name__ + ".ROOT", fixture_root), patch(__name__ + ".DOC_FILES", fixture_paths):
+        with patch(__name__ + ".ROOT", fixture_root), patch(__name__ + ".DOC_FILES", fixture_paths), \
+                patch(__name__ + ".PLANNED_PATHS", fixture_plans):
             fixture_dead_links = _dead_links()
             referenced_plans = _planned_path_errors(texts)
             missing_plan_refs = _planned_path_errors({})

@@ -36,9 +36,10 @@ port.txt
 # CLAUDE.md = 给 AI 的本地维护说明；issues/ = 本地迭代记录（issue 先行）
 # .claude/ = 本地操作规程（workflows/self-audit.md 等，含本机路径与采集姿势）
 CLAUDE.md
+AGENTS.md
 issues/
 .claude/
-# CLAUDE.md、issues/、.claude/ 由本机的私有账本另记版本（数据在 .git-private/.git，只在本机，不推远程）
+# AGENTS.md、CLAUDE.md、issues/、.claude/ 由本机的私有账本另记版本（数据在 .git-private/.git，只在本机，不推远程）
 .git-private/
 
 # tmp/ = 手工试东西的草稿区，随时可以整个清空，不进任何 git（包括私有账本）。

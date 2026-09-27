@@ -16,7 +16,6 @@ import json
 import socket
 import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
 
@@ -106,15 +105,17 @@ check("无 OAuth 时不报（不猜用户意图）", "half_switch_to_subscriptio
 
 # ---- 4. dead_port_leftover：loopback + 没人听 ----
 print("\n[4] dead_port_leftover（死端口残留）")
-write_settings(env={"ANTHROPIC_BASE_URL": "http://127.0.0.1:59998"})
-check("命中", "dead_port_leftover" in codes())
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as idle:
+    idle.bind(("127.0.0.1", 0))
+    idle_port = idle.getsockname()[1]
+    write_settings(env={"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{idle_port}"})
+    check("已绑定但未监听 → 命中", "dead_port_leftover" in codes())
 # 真起一个 socket 占住端口 → 必须闭嘴（宁可漏报：可能是别的实例/cc-switch）
 srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-srv.bind(("127.0.0.1", 59997))
+srv.bind(("127.0.0.1", 0))
 srv.listen(1)
-threading.Thread(target=lambda: None, daemon=True).start()
-write_settings(env={"ANTHROPIC_BASE_URL": "http://127.0.0.1:59997"})
+write_settings(env={"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{srv.getsockname()[1]}"})
 check("端口有人听 → 不报", "dead_port_leftover" not in codes())
 srv.close()
 
