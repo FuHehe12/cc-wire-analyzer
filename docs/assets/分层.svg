@@ -1,0 +1,51 @@
+<!-- 分层图 | 风格: notable-projects docs/viz 设计系统(T3 分区画布变体) | 强调色: 绿=底座(唯一事实来源) -->
+<svg width="720" height="452" viewBox="0 0 720 452" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect width="720" height="452" rx="6" fill="#F9F9F7"/>
+<text x="360" y="32" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="600" fill="#1E1E1E">六层结构：下层是上层的前提</text>
+
+<!-- 左侧向上箭头：只能从下往上用 -->
+<line x1="30" y1="396" x2="30" y2="70" stroke="#BDBDBD" stroke-width="1.5"/>
+<polygon points="25,76 30,64 35,76" fill="#BDBDBD"/>
+
+<!-- 出口 -->
+<rect x="44" y="56" width="632" height="50" rx="6" fill="#FAFAFA" stroke="#E0E0E0" stroke-width="1.5"/>
+<text x="64" y="78" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="500" fill="#1E1E1E">出口</text>
+<text x="64" y="96" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#757575">桌面界面、HTTP 接口、命令行共用同一套查询，自己不算东西</text>
+<text x="656" y="86" text-anchor="end" font-family="ui-monospace, monospace" font-size="12" fill="#757575">APP</text>
+
+<!-- 处理工具 -->
+<rect x="44" y="116" width="632" height="50" rx="6" fill="#FAFAFA" stroke="#E0E0E0" stroke-width="1.5"/>
+<text x="64" y="138" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="500" fill="#1E1E1E">第三层：处理工具</text>
+<text x="64" y="156" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#757575">工具调用视图、翻译、快照对比、盲区雷达、失败聚合、配置体检、搜索</text>
+<text x="656" y="146" text-anchor="end" font-family="ui-monospace, monospace" font-size="12" fill="#757575">TOOL</text>
+
+<!-- Agent 时序 -->
+<rect x="44" y="176" width="632" height="50" rx="6" fill="#FAFAFA" stroke="#E0E0E0" stroke-width="1.5"/>
+<text x="64" y="198" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="500" fill="#1E1E1E">第二层：Agent 时序</text>
+<text x="64" y="216" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#757575">串成会话、轮、步，配上工具调用和结果，认出子代理，画时序图</text>
+<text x="656" y="206" text-anchor="end" font-family="ui-monospace, monospace" font-size="12" fill="#757575">SEQ</text>
+
+<!-- 协议解析 -->
+<rect x="44" y="236" width="632" height="50" rx="6" fill="#FAFAFA" stroke="#E0E0E0" stroke-width="1.5"/>
+<text x="64" y="258" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="500" fill="#1E1E1E">第一层：协议解析</text>
+<text x="64" y="276" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#757575">三种协议、各家方言解析成同一套结构；不认识的保留并标出</text>
+<text x="656" y="266" text-anchor="end" font-family="ui-monospace, monospace" font-size="12" fill="#757575">PRO</text>
+
+<!-- 虚线括号：这三层的结果可删可重建 -->
+<line x1="690" y1="182" x2="690" y2="280" stroke="#BDBDBD" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="700" y="236" font-family="system-ui, -apple-system, sans-serif" font-size="10" fill="#9E9E9E" writing-mode="tb">可重算</text>
+
+<!-- 底座(强调) -->
+<rect x="44" y="296" width="632" height="50" rx="6" fill="#D4E4D8" stroke="#4A8C5C" stroke-width="1.5"/>
+<text x="64" y="318" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#1E1E1E">底座：录制与存储</text>
+<text x="64" y="336" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#2D5A34">原样转发；录下原始正文和到达时间，这是唯一的事实，不能出错</text>
+<text x="656" y="326" text-anchor="end" font-family="ui-monospace, monospace" font-size="12" fill="#2D5A34">REC</text>
+
+<!-- 接入 -->
+<rect x="44" y="356" width="632" height="50" rx="6" fill="#E8E8E4"/>
+<text x="64" y="378" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="500" fill="#1E1E1E">客户端接入</text>
+<text x="64" y="396" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#757575">一键启动 Claude Code、opencode、dsh；手动接入；全局接管 Claude Code</text>
+<text x="656" y="386" text-anchor="end" font-family="ui-monospace, monospace" font-size="12" fill="#757575">CON</text>
+
+<text x="360" y="434" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#9E9E9E">上层只用下层整理好的结果，不越层读原始文件；底座以上各层的结果删了可以从底座重新算出来</text>
+</svg>

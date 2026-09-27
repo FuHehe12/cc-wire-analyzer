@@ -33,7 +33,7 @@ def readme_errors(path: Path) -> list[str]:
 
 def audit() -> dict:
     errors: list[str] = []
-    required = ['README.md', 'CLAUDE.md', 'CHANGELOG.md', 'docs/README.md', 'docs/1-requirements/需求.md',
+    required = ['README.md', 'CLAUDE.md', 'CHANGELOG.md', 'docs/README.md', 'docs/需求.md', 'docs/总览.md',
                 'docs/3-development/开发约定.md', 'docs/2-design/架构总览.md',
                 'docs/4-usage/AI_USAGE.md', 'docs/4-usage/API契约.md',
                 'docs/4-usage/界面导览.md', 'docs/4-usage/报文解读.md',

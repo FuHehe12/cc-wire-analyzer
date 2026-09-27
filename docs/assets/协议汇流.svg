@@ -1,0 +1,51 @@
+<!-- 协议汇流 | 风格: notable-projects docs/viz(T7 决策链展开变体) | 强调色: 绿=统一结构 虚线=不认识的内容 -->
+<svg width="720" height="320" viewBox="0 0 720 320" fill="none" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="a" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L0,6 L6,3 z" fill="#757575"/></marker></defs>
+<rect width="720" height="320" rx="6" fill="#F9F9F7"/>
+<text x="360" y="30" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="600" fill="#1E1E1E">三种协议、各家方言，汇成同一套结构</text>
+
+<!-- 左：三种协议 -->
+<text x="134" y="60" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#757575">录下的原始正文</text>
+<rect x="44" y="72" width="180" height="46" rx="6" fill="#E8E8E4"/>
+<text x="134" y="92" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" fill="#1E1E1E">Chat Completions</text>
+<text x="134" y="109" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="10" fill="#757575">OpenAI 最老的格式，方言最多</text>
+<rect x="44" y="130" width="180" height="46" rx="6" fill="#E8E8E4"/>
+<text x="134" y="150" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" fill="#1E1E1E">Responses</text>
+<text x="134" y="167" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="10" fill="#757575">OpenAI 新格式，一串条目</text>
+<rect x="44" y="188" width="180" height="46" rx="6" fill="#E8E8E4"/>
+<text x="134" y="208" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" fill="#1E1E1E">Messages</text>
+<text x="134" y="225" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="10" fill="#757575">Anthropic 格式，一块块内容</text>
+
+<!-- 汇入 -->
+<line x1="224" y1="95" x2="272" y2="140" stroke="#757575" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="224" y1="153" x2="270" y2="153" stroke="#757575" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="224" y1="211" x2="272" y2="166" stroke="#757575" stroke-width="1.5" marker-end="url(#a)"/>
+
+<!-- 中：解析 -->
+<rect x="276" y="112" width="168" height="82" rx="6" fill="#FFFFFF" stroke="#757575" stroke-width="1.5"/>
+<text x="360" y="134" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="500" fill="#1E1E1E">三个解析器</text>
+<text x="360" y="152" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="10" fill="#757575">一种协议一个</text>
+<text x="360" y="170" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="10" fill="#757575">＋ 方言表：各家厂商的差异</text>
+<text x="360" y="185" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="10" fill="#757575">判不出厂商就按标准写法</text>
+
+<line x1="444" y1="140" x2="494" y2="128" stroke="#4A8C5C" stroke-width="2" marker-end="url(#a)"/>
+<line x1="444" y1="178" x2="494" y2="246" stroke="#757575" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#a)"/>
+
+<!-- 右：统一结构 -->
+<rect x="498" y="52" width="180" height="170" rx="8" fill="#D4E4D8" stroke="#4A8C5C" stroke-width="1.5"/>
+<text x="588" y="74" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#1E1E1E">统一结构</text>
+<text x="588" y="98" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#2D5A34">消息</text>
+<text x="588" y="116" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#2D5A34">思考（明文 / 加密 / 遮蔽）</text>
+<text x="588" y="134" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#2D5A34">工具调用、工具结果</text>
+<text x="588" y="152" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#2D5A34">用量（按方言换算）</text>
+<text x="588" y="170" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#2D5A34">结束原因、耗时</text>
+<text x="588" y="196" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="10" fill="#2D5A34">每一项都能点回原始正文的位置</text>
+
+<rect x="498" y="232" width="180" height="46" rx="6" fill="#FAFAFA" stroke="#9E9E9E" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="588" y="252" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="500" fill="#1E1E1E">不认识的内容</text>
+<text x="588" y="269" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="10" fill="#757575">保留位置和预览，交给盲区雷达</text>
+
+<text x="134" y="262" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="10" fill="#9E9E9E">DeepSeek、通义、智谱、Kimi、MiniMax、</text>
+<text x="134" y="277" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="10" fill="#9E9E9E">OpenRouter……各有各的写法</text>
+<text x="360" y="304" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" fill="#757575">上面的时序层和处理工具只认右边这套结构，不关心原来是哪种协议</text>
+</svg>

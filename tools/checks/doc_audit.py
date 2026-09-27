@@ -1089,7 +1089,7 @@ def _selftest() -> int:
         ("error_code 真源可提取", {"not_capture", "bad_json"} <= _error_codes()),
         # 链接检查：解析器要真读到链接（读空了就静默变成永远通过），
         # 且仓库外的 GitHub 相对写法不许被误报成断链。
-        ("markdown 链接解析得到", len(_MD_LINK.findall(_read(DOCS / "README.md"))) > 5),
+        ("markdown 链接解析得到", len(_MD_LINK.findall(_read(DOCS / "总览.md"))) > 5),
         ("仓库外的相对写法不算断链",
          not any("releases" in x for x in _dead_links())),
         ("真实文档零断链", not _dead_links()),
