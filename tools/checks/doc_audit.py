@@ -72,6 +72,16 @@ DESIGN = DOCS / "2-design"
 DEVELOPMENT = DOCS / "3-development"
 USAGE = DOCS / "4-usage"
 GUIDE = DEVELOPMENT / "开发约定.md"
+# 260927 开发约定拆成一个目录：入口 GUIDE 加十来篇专题。「开发约定「X」」在整个目录的标题里找；
+# 讲引用写法的那一篇正文里有故意写错的示例（「第五节」「§2.5」），不扫它。
+GUIDE_REF_EXAMPLES = DEVELOPMENT / "改动流程与文档.md"
+
+
+def _guide_all_text() -> str:
+    """开发约定目录全部正文。入口必须在（缺了报错），其余按目录现有的读。"""
+    return "\n".join([_read_required(GUIDE)] + [_read(p) for p in sorted(DEVELOPMENT.glob("*.md")) if p != GUIDE])
+
+
 REQUIRED_DOCS = [GUIDE, DESIGN / "架构总览.md"] + [
     USAGE / name for name in ("AI_USAGE.md", "API契约.md", "界面导览.md")] + [DOCS / "参考" / "Claude_Code的请求种类.md"]
 
@@ -652,11 +662,11 @@ def _check_guide_refs(texts: dict[str, str], names: set[str]) -> list[str]:
 def _guide_ref_errors() -> list[str]:
     """扫仓库里会被人或 AI 读到的代码与文档。生成物不是正文、
     开发约定自己内部用「」引标题不带前缀、本脚本里有正则字面量，这几处不扫。"""
-    names = _guide_heading_names(_read_required(GUIDE))
+    names = _guide_heading_names(_guide_all_text())
     files = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "CLAUDE.md"]
     for d in ("src", "tests", "tools", "docs", ".github"):
         files += [p for p in (ROOT / d).rglob("*") if p.is_file() and p.suffix in _GUIDE_REF_EXT]
-    skip = {GUIDE.resolve(), pathlib.Path(__file__).resolve()}
+    skip = {GUIDE_REF_EXAMPLES.resolve(), pathlib.Path(__file__).resolve()}
     texts = {}
     for p in files:
         if not p.exists() or p.resolve() in skip:
@@ -733,7 +743,7 @@ def audit() -> dict:
 
     # 5. 自测命令对应文件存在吗
     missing_selftests = []
-    for m in re.finditer(r"uv run python ((?:src|tests|tools)/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py)", _read_required(GUIDE)):
+    for m in re.finditer(r"uv run python ((?:src|tests|tools)/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py)", _guide_all_text()):
         if not (ROOT / m.group(1)).exists():
             missing_selftests.append(m.group(1))
 
@@ -1026,7 +1036,7 @@ def _selftest() -> int:
         ("指错的开发约定引用挡", n_hard(guide_ref_errors=["x.py:1 → 开发约定里没有标题「乙」"]) == 1),
     ]
     # 第 11 项：拿真开发约定的标题喂三种写法，确认合法的放行、写错的和按节号的都报。
-    _gn = _guide_heading_names(_read_required(GUIDE))
+    _gn = _guide_heading_names(_guide_all_text())
     _gr = _check_guide_refs({
         "ok.py": "见开发约定「测危险路径不许动真配置」；[开发约定](x.md)「一、安全底线（绝不破坏）」；"
                  "开发约定.md「外部事实从哪里查（加解析逻辑前先读）」；开发约定「1. 代理路径只改 `ANTHROPIC_BASE_URL` 一个字段」",
