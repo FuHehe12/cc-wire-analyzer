@@ -1,6 +1,6 @@
 # 本地工作约定
 
-旧版软件声明支持 Python 3.10+；0.5 的运行与打包版本门槛见[工程与实施](docs/设计/工程与实施.md)。安装依赖：`uv sync`；macOS 使用 `uv sync --extra mac`。当前文档生成使用项目解释器，无额外的 Python 3.12 要求。
+当前分支按 `.python-version` 固定解释器，0.5 的运行与打包版本门槛见[工程与实施](docs/设计/工程与实施.md)。安装依赖：`uv sync --locked --managed-python`；macOS 加 `--extra mac`。验证和打包均先跑 `uv run python tools/checks/runtime_audit.py`，不满足 SQLite 门槛就失败；旧产品入口保持到 D3。
 
 - 启动桌面：`uv run python src/desktop.py`。
 - 浏览器调试：`uv run python src/app.py`，使用启动日志或数据目录 `port.txt` 的实际端口；模板改后重启服务。

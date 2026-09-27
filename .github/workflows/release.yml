@@ -33,20 +33,23 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Set up uv and managed Python
+        uses: astral-sh/setup-uv@v6
         with:
-          python-version: '3.12'
-      - name: Install uv
-        run: pip install uv
+          version: '0.11.19'
       - name: Sync dependencies
-        run: uv sync
+        run: uv sync --locked --managed-python
+      - name: Check Python and SQLite runtime
+        run: uv run python tools/checks/runtime_audit.py
 
       # 全部检查（语法 → 说明书构建 → 静态对账 → 自测）由 verify_all.py 按顺序跑，第一条失败就停。
       # 清单只在那个脚本里维护，这里不再逐条列：以前两处各列一份，update_selftest 曾在这里跑、
       # 文档里漏登。doc_audit 是其中的闸门：文档说了代码里不成立的事就退出 1；「代码有、文档没写」
       # 只提示不挡，否则第一个有意不公开的内部端点就会卡住发版。判据见 doc_audit.py 的 _rows()。
       - name: Verify all
+        env:
+          CCWA_HOME: ${{ runner.temp }}/ccwa-legacy-verify
+          CCWA_CLAUDE_SETTINGS: ${{ runner.temp }}/ccwa-legacy-verify/settings.json
         run: uv run python tools/checks/verify_all.py
 
   build:
@@ -71,16 +74,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Set up uv and managed Python
+        uses: astral-sh/setup-uv@v6
         with:
-          python-version: '3.11'
-
-      - name: Install uv
-        run: pip install uv
+          version: '0.11.19'
 
       - name: Sync dependencies
-        run: uv sync ${{ matrix.extra }}
+        run: uv sync --locked --managed-python ${{ matrix.extra }}
+      - name: Check Python and SQLite runtime
+        run: uv run python tools/checks/runtime_audit.py
 
       # 版本号唯一真源是 git tag（见 docs/开发/开发约定.md「任何地方都不写死版本号」）。构建前从 tag 生成 src/_version.py，
       # exe 运行时 /api/about 因此永远与 tag 一致；顺带同步 pyproject.toml（仅改 CI 工作副本，不入仓库）。
