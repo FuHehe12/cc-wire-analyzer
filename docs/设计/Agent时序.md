@@ -91,9 +91,12 @@
 
 全局身份和查询快照见[公共接口](公共接口.md)，解析条目和来源定位见[协议解析](协议解析.md)。时序层接收 `NormalizedExchange` 的只读投影，不重解析 JSON，也不以去重块作为关系依据。
 
+规则表在导入时只定义纯数据；索引、事实读取器、时钟、客户端信号适配器和调度器由 build_services 注入。模块不在导入时读配置/环境、扫描录制、建线程或连接数据库；跨日计算仅在显式查询或重建调度后进行。
+
 | 模块 | 主要接口 | 责任 |
 |---|---|---|
 | `timeline/signals/{claude,opencode,dsh}.py` | `extract(parsed) -> list[IdentitySignal]` | 有版本的客户端信号提取；所有规则附来源位置 |
+| `timeline/kinds.py` | `classify(parsed, signals, context) -> RequestClassification` | 请求种类和辅助标记的唯一入口；规则按客户端版本登记 |
 | `timeline/context.py` | `find_predecessors(step, index, budget) -> ContextCandidates` | 服务端 response 引用、精确历史承接、分叉和歧义 |
 | `timeline/identity.py` | `assign(step, signals) -> Membership` | 会话和执行者分别确定，来源隔离 |
 | `timeline/turns.py` | `build_turns(branch, signals) -> list[Turn]` | 新输入、重试、机器输入的轮划分 |
@@ -111,6 +114,30 @@
 `Relation = {relation_id, type, from_ref, to_ref, confidence, evidence[], rule_version, state, alternatives[]}`。`type` 为 `context`、`parent_session`、`parent_executor`、`trigger`、`chronological`；`state` 为 `accepted`、`candidate`、`conflict`、`source_missing`。`from_ref/to_ref` 是带类型的 `step/session/executor/call` 引用。`Evidence = {rule_id, source_refs[], compared_refs[], explanation_key}`；解释只说明用到的信号，不写模型猜测。
 
 `Turn = {turn_id, branch_id, input_refs[], origin:human|machine, origin_basis, boundary:reported|inferred, step_ids[], end_state, coverage}`。发起者没有机器证据时仍按人发起显示，`origin_basis=default_human` 明说依据；不能把默认显示当成客户端已经确认了真人输入。边界不完整时 `end_state=unknown`，不会因某一步协议完成就推断 Agent 任务完成。
+
+`TurnOutline={turn_id,session_id,branch_id,origin,origin_basis,boundary,input_parts[],steps[],tools[],end_state,coverage}` 是 Turn 的有界查询投影。input_parts 为 `part_id,step_id,preview,unicode_chars,read_link`；steps 为按本篇顺序排列的 `step_id,kind,status,capture_state,parse_state`；tools 为 `tool_call_id,name,state,result_occurrence_count`。预览最多 160 个字符，数组仍受公共预算和续页机制约束，完整内容按引用读取；不把最后一条协议结束原因当成整轮行为完成。`TimelinePage` 是本篇 TimelineGraph 经公共分页规则裁分后的投影，字段名不另起一套。
+
+### 请求种类与辅助请求
+
+`RequestClassification={kind:RequestKind,auxiliary:bool|null,rule_id,rule_version,confidence:reported|inferred|unresolved,evidence[],candidates[],reason?}`。公开 kind 由 `timeline/kinds.py` 一处产生，协议层只提供结构和来源，UI/统计不再分类。下表是首版 RequestKind 与必须满足的判据；实现后枚举、规则优先级和词表由该模块常量生成，具体客户端措辞放有测试样本和版本范围的规则表，不复制到其他模块。
+
+| kind | 判据与优先级 | auxiliary |
+|---|---|---|
+| count_tokens | 1：已识别协议的精确 token-count 端点和对应请求结构；不能仅在任意 URL 文本中找子串 | true |
+| security | 2：已核验客户端版本的安全审查 system 位置、结构和模板联合匹配；普通用户/工具正文中的标签不算 | true |
+| title | 3：该客户端命名请求的结构化格式且无工具；4：已核验 system 标题模板兜底；不能把任意客户端 json_schema 都叫标题 | true |
+| compact | 5：已核验 system/新增输入的压缩模板或明确压缩用途声明；普通摘要内容不算 | true |
+| subagent | 6：在约定的客户端头/计费结构中明确报告子代理身份；工具名或短 prompt 不能替代 | false |
+| self_prompt | 7：已确定的轮首新增输入精确匹配客户端注入模板，附来源和边界依据；只在历史里见过同句不算 | true |
+| hook_eval | 8：已核验 system 的停止条件判断模板与相应请求结构 | true |
+| notify_eval | 9：无工具且命中已核验 system 的通知判断模板和输入结构 | true |
+| main | 11：已核验主对话声明；12：仅在有证据支持此规则的客户端版本，完整工具请求可作主线兜底 | false |
+| quota_probe | 13：已核验客户端的精确 quota 输入、token 上限、无 system/工具的联合形状 | true |
+| other | 10：已核验 Claude Code 对话形状却无工具且未匹配辅助规则；14：其余未能确定或互相矛盾的情况 | null |
+
+优先级按数字从小到大，门 10 在主线之前；具体 Claude Code 事实与样本基线见[Claude Code 的请求种类](../参考/Claude_Code的请求种类.md)。带客户端版本范围的结构规则在未经核验的版本不强套，改为 other 并附候选与原因；opencode/dsh 只有同等证据的规则才启用，不继承 Claude Code 的措辞兜底。互相矛盾的明确身份信号返回 other、confidence=unresolved 并列候选。不能根据流式/非流式、输出长度、模型便宜程度或时间相近判断种类。
+
+辅助是对本条请求用途的分类，不是父子关系，也不证明其执行成功；辅助请求仍保留录制、会话成员与错误。原文出现明确会话号才挂入该会话，未知执行者不拿最近的主请求替代。kind=other 表示已经判过仍无法归类；timeline 未启用或尚未算到时查询 kind=null 并保留 not_computed/pending，不伪装成 other。安全审查的结构化正文由协议 SpecialRequest 提供，本层不再解析一次；self_prompt 的判定与轮发起者 origin 分开保存，普通机器通知不能一律变辅助。
 
 ## 九、确定性的判定顺序
 
@@ -147,6 +174,7 @@
 | 表 | 域主键 | 关键字段与索引 |
 |---|---|---|
 | `memberships` | `exchange_id` | session/executor/candidate_group、依据、规则版本；索引 session 和 executor |
+| `request_classifications` | `exchange_id` | kind、auxiliary、rule/version、confidence、evidence/candidates；索引 kind；与归属修订同批发布 |
 | `relations` | `relation_id` | 类型、两端全局引用、状态、证据；索引 from/to/type |
 | `turns` | `turn_id` | branch、input refs、origin、boundary、end_state |
 | `turn_steps` | `(turn_id,exchange_id)` | 步在轮内的稳定序号，属于关系的依据 |
@@ -177,6 +205,7 @@
 | 真人人工重发同句、机器注入、失败后重试 | 真人轮不降级；重试保留独立步；机器轮不隐藏 |
 | 工具重复回传、迟到、不同内容、无结果 | 次数按响应调用计，结果出现逐次保留，pending 不算失败 |
 | 未知版本子代理格式、安全审查正文伪装 | 插件降级为候选或未知，不能凭相似文本造确定边 |
+| 请求种类与辅助标记 | 首版每个 kind 一正例/一近似反例；结构化普通请求、历史模板、无工具、冲突身份、未知版本均不误入主线/辅助；过滤/统计/三语词表与同一枚举一致 |
 | 时钟回退、不同 run、流式压缩 | 不出负用时；跨进程不报假精确值；就绪时间与块手算一致 |
 | 清缓存/换规则/读第二页时新增结果 | 同版本重建一致，旧快照不变，新查询读到新关系 |
 | 同代际跨日归属纠正 | 会话 A 原来跨两日，后验关系把第二日某步归 B；旧快照后页及重复读取仍保留 A 原成员，新快照看到 B，旧日期集合不扩大不缩小 |
