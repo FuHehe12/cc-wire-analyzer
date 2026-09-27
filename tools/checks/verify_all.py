@@ -36,6 +36,8 @@ STEPS: list[tuple[str, list[str], str]] = [
     ("静态对账", [PY, "tools/checks/check_i18n_js.py"], "index.html 三语键集同步 + <script> 语法"),
     ("静态对账", [PY, "tools/checks/check_render.py"], "DAG 固定高度卡片的内容不被 overflow 裁掉（v0.4.8 同型防线）"),
     ("静态对账", [PY, "tools/checks/check_refs.py"], "index.html 的 JS 调用与 CSS 类引用都能解析（260807 两个真 bug 的防线）"),
+    ("静态对账", [PY, "tools/checks/check_tokens.py", "--self-test"], "token 检查自己的判据真会响"),
+    ("静态对账", [PY, "tools/checks/check_tokens.py"], "0.5 界面样式不绕开设计 token（界面规格 2.2）"),
     ("静态对账", [PY, "tools/checks/workspace_audit.py", "--self-test"], "目录检查自己的判据真会响"),
     ("静态对账", [PY, "tools/checks/workspace_audit.py"], "必需文件在、已下线路径没回来、README 链接不断、发版工作流的边界"),
 

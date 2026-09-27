@@ -1,0 +1,249 @@
+/* 设计 token：0.5 界面样式的唯一定义处。
+   分层、命名、检查规则和改动步骤见 docs/2-design/界面规格.md「2.2 设计 token 与样式结构（0.5）」，
+   来由见本机 issue 260927_前端设计token与目录结构。检查：uv run python tools/checks/check_tokens.py
+   起步值取自 0.4.43 的三套外观，各档数值等 UI/UX 视觉方向定了再调。 */
+
+/* ── 主题无关：基础色板与尺寸档 ── */
+:root{
+  /* 基础色板，只许在本文件里被引用。名字 = 色系 + HSL 亮度（向下取整，撞号时加一），-aNN 是 NN% 不透明度 */
+  /* ink */
+  --p-ink-08:#131318;
+  --p-ink-08-a72:rgba(19,19,24,0.72);
+  --p-ink-13:#1E1E26;
+  --p-ink-16:#25252F;
+  --p-ink-17:#262630;
+  --p-ink-18:#2A2A35;
+  --p-ink-20:#2E2E38;
+  --p-ink-60:#9797A0;
+  --p-ink-80:#C8C8D0;
+  --p-ink-96:#F5F5F7;
+  /* sand */
+  --p-sand-10:#1A1A1A;
+  --p-sand-32:#5C564C;
+  --p-sand-35:#645C50;  /* 0.4.43 是 #686053，在页面底色上只有 4.37，压暗到 AA */
+  --p-sand-83:#DED8CC;
+  --p-sand-84:#E1DBD0;
+  --p-sand-89:#EDE7DC;
+  --p-sand-94:#F4F2EF;
+  --p-sand-97:#FBFAF8;
+  /* mist */
+  --p-mist-09:#101820;
+  --p-mist-12:#17212B;
+  --p-mist-29:#3D4C57;
+  --p-mist-38:#55646D;
+  --p-mist-81:#C7D4D9;
+  --p-mist-89:#DEE7EA;
+  --p-mist-92:#E8EEF0;
+  --p-mist-94:#EDF3F5;
+  --p-mist-97:#F7FAFB;
+  --p-mist-97-a86:rgba(247,250,251,0.86);
+  /* white */
+  --p-white-100:#FFFFFF;
+  --p-white-100-a88:rgba(255,255,255,0.88);
+  /* gold */
+  --p-gold-07:#211706;
+  --p-gold-62:#E8B855;
+  --p-gold-62-a34:rgba(232,184,85,0.34);
+  --p-gold-62-a58:rgba(232,184,85,0.58);
+  /* ochre */
+  --p-ochre-35:#A16812;
+  --p-ochre-36-a45:rgba(166,107,19,0.45);
+  --p-ochre-46:#C98A25;
+  --p-ochre-46-a30:rgba(201,138,37,0.3);
+  /* teal */
+  --p-teal-21:#15545B;
+  --p-teal-28:#1E6972;
+  --p-teal-28-a24:rgba(30,105,114,0.24);
+  --p-teal-28-a46:rgba(30,105,114,0.46);
+  /* green */
+  --p-green-29:#356A2B;
+  --p-green-30:#237A53;
+  --p-green-58:#4ADE80;
+  /* amber */
+  --p-amber-27:#7A5B13;
+  --p-amber-29:#7B5B1D;
+  --p-amber-56:#FBBF24;
+  /* red */
+  --p-red-41:#A83C2A;
+  --p-red-43:#A93635;
+  --p-red-70:#F87171;
+  /* blue */
+  --p-blue-39:#2A64A1;
+  --p-blue-40:#315F9D;
+  --p-blue-67:#60A5FA;
+  /* 阴影，一套外观三档 */
+  --p-shadow-ink-1:0 1px 2px rgba(0,0,0,0.40),0 2px 6px rgba(0,0,0,0.30);
+  --p-shadow-ink-2:0 14px 32px rgba(0,0,0,0.50),0 4px 10px rgba(0,0,0,0.35);
+  --p-shadow-ink-3:0 16px 44px rgba(0,0,0,0.55),0 6px 16px rgba(0,0,0,0.40);
+  --p-shadow-sand-1:0 1px 3px rgba(45,35,20,0.07);
+  --p-shadow-sand-2:0 8px 24px rgba(45,35,20,0.11);
+  --p-shadow-sand-3:0 14px 36px rgba(45,35,20,0.14);
+  --p-shadow-mist-1:0 1px 3px rgba(31,57,66,0.10),0 1px 2px rgba(31,57,66,0.06);
+  --p-shadow-mist-2:0 12px 30px rgba(31,57,66,0.14),0 3px 8px rgba(31,57,66,0.08);
+  --p-shadow-mist-3:0 18px 42px rgba(31,57,66,0.17),0 6px 14px rgba(31,57,66,0.09);
+
+  /* 字体：打包进产物的三款开源字体，不换成不可再分发的 */
+  --font-ui:"Inter","Noto Sans SC",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  --font-mono:"JetBrains Mono","SF Mono","Menlo","Courier New",monospace;
+
+  /* 字号：0.4.43 用了 16 种（含半像素），起步收成 6 档 */
+  --size-xs:10px;
+  --size-sm:11px;
+  --size-md:12px;
+  --size-lg:13px;
+  --size-xl:16px;
+  --size-2xl:20px;
+
+  /* 字重 */
+  --weight-regular:400;
+  --weight-strong:600;
+  --weight-bold:700;
+
+  /* 行高 */
+  --leading-tight:1.25;
+  --leading-normal:1.5;
+  --leading-relaxed:1.65;
+
+  /* 间距：0.4.43 常用 6、8、10、14px，界面偏紧凑，起步用 2px 细分的小档 */
+  --space-1:2px;
+  --space-2:4px;
+  --space-3:6px;
+  --space-4:8px;
+  --space-5:12px;
+  --space-6:16px;
+  --space-7:24px;
+  --space-8:32px;
+
+  /* 圆角 */
+  --radius-sm:4px;
+  --radius-md:8px;
+  --radius-lg:12px;
+  --radius-round:999px;
+
+  /* 层级：按用途命名，组件里不写数字 */
+  --z-raised:1;
+  --z-sticky:20;
+  --z-dropdown:100;
+  --z-drawer:200;
+  --z-modal:1000;
+  --z-toast:1100;
+
+  /* 动效 */
+  --duration-fast:.12s;
+  --duration-normal:.2s;
+  --easing-standard:ease;
+
+  /* 断点：媒体查询里不能用变量，组件里只许用这两档，写成字面值：
+     760px 窄窗口；1100px 侧栏落到内容下方。下一行由检查脚本读取 */
+  /* @breakpoints: 760px 1100px */
+}
+
+@media (prefers-reduced-motion:reduce){
+  :root{--duration-fast:0s;--duration-normal:0s}
+}
+
+/* 语义 token：组件只引用这一层。三套外观的名字必须完全一样，只换指向哪个基础值。
+   --accent-default 用于文字、边框和描边；实心按钮这类要在上面放 --text-on-accent 的底色用 --accent-strong。
+   下面的 @contrast 行由检查脚本读取：每套外观里，on 前面的文字色放在 on 后面的表面上都要达到给定对比度 */
+/* @contrast 4.5: --text-strong --text-default --text-muted --text-subtle on --surface-card --surface-sunken --surface-subtle --surface-canvas */
+/* @contrast 4.5: --status-ok --status-warn --status-error --status-info on --surface-card --surface-sunken */
+/* @contrast 4.5: --text-on-accent on --accent-strong */
+
+/* ── 深色（默认） ── */
+html:not([data-theme]),html[data-theme="dark"]{
+  /* 表面 */
+  --surface-canvas:var(--p-ink-08);
+  --surface-card:var(--p-ink-13);
+  --surface-sunken:var(--p-ink-16);
+  --surface-subtle:var(--p-ink-18);
+  --surface-header:var(--p-ink-08-a72);
+  /* 边框 */
+  --border-default:var(--p-ink-20);
+  --border-subtle:var(--p-ink-17);
+  /* 文字 */
+  --text-strong:var(--p-white-100);
+  --text-default:var(--p-ink-96);
+  --text-muted:var(--p-ink-80);
+  --text-subtle:var(--p-ink-60);
+  --text-on-accent:var(--p-gold-07);
+  /* 强调、焦点与选中 */
+  --accent-default:var(--p-gold-62);
+  --accent-strong:var(--p-gold-62);
+  --focus-ring:var(--p-gold-62-a58);
+  --selection-bg:var(--p-gold-62-a34);
+  /* 状态 */
+  --status-ok:var(--p-green-58);
+  --status-warn:var(--p-amber-56);
+  --status-error:var(--p-red-70);
+  --status-info:var(--p-blue-67);
+  /* 阴影 */
+  --shadow-raised:var(--p-shadow-ink-1);
+  --shadow-floating:var(--p-shadow-ink-2);
+  --shadow-overlay:var(--p-shadow-ink-3);
+}
+
+/* ── 经典暖灰 ── */
+html[data-theme="classic"]{
+  /* 表面 */
+  --surface-canvas:var(--p-sand-83);
+  --surface-card:var(--p-white-100);
+  --surface-sunken:var(--p-sand-94);
+  --surface-subtle:var(--p-sand-97);
+  --surface-header:var(--p-white-100-a88);
+  /* 边框 */
+  --border-default:var(--p-sand-84);
+  --border-subtle:var(--p-sand-89);
+  /* 文字 */
+  --text-strong:var(--p-sand-10);
+  --text-default:var(--p-sand-10);
+  --text-muted:var(--p-sand-32);
+  --text-subtle:var(--p-sand-35);
+  --text-on-accent:var(--p-white-100);
+  /* 强调、焦点与选中 */
+  --accent-default:var(--p-ochre-46);
+  --accent-strong:var(--p-ochre-35);
+  --focus-ring:var(--p-ochre-36-a45);
+  --selection-bg:var(--p-ochre-46-a30);
+  /* 状态 */
+  --status-ok:var(--p-green-29);
+  --status-warn:var(--p-amber-29);
+  --status-error:var(--p-red-41);
+  --status-info:var(--p-blue-40);
+  /* 阴影 */
+  --shadow-raised:var(--p-shadow-sand-1);
+  --shadow-floating:var(--p-shadow-sand-2);
+  --shadow-overlay:var(--p-shadow-sand-3);
+}
+
+/* ── 实验室日光 ── */
+html[data-theme="light"]{
+  /* 表面 */
+  --surface-canvas:var(--p-mist-92);
+  --surface-card:var(--p-white-100);
+  --surface-sunken:var(--p-mist-94);
+  --surface-subtle:var(--p-mist-97);
+  --surface-header:var(--p-mist-97-a86);
+  /* 边框 */
+  --border-default:var(--p-mist-81);
+  --border-subtle:var(--p-mist-89);
+  /* 文字 */
+  --text-strong:var(--p-mist-09);
+  --text-default:var(--p-mist-12);
+  --text-muted:var(--p-mist-29);
+  --text-subtle:var(--p-mist-38);
+  --text-on-accent:var(--p-white-100);
+  /* 强调、焦点与选中 */
+  --accent-default:var(--p-teal-28);
+  --accent-strong:var(--p-teal-21);
+  --focus-ring:var(--p-teal-28-a46);
+  --selection-bg:var(--p-teal-28-a24);
+  /* 状态 */
+  --status-ok:var(--p-green-30);
+  --status-warn:var(--p-amber-27);
+  --status-error:var(--p-red-43);
+  --status-info:var(--p-blue-39);
+  /* 阴影 */
+  --shadow-raised:var(--p-shadow-mist-1);
+  --shadow-floating:var(--p-shadow-mist-2);
+  --shadow-overlay:var(--p-shadow-mist-3);
+}
