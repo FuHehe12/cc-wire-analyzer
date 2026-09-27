@@ -30,6 +30,10 @@ STEPS: list[tuple[str, list[str], str]] = [
     ("运行环境", [PY, "tools/checks/runtime_audit.py", "--self-test"], "Python/SQLite 版本边界的坏样例会失败"),
     ("运行环境", [PY, "tools/checks/runtime_audit.py"], "验证和双平台打包使用固定 Python 与满足门槛的 SQLite"),
     ("语法", [PY, "-m", "compileall", "-q", "src", "tests", "tools"], "全部 Python 文件能编译"),
+    ("新架构", [PY, "tools/checks/architecture_audit.py", "--self-test"], "新包反向依赖、动态定位、导入副作用等坏样例必须失败"),
+    ("新架构", [PY, "tools/checks/architecture_audit.py"], "新包依赖白名单、功能编号、单一导入身份和500行限制"),
+    ("合同生成", [PY, "tools/build/build_contracts.py"], "从实际登记生成并验证 JSON Schema 与 JSDoc"),
+    ("合同生成", ["node", "--check", "build/contracts/api.types.js"], "生成的前端类型文件是合法 JavaScript"),
     ("说明书", [PY, "tools/build/build_docs.py"], "0.5 文档按当前导航完整编译；旧说明书原料已下线"),
     ("说明书", [PY, "tools/checks/docs_links_audit.py", "--self-test"], "生成网页链接检查可抓住改写后的断链和目录逃逸"),
     ("说明书", [PY, "tools/checks/docs_links_audit.py"], "检查生成外壳和 Markdown 渲染后的链接、图片及脚本"),
@@ -80,6 +84,9 @@ STEPS: list[tuple[str, list[str], str]] = [
     ("自测", ["node", "tests/observe_map_selftest.js"], "三语、预测窗口、原判断与核对、缺失/空返回、转义与主题 token"),
     ("自测", ["node", "tests/observe_guide_selftest.js"],
      "「复制接入说明」三语×已建/未建观测的文本：走同一条 copyAndReport、含关键契约词、无未解析插值、URL 编码正确"),
+    ("0.5 合约", [PY, "-m", "pytest", "tests/v05/unit", "tests/v05/contract", "-q",
+                  "-m", "not (e2e or manual or paid or macos)"],
+     "公共类型、显式组装、导入守卫和真实服务/本地合成上游；不执行平台/付费/浏览器项"),
 ]
 
 
@@ -92,8 +99,36 @@ def unregistered_selftests() -> list[str]:
     registered = {c for _, cmd, _ in STEPS for c in cmd}
     found = sorted(p.relative_to(ROOT).as_posix()
                    for pat in ("*_selftest.py", "*_selftest.js")
-                   for p in (ROOT / "tests").glob(pat))
+                   for p in (ROOT / "tests").rglob(pat))
     return [f for f in found if f not in registered]
+
+
+def unregistered_v05_tests() -> list[str]:
+    """New suites use recursive framework collection; unknown folders fail closed."""
+    errors = []
+    root = ROOT / "tests/v05"
+    commands = [cmd for _, cmd, _ in STEPS]
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(ROOT).as_posix()
+        if path.suffix == ".py" and (path.name.startswith("test_") or path.stem.endswith("_test")):
+            suite = path.relative_to(root).parts[0]
+            if suite in {"unit", "contract"}:
+                if not any("pytest" in cmd and f"tests/v05/{suite}" in cmd for cmd in commands):
+                    errors.append(relative)
+            else:
+                errors.append(relative + "：需登记该层执行器和运行边界")
+        elif path.suffix in {".js", ".mjs", ".cjs"}:
+            if not any(cmd[:2] == ["node", "--test"] and
+                       any(relative.startswith(arg.rstrip("/") + "/") or relative == arg for arg in cmd[2:])
+                       for cmd in commands):
+                errors.append(relative)
+    for suite in ("unit", "contract"):
+        if not any(path.name.startswith("test_") or path.stem.endswith("_test")
+                   for path in (root / suite).rglob("*.py")):
+            errors.append(f"tests/v05/{suite}：已登记的测试层为空")
+    return errors
 
 
 def main() -> int:
@@ -111,7 +146,7 @@ def main() -> int:
             print(f"{i:2d}. [{stage}] {_label(cmd)}\n      {what}")
         return 0
 
-    missing = unregistered_selftests()
+    missing = unregistered_selftests() + unregistered_v05_tests()
     if missing:
         print("verify_all: 这些自测没登记进 tools/checks/verify_all.py 的 STEPS，先登记再跑：")
         for f in missing:

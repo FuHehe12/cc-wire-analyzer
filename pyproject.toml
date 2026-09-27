@@ -8,6 +8,7 @@ requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = [
     "aiohttp==3.14.3",  # 0.5 async HTTP server; old Flask entry stays until D3
+    "jsonschema>=4.23,<5",  # shared 0.5 input/output contracts
     "flask>=3.0",
     "httpx>=0.27",
     "pywebview>=5.0",
@@ -36,3 +37,15 @@ package = false
 
 [dependency-groups]
 dev = ["pytest>=8.4,<10"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/v05"]
+addopts = "--strict-markers"
+markers = [
+    "unit: isolated pure and small-fixture checks",
+    "contract: real local processes and HTTP contracts",
+    "e2e: CI browser workflows",
+    "manual: explicit platform or human verification",
+    "paid: explicitly authorized real model calls",
+    "macos: requires a real macOS environment",
+]

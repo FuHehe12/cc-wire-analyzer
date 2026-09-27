@@ -110,8 +110,6 @@ DRAFT_05 = {"docs/设计/Agent接口梳理.md", "docs/设计/公共接口.md", "
 # 迁移期间明确规划、尚未创建的新入口。只免指定文档中的反引号路径声明，
 # 不免 Markdown 链接，也不免该文档里的其他缺失文件；A0 创建文件后撤下相应声明。
 PLANNED_PATHS = {
-    "docs/设计/架构总览.md": {"src/main.py", "src/ccwa/entry.py"},
-    "docs/设计/工程与实施.md": {"src/main.py", "tests/v05/conftest.py"},
     "docs/设计/前端实现.md": {"src/templates/v05/index.html", "src/templates/v05/view.html"},
 }
 
@@ -693,6 +691,10 @@ def _document_texts(paths: list[pathlib.Path], root: pathlib.Path) -> dict[str, 
     return {p.relative_to(root).as_posix(): _read(p) for p in paths if p.exists()}
 
 
+def _repo_path_exists(relative: str) -> bool:
+    return (ROOT / relative).exists()
+
+
 def _planned_path_errors(doc_text: dict[str, str]) -> list[str]:
     """精确声明不能在文档删掉引用或新入口已实现后继续留作永久豁免。"""
     errors = []
@@ -700,7 +702,7 @@ def _planned_path_errors(doc_text: dict[str, str]) -> list[str]:
         for path in sorted(paths):
             if f"`{path}`" not in doc_text.get(doc, ""):
                 errors.append(f"{doc} → {path}：计划路径已无正文引用，请撤下声明")
-            elif (ROOT / path).exists():
+            elif _repo_path_exists(path):
                 errors.append(f"{doc} → {path}：计划文件已创建，请撤下声明并按现行文件核对")
     return errors
 
@@ -748,7 +750,7 @@ def audit() -> dict:
     _cands = []
     for name, text in doc_text.items():
         for m in re.finditer(r"`((?:src|tests|tools|docs)/[A-Za-z0-9_./-]+\.(?:py|md|html))`", text):
-            if not (ROOT / m.group(1)).exists():
+            if not _repo_path_exists(m.group(1)):
                 _cands.append({"doc": name, "path": m.group(1)})
     # 生成物（gitignore 的）不算断链：仓库里本来就没有，文档提它是在讲构建机制
     _ignored = _git_ignored(sorted({c["path"] for c in _cands}))
@@ -1106,6 +1108,7 @@ def _selftest() -> int:
         }
         with patch(__name__ + "._document_texts", return_value=texts.copy()), \
                 patch(__name__ + ".GUIDE_FALLBACK", fallback), \
+                patch(__name__ + "._repo_path_exists", side_effect=lambda p: (fixture_root / p).exists()), \
                 patch(__name__ + ".PLANNED_PATHS", fixture_plans):
             fixture_result = audit()
         with patch(__name__ + ".ROOT", fixture_root), patch(__name__ + ".DOC_FILES", fixture_paths), \
