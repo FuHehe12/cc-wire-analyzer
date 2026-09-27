@@ -88,6 +88,9 @@ DOC_FILES = (sorted(DOCS.rglob("*.md"))
              + [ROOT / "README.md", ROOT / "CONTRIBUTING.md"])
 # 端点表也在代码里躺着一份（产物自带的说明书回落），一并当"文档面"对账。
 GUIDE_FALLBACK = SRC / "app.py"
+# 0.5 设计稿（260927）：写的是 0.5 打算要的接口，程序还是 0.4，所以只免「文档提到但代码没有的端点」
+# 这一项，断链、路径、章节引用照常查。0.5 程序实现后把接口定稿写进 API 契约，再从这里删掉。
+DRAFT_05 = {"Agent接口梳理.md"}
 
 # **别的工具的端点**。文档里出现它们是正常的——`docs/guides/同类工具构建手册.md` 的主题
 # 就是给其他 agent 工具做同类分析器，写到被测工具的端点是这份文档的本职内容。
@@ -686,7 +689,8 @@ def audit() -> dict:
     # 「不是本服务的端点引用」有**两层**，别只修撞见的那层（惯犯 ⑦）：上面那个先行断言管的是
     # 「长得像 URL 的」，EXTERNAL_ENDPOINTS 管的是「长得完全像本项目端点、只是主语不是本项目」
     # ——同类工具构建手册的主题就是给别的 agent 工具做分析器，写到它们的端点是常态。
-    mentioned = set(re.findall(r"(?<![:\w])`?(/api/[a-zA-Z0-9_/<>-]+)", joined))
+    joined_current = "\n".join(v for k, v in doc_text.items() if k not in DRAFT_05)
+    mentioned = set(re.findall(r"(?<![:\w])`?(/api/[a-zA-Z0-9_/<>-]+)", joined_current))
     ghost_routes = sorted(
         m for m in mentioned
         if m not in EXTERNAL_ENDPOINTS
