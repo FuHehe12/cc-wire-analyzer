@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / 'docs'
 OUT = ROOT / 'build' / 'docs'
 STATIC = ROOT / 'src' / 'static'
+LEGACY_GROUP = '旧版参考（0.4.43）'
 
 # (分组名, [(相对 docs 的路径, 导航里显示的名字), ...])；路径写 None 的一项是组里的小标题
 NAV = [
@@ -70,7 +71,7 @@ NAV = [
         ('参考/Claude_Code的请求种类.md', 'Claude Code 的请求种类'),
         ('参考/通信过程分析独立性验证.md', '通信过程分析独立性验证'),
     ]),
-    ('使用（0.4.43 的说明，0.5 做完再重写）', [
+    (LEGACY_GROUP, [
         ('使用/AI_USAGE.md', 'AI_USAGE'),
         ('使用/API契约.md', 'API 契约'),
         ('使用/界面导览.md', '界面导览'),
@@ -88,7 +89,9 @@ a{color:#2F6E8F;text-decoration:none}a:hover{text-decoration:underline}
 nav.side{border-right:1px solid var(--line);padding:20px 16px;position:sticky;top:0;height:100vh;overflow:auto;background:#F4F4F1}
 nav.side .brand{font-weight:600;font-size:15px;margin:0 0 4px}
 nav.side .sub{font-size:12px;color:var(--faint);margin-bottom:16px}
-nav.side h4{font-size:13px;color:var(--text);font-weight:600;margin:20px 0 6px;letter-spacing:.5px}
+nav.side h4,nav.side summary{font-size:13px;color:var(--text);font-weight:600;margin:20px 0 6px;letter-spacing:.5px}
+nav.side summary{cursor:pointer;border-radius:4px}
+nav.side summary:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 nav.side h5{font-size:12px;color:var(--muted);font-weight:500;margin:10px 0 2px 10px}
 nav.side a{display:block;padding:4px 10px;border-radius:6px;color:var(--text);font-size:14px}
 nav.side a:hover{background:#EAEAE5;text-decoration:none}
@@ -192,13 +195,19 @@ def page(rel: str, title: str, text: str, prev, nxt) -> str:
     up = '../' * depth
     nav = ['<div class="brand">CC Wire Analyzer</div><div class="sub">0.5.x 文档 · rewrite-0.5 分支</div>']
     for group, items in NAV:
-        nav.append(f'<h4>{html.escape(group)}</h4>')
+        if group == LEGACY_GROUP:
+            opened = ' open' if any(r == rel for r, _ in items) else ''
+            nav.append(f'<details class="legacy-nav"{opened}><summary>{html.escape(group)}</summary>')
+        else:
+            nav.append(f'<h4>{html.escape(group)}</h4>')
         for r, name in items:
             if r is None:
                 nav.append(f'<h5>{html.escape(name)}</h5>')
                 continue
             cls = ' class="on"' if r == rel else ''
             nav.append(f'<a{cls} href="{up}{html.escape(r[:-3])}.html">{html.escape(name)}</a>')
+        if group == LEGACY_GROUP:
+            nav.append('</details>')
     pager = '<div class="pager"><span>'
     if prev:
         pager += f'← <a href="{up}{html.escape(prev[0][:-3])}.html">{html.escape(prev[1])}</a>'
@@ -253,11 +262,16 @@ def main():
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(extra, dst)
 
-    for i, rel in enumerate(listed):
+    # 两个版本各自翻页，读完当前文档不会直接进入旧版说明。
+    legacy = [r for group, items in NAV if group == LEGACY_GROUP for r, _ in items if r]
+    current = [r for r in listed if r not in legacy]
+    for rel in listed:
+        sequence = legacy if rel in legacy else current
+        i = sequence.index(rel)
         text = (DOCS / rel).read_text(encoding='utf-8')
         title = next((l[2:].strip() for l in text.splitlines() if l.startswith('# ')), rel)
-        prev = (listed[i - 1], title_of(listed[i - 1])) if i else None
-        nxt = (listed[i + 1], title_of(listed[i + 1])) if i + 1 < len(listed) else None
+        prev = (sequence[i - 1], title_of(sequence[i - 1])) if i else None
+        nxt = (sequence[i + 1], title_of(sequence[i + 1])) if i + 1 < len(sequence) else None
         dst = OUT / (rel[:-3] + '.html')
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_text(page(rel, title, text, prev, nxt), encoding='utf-8')
