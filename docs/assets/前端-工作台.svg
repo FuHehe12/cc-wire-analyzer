@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="560" viewBox="0 0 720 560" role="img" aria-labelledby="title desc">
+<title id="title">录制工作台的布局与范围</title><desc id="desc">顶部保持本机录制状态和查看范围，列表用于找请求，下方树与正文用于读选中对象。示例记录为说明布局的虚构数据。</desc>
+<defs><style>text{font-family:system-ui,-apple-system,'Microsoft YaHei',sans-serif;fill:#1E1E1E;font-size:12px}.title{font-size:15px;font-weight:600}.small{font-size:11px;fill:#575757}.mono{font-family:ui-monospace,Consolas,monospace;font-size:11px}.strong{font-weight:600}.line{stroke:#D5D5D0;stroke-width:1}.green{fill:#2D5A34}.note{font-size:12px;fill:#575757}</style></defs>
+<rect width="720" height="560" rx="8" fill="#F9F9F7"/>
+<text x="24" y="29" class="title">录制工作台：先找请求，再核对结构与原文</text>
+<text x="24" y="49" class="small">设计示意 · 示意数据 · 各区域随窗口与缩放调整</text>
+<rect x="20" y="64" width="680" height="422" rx="6" fill="#FFFFFF" stroke="#D5D5D0"/>
+<path d="M20 103H700 M20 143H700 M20 179H700 M20 207H700 M20 235H700 M20 263H700 M20 294H700 M20 330H700" class="line" fill="none"/>
+<rect x="30" y="72" width="58" height="25" rx="4" fill="#D4E4D8"/>
+<text x="42" y="89" class="strong green">录制</text><text x="101" y="89">提示词</text><text x="161" y="89">诊断</text><text x="209" y="89">数据</text><text x="257" y="89">设置</text>
+<circle cx="458" cy="85" r="4" fill="#4A8C5C"/><text x="470" y="89" class="green">本机录制中</text>
+<text x="574" y="89">接入</text><text x="627" y="89">任务 2</text>
+<text x="32" y="121" class="strong">查看：导入 · 工作站 B</text><text x="229" y="121">9 月 26–27 日</text><text x="353" y="121" class="small">UTC+08:00</text>
+<rect x="460" y="110" width="124" height="25" rx="4" fill="#FAFAFA" stroke="#D5D5D0"/><text x="470" y="127">客户端：全部</text>
+<rect x="594" y="110" width="94" height="25" rx="4" fill="#FAFAFA" stroke="#D5D5D0"/><text x="606" y="127">筛选 2 项</text>
+<text x="32" y="166" class="strong green">请求</text><path d="M30 176H63" stroke="#4A8C5C" stroke-width="2"/>
+<text x="82" y="166">会话</text><text x="132" y="166">时序</text>
+<text x="225" y="166" class="small">最新录入在前</text><text x="470" y="166" class="small">匹配 83 · 已读 50 · 新增 3</text>
+<text x="32" y="197" class="small">发生时间</text><text x="112" y="197" class="small">客户端</text><text x="208" y="197" class="small">内容摘要</text><text x="431" y="197" class="small">模型</text><text x="528" y="197" class="small">状态</text><text x="614" y="197" class="small">耗时</text>
+<text x="32" y="226" class="mono">10:42:08</text><text x="112" y="226">opencode</text><text x="208" y="226">读取配置与返回参数</text><text x="431" y="226" class="mono">model-a</text><text x="528" y="226">完成</text><text x="614" y="226" class="mono">2.1s</text>
+<rect x="21" y="236" width="678" height="27" fill="#D4E4D8"/><rect x="21" y="236" width="3" height="27" fill="#4A8C5C"/>
+<text x="32" y="254" class="mono">10:41:52</text><text x="112" y="254">Claude Code</text><text x="208" y="254" class="strong">检查一次工具调用的结果</text><text x="431" y="254" class="mono">model-b</text><text x="528" y="254">中断</text><text x="614" y="254" class="mono">8.4s</text>
+<text x="32" y="283" class="mono">10:41:30</text><text x="112" y="283">dsh</text><text x="208" y="283">继续上一轮请求</text><text x="431" y="283" class="mono">model-a</text><text x="528" y="283">完成</text><text x="614" y="283" class="mono">1.7s</text>
+<text x="32" y="317" class="strong">选中请求</text><text x="110" y="317" class="mono">st_…42</text><text x="202" y="317" class="small">工作站 B · 9 月 27 日 · 录制残缺</text><text x="537" y="317">时序定位</text><text x="625" y="317">星标</text>
+<path d="M202 330V486 M442 366V469" class="line"/>
+<text x="34" y="353">概览</text><text x="34" y="378">参数</text>
+<rect x="26" y="389" width="169" height="25" rx="3" fill="#D4E4D8"/><text x="34" y="406" class="strong green">工具调用 1</text>
+<text x="47" y="432" class="mono">read_file</text><text x="34" y="461">原始报文</text>
+<text x="216" y="352" class="strong">工具：read_file</text><text x="485" y="352" class="small">明确配对 · 查看依据</text>
+<text x="216" y="384" class="strong">传入参数</text><text x="458" y="384" class="strong">返回结果</text>
+<text x="216" y="409" class="mono">{</text><text x="230" y="430" class="mono">"path": "config.json"</text><text x="216" y="451" class="mono">}</text>
+<text x="458" y="409">已录到 1 个结果</text><text x="458" y="432" class="small">后续响应中断，缺口已标记</text><text x="458" y="457" class="green">复制整块 · 查看原文</text>
+<text x="24" y="514" class="note">表格找对象　→　目录找部分　→　正文读内容　→　原文核对依据</text>
+<text x="24" y="538" class="small">顶部的本机状态与查看来源分开；切换筛选不会改变已经打开的请求身份。</text>
+</svg>

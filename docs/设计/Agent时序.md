@@ -86,3 +86,99 @@
 几段「陆续到达用时」可能重叠，不能相加说成模型总用时；等第一段思考的时间、思考 token 数，也不能倒推出模型内部想了多久。工具结果隔的时间里包括排队、等你确认、并发的其他工具、打包和网络，不能分摊给并发的几个工具说成各自的执行时间。时间先后不清楚，或者两个代理进程的时钟没法比，这项就不给。
 
 压缩过的流式响应要逐块重放，一个事件的时间取「让它能完整解码的最后一个原始块的到达时间」。所以必须保留每一块的位置、长度和顺序（见[录制与存储](录制与存储.md)「一步里记什么」）；只存最终文本再配一串时间，是还原不出这个的。墙上时间只用来显示，要跨进程统计关键路径，先处理时钟不可比和数据缺口。
+
+## 八、模块和内部接口
+
+全局身份和查询快照见[公共接口](公共接口.md)，解析条目和来源定位见[协议解析](协议解析.md)。时序层接收 `NormalizedExchange` 的只读投影，不重解析 JSON，也不以去重块作为关系依据。
+
+| 模块 | 主要接口 | 责任 |
+|---|---|---|
+| `timeline/signals/{claude,opencode,dsh}.py` | `extract(parsed) -> list[IdentitySignal]` | 有版本的客户端信号提取；所有规则附来源位置 |
+| `timeline/context.py` | `find_predecessors(step, index, budget) -> ContextCandidates` | 服务端 response 引用、精确历史承接、分叉和歧义 |
+| `timeline/identity.py` | `assign(step, signals) -> Membership` | 会话和执行者分别确定，来源隔离 |
+| `timeline/turns.py` | `build_turns(branch, signals) -> list[Turn]` | 新输入、重试、机器输入的轮划分 |
+| `timeline/tools.py` | `pair(calls, results, relations) -> PairingResult` | 调用与每次结果出现的配对 |
+| `timeline/timing.py` | `measure(step, arrivals, parsed) -> Timing` | 单调时间、内容就绪和缺数据原因 |
+| `timeline/graph.py` | `project(ctx, scope) -> TimelineGraph` | 泳道、点、边、折叠分组；数据与像素布局分开 |
+| `timeline/service.py` | `rebuild(scope, ctx, job)`、`apply_commits(events)` | 受影响范围重算并发布缓存，更新会话目录 |
+
+`IdentitySignal = {type,value,namespace?,source_ref,client,client_version?,detector_version,confidence}`；`confidence=reported|inferred|unresolved` 对应本篇第二节三档，不使用模型概率。命名空间由源身份与明确的客户端安装/账户范围共同确定；没有足够身份范围时标 `namespace_incomplete`，不拿不同来源的同字符串合并。`Membership = {session_id?,client_session_id?,actor_id?,confidence,evidence[],candidate_group_id?}`；`client_session_id` 保留客户端原文，Q-17 精确查这个字段。
+
+`membership` 调度标志由查询层展示为 `not_computed|computed`；只有 computed 才附本节 Membership 及其 confidence。阶段 B 尚未启用 timeline，步骤的派生 session_id/turn_id/actor_id 都为空，membership=not_computed，不能把未运行算法显示成 unresolved，也不能由 client_session_id 直接造本机会话。阶段 C 启用 timeline 后，从事实和协议结果重建新能力代际，跨日目录只有完整发布后才提供会话查询。
+
+`Session = {session_id,source_id,client,client_session_id?,namespace,first_seen_at,last_seen_at,step_count,turn_count?,actors[],membership_state,coverage}`。本机会话编号由身份范围、客户端编号和划分版本确定性生成，和日期无关；同版本重建稳定，换划分版本按公共接口以快照解析旧 ID。无明确编号的候选分组单独给 `candidate_group_id`，不冒充已确认会话。`Actor = {actor_id,reported_actor_id,identity_scope,evidence[]}`。执行者身份只能从明确报告中生成，不能拿 `launch_id` 或会话编号顶替。
+
+`Relation = {relation_id, type, from_ref, to_ref, confidence, evidence[], rule_version, state, alternatives[]}`。`type` 为 `context`、`parent_session`、`parent_executor`、`trigger`、`chronological`；`state` 为 `accepted`、`candidate`、`conflict`、`source_missing`。`from_ref/to_ref` 是带类型的 `step/session/executor/call` 引用。`Evidence = {rule_id, source_refs[], compared_refs[], explanation_key}`；解释只说明用到的信号，不写模型猜测。
+
+`Turn = {turn_id, branch_id, input_refs[], origin:human|machine, origin_basis, boundary:reported|inferred, step_ids[], end_state, coverage}`。发起者没有机器证据时仍按人发起显示，`origin_basis=default_human` 明说依据；不能把默认显示当成客户端已经确认了真人输入。边界不完整时 `end_state=unknown`，不会因某一步协议完成就推断 Agent 任务完成。
+
+## 九、确定性的判定顺序
+
+1. 先按源身份读取全部相关日期的解析投影，提取明确会话/执行者/父级/输入信号；客户端插件只增补信号，不覆盖协议条目。
+2. 对服务端 response 引用精确匹配同一源、同一上游身份空间内已经录到的响应 ID。只有一个目标才建 `context`；重复 ID 保留候选，没录到则 `source_missing`。
+3. 对无显式引用的请求，将角色、容器顺序、item 类型和可确认内容构成上下文序列。长度与 SHA-256 筛选后，逐项读取正文或参数做字节相等核对。匹配完整前驱历史与响应后只建立 `inferred` 的上下文承接；相同前缀不证明同会话。
+4. 有明确会话号则在身份范围内归会话；没有则只把可连的上下文分成候选分组。存在多个同样匹配的前驱时保留多候选，并行分支不任取最近一条。
+5. 建轮时先使用明确输入/轮号；没有时，在唯一上下文支路中识别新增、非工具结果的输入。重发同一个未完成请求是重试候选，不新开真人轮。用户重复发同一句但历史不同，仍可形成新轮。机器轮必须有已核验的机器注入结构；不认识的 user 内容按人发起显示。
+6. 工具配对、父子和触发各算各的。最后检查层次冲突和图环，冲突返回数据而不是“修正”时间或删点。
+
+精确上下文采用带类型的序列，不把多个文本用无分隔字符串拼接；工具 ID 改写、思考省略、上下文压缩、协议转换会造成不可比，返回 `context_break`。允许客户端明确的压缩信号说明断点原因，不能用编辑距离阈值自动接回。图上的“重试”是 `RetryGroup = {step_ids, confidence, reason, evidence}`：同线路/分支、请求规范内容相同、前一步失败或未结束才列候选；HTTP 请求仍逐条保留。
+
+上下文候选索引以源、明确身份范围、序列长度和末端条目哈希查找。每步最多核对 64 个候选、64MiB 文本、100ms 一个时间片；超预算返回 `candidate_budget_exceeded` 和剩余数，交后台作业继续，不能从已扫描候选中挑一个当唯一答案。处理的日期和实际扫描范围写进 coverage，跨日关系不用“每天重置”的捷径。
+
+### 工具配对的判定表
+
+`ToolCall = {tool_call_id, step_id, part_id, candidate_index, ordinal, call_id?, name?, execution, input_ref, parameters_ready_at?, state, result_occurrences[], pairing_evidence[]}`；`tool_call_id` 由原始响应发生位置生成，与协议调用 ID 无关。`ResultOccurrence = {occurrence_id, step_id, part_id, call_id?, content_ref, content_hash, error_marker, first_seen, paired_tool_call_ids[], pairing_state}`。同一结果在十次历史里回传，保存十次出现，但工具调用次数只算一处实际响应调用；历史里只有调用、没录到原响应时单列 `history_only`。
+
+| 条件 | 配对结果 |
+|---|---|
+| 同一源、同一明确执行者或唯一上下文支路、调用 ID 相同、顺序可成立、只有一个候选 | `paired`，列依据和所有结果出现 |
+| 多个执行者用了同一个调用 ID，结果执行者未知 | `ambiguous`，完整列候选，结果不分摊给每个调用 |
+| 结果先出现，调用只在请求历史里出现 | `history_only`，展示历史证据，不新增实测调用次数 |
+| 响应调用存在，后续请求尚未出现结果 | `pending`，显示“尚未看到结果” |
+| 同一响应里有服务端调用和结果 | 在该响应输出条目内按服务端协议 ID 配对，`execution=server` |
+| 调用 ID 缺失或存在无法核验的改写 | `unmatched`，不靠工具名、参数文本或时间距离硬配 |
+
+同一调用收到内容不同的多份结果时全部保留并标 `multiple_distinct_results`。结果重复与否按类型、长度、哈希初筛，再核对全文；错误状态只取明确字段。Claude Code 的任务描述子串匹配仅可产生候选说明，不沿用旧版 `build_dag()` 中的匹配即确定触发边；这就是旧代码需改造的实质。
+
+## 十、缓存、增量和图数据
+
+下表定义时序域的表；代际和有效缓存修订区间由[录制与存储](录制与存储.md)统一管理，表主键均加 `generation_id,valid_from_revision`。跨日引用使用公共身份，不对其他日库建立 SQL 外键。
+
+| 表 | 域主键 | 关键字段与索引 |
+|---|---|---|
+| `memberships` | `exchange_id` | session/executor/candidate_group、依据、规则版本；索引 session 和 executor |
+| `relations` | `relation_id` | 类型、两端全局引用、状态、证据；索引 from/to/type |
+| `turns` | `turn_id` | branch、input refs、origin、boundary、end_state |
+| `turn_steps` | `(turn_id,exchange_id)` | 步在轮内的稳定序号，属于关系的依据 |
+| `tool_calls` | `tool_call_id` | item、call_id、name、execution、状态；索引 `(call_id,name)` |
+| `result_occurrences` | `occurrence_id` | item、内容引用、配对状态、明确错误标记 |
+| `tool_pairs` | `(tool_call_id,occurrence_id)` | 证据与配对级别；同库对 call/result 建外键 |
+| `timings` | `exchange_id` | 各指标值、basis、quality、missing_reason |
+
+增量提交可能影响本步、明确上下文后继、同调用 ID 的待配对结果和同会话轮统计。索引记录反向依赖；重算受影响集合，不能只重算新来的这一步。影响集合超 1,000 步或碰到规则版本变化时，提交该会话的后台重建作业，旧代际继续提供查询并标计算水位。跨日发布使用[录制与存储](录制与存储.md)「跨日会话目录的发布与查询冻结」定义的 GenerationRef 向量与 catalog 原子切换；同一 generation 的每次归属纠正也分配 cache_revision，并版本化会话成员行。查询只根据冻结的 membership_catalog_revision 和 resolved_days 读取历史成员，不能翻页时再查当前会话目录。
+
+`TimelineGraph = {lanes[], nodes[], edges[], groups[], external_refs[], coverage}`。`Lane={lane_id,session_id?,actor_id?,label_ref,identity_state}`；`Node={step_id,lane_id?,turn_id?,started_at,ended_at?,kind,status,timing_ref}`；`Edge` 就是 `Relation` 的显示投影；`Group={group_id,type:turn|retry|tool_cycle,step_ids[],summary}`。后端不输出像素坐标；前端按[界面规格](界面规格.md)布局。分页边两端未在本页时，返回 `external_refs` 和直接定位链接，不能把边静默丢掉。折叠节点附被折叠步数、错误数和不确定数。
+
+请求列表按入库顺序倒排，排序的完整定义在[公共接口](公共接口.md)。会话内按 `(order_utc_us,run_id,started_mono_ns,step_id)` 展示：`order_utc_us` 使用 run 的初始墙钟加单调增量折算，只用于排列，原始墙钟仍显示。旧迁移记录缺单调时间时退到原始墙钟，再用稳定 step_id 决胜；墙钟跳变的区段附 `clock_discontinuity`。跨 run 的折算时间仅提供可重复显示，不能证明因果或用于精确耗时；并发和不可比仍保留。
+
+## 十一、时间指标的类型与聚合
+
+`TimingValue = {value_ms:float|null, basis, quality:exact|partial|unavailable, missing_reason?, source_refs[]}`；`Timing` 字段为 `upload`、`response_headers`、`first_byte`、`first_text`、`first_reasoning`、`first_tool_call`、`text_span`、`reasoning_span`、`communication_total`。计算公式只在本篇「耗时怎么算」定义，接口和 UI 不重新算。缺必要时间、跨 run 单调时钟不可比、数值为负、原文缺口导致就绪时刻不明都返回空并给原因。
+
+工具的 `result_return_gap` 取完整调用参数就绪与结果请求首字节的同 run 单调时间差；若只在不同进程记录两端，仍可显示两端墙钟，差值为空。并行工具均有自己的观察间隔，不能拿这一段时间平均分配。轮同时给 `observed_span`（最早开始到最晚结束）与 `communication_sum`（各步通信时间之和），字段和标签都分开；前者缺边界时标 partial，后者不能叫“轮实际执行用时”。跨会话汇总附参与和跳过数，空值不当零纳入平均。
+
+## 十二、实现验收与现存证据边界
+
+| 样本 | 验收结果 |
+|---|---|
+| 三客户端、三协议、跨午夜的明确会话号 | 会话身份不随日期/模型/协议变化；请求列表入库顺序独立 |
+| 去掉全部客户端私有头 | 协议解析正常、候选上下文可建立、会话和执行者明确未确定 |
+| 复制历史、双分支、两个执行者同 call_id | 不产生唯一假父级/工具配对；备选证据可查看 |
+| 真人人工重发同句、机器注入、失败后重试 | 真人轮不降级；重试保留独立步；机器轮不隐藏 |
+| 工具重复回传、迟到、不同内容、无结果 | 次数按响应调用计，结果出现逐次保留，pending 不算失败 |
+| 未知版本子代理格式、安全审查正文伪装 | 插件降级为候选或未知，不能凭相似文本造确定边 |
+| 时钟回退、不同 run、流式压缩 | 不出负用时；跨进程不报假精确值；就绪时间与块手算一致 |
+| 清缓存/换规则/读第二页时新增结果 | 同版本重建一致，旧快照不变，新查询读到新关系 |
+| 同代际跨日归属纠正 | 会话 A 原来跨两日，后验关系把第二日某步归 B；旧快照后页及重复读取仍保留 A 原成员，新快照看到 B，旧日期集合不扩大不缩小 |
+
+准确率验收的标准答案来自隔离客户端本地记录，报告须列明全部请求数、明确身份可核对数、未确定数、错误数及人工抽查范围。运行程序只使用录制证据；开发核对工具不打包。真实方言和 macOS 样本未跑过时在测试记录写缺口，不把规格完成登记为 SEQ 功能验收完成。

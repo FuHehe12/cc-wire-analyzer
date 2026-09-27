@@ -1,11 +1,11 @@
 # 本地工作约定
 
-软件运行支持 Python 3.10+；本地说明书生成使用 Python 3.12+。安装依赖：`uv sync`；macOS 使用 `uv sync --extra mac`。
+旧版软件声明支持 Python 3.10+；0.5 的运行与打包版本门槛见[工程与实施](docs/设计/工程与实施.md)。安装依赖：`uv sync`；macOS 使用 `uv sync --extra mac`。当前文档生成使用项目解释器，无额外的 Python 3.12 要求。
 
 - 启动桌面：`uv run python src/desktop.py`。
 - 浏览器调试：`uv run python src/app.py`，使用启动日志或数据目录 `port.txt` 的实际端口；模板改后重启服务。
 - 测试数据入口：`tests/dev_seed.py`；采集或修改配置的测试先按开发约定双隔离，不能操作真实设置。
-- 软件构建入口：`tools/build/build.py`；本地说明书：`uv run python tools/build/build_manual.py`。
+- 软件构建入口：`tools/build/build.py`；本地文档：`uv run python tools/build/build_docs.py`，产物位于 `build/docs/`。
 - 图标原图：`src/static/icons/app.png`；更换原图后运行 `uv run tools/build/export_icons.py`，统一导出桌面与网页直接使用的图标资源。
 - 改完代码跑全部检查：`uv run python tools/checks/verify_all.py`（语法、说明书构建、文档与目录检查、全部自测；CI 跑同一个脚本）。需要浏览器的手动检查见[开发约定](docs/开发/界面.md)「改完界面跑两个手动探针」。改了哪些文件该守哪些规矩：`uv run python tools/checks/rules_for.py`。
 

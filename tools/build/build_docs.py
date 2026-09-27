@@ -31,6 +31,8 @@ NAV = [
     ('设计', [
         (None, '架构'),
         ('设计/架构总览.md', '架构总览'),
+        ('设计/旧代码分析.md', '旧代码分析'),
+        ('设计/工程与实施.md', '工程与实施'),
         (None, '后端'),
         ('设计/接入.md', '接入'),
         ('设计/录制与存储.md', '录制与存储'),
@@ -39,8 +41,10 @@ NAV = [
         ('设计/查询与处理工具.md', '查询与处理工具'),
         (None, '前端'),
         ('设计/界面规格.md', '界面规格'),
+        ('设计/前端实现.md', '前端实现'),
         (None, '对外接口'),
         ('设计/Agent接口梳理.md', 'Agent 接口梳理'),
+        ('设计/公共接口.md', '公共接口'),
     ]),
     ('开发约定', [
         (None, '通用'),
@@ -89,7 +93,8 @@ nav.side h5{font-size:12px;color:var(--muted);font-weight:500;margin:10px 0 2px 
 nav.side a{display:block;padding:4px 10px;border-radius:6px;color:var(--text);font-size:14px}
 nav.side a:hover{background:#EAEAE5;text-decoration:none}
 nav.side a.on{background:var(--accent-bg);color:#1E1E1E;font-weight:600}
-main{padding:32px 48px 80px;max-width:1000px;width:100%;margin:0 auto}
+main{padding:32px 48px 80px;max-width:1000px;min-width:0;width:100%;margin:0 auto;overflow-wrap:anywhere}
+.mobile-nav{display:none}
 aside.toc{position:sticky;top:0;height:100vh;overflow:auto;padding:32px 16px 32px 0;font-size:13px}
 aside.toc .t{color:var(--faint);font-size:12px;font-weight:600;margin-bottom:8px}
 aside.toc a{display:block;color:var(--muted);padding:2px 0 2px 8px;border-left:2px solid var(--line)}
@@ -110,17 +115,25 @@ th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-ali
 th{background:#F0F0EC;font-weight:600;white-space:nowrap}
 img{max-width:100%;height:auto;display:block;margin:16px auto;border-radius:6px}
 img[src$='.svg']{width:100%;max-width:880px}
+.figure-link{display:block;color:var(--muted);font-size:12px;text-align:center}.figure-link img{margin-bottom:4px}
 ul,ol{padding-left:1.4em}li{margin:3px 0}
 hr{border:0;border-top:1px solid var(--line);margin:28px 0}
 .pager{display:flex;justify-content:space-between;gap:16px;margin-top:56px;padding-top:16px;border-top:1px solid var(--line);font-size:14px}
 .src{font-size:12px;color:var(--faint);margin-top:8px}
 .mermaid{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;text-align:center}
 @media (max-width:1200px){.layout{grid-template-columns:240px minmax(0,1fr)}aside.toc{display:none}}
-@media (max-width:760px){.layout{display:block}nav.side{position:static;height:auto}main{padding:20px}}
+@media (max-width:760px){.layout{display:block}nav.side{position:static;height:auto}main{padding:20px}.mobile-nav{display:block;width:100%;border:0;border-bottom:1px solid var(--line);padding:14px 20px;background:var(--panel);color:var(--text);font:inherit;text-align:left}body.js nav.side{display:none}body.js.nav-open nav.side{display:block}}
 """
 
 JS = r"""
 (function(){
+  document.body.classList.add('js');
+  const navButton = document.querySelector('.mobile-nav');
+  navButton.addEventListener('click', () => {
+    const open = document.body.classList.toggle('nav-open');
+    navButton.setAttribute('aria-expanded', String(open));
+    navButton.textContent = open ? '收起文档目录' : '展开文档目录';
+  });
   const raw = document.getElementById('src').textContent;
   const md = raw.replace(/^---\n[\s\S]*?\n---\n/, '');
   const box = document.getElementById('doc');
@@ -146,6 +159,14 @@ JS = r"""
   // 表格包一层，窄屏能横向滚动
   box.querySelectorAll('td').forEach(td => { if (/^[A-Z]{1,5}-\d{1,3}$/.test(td.textContent.trim())) td.style.whiteSpace = 'nowrap'; });
   box.querySelectorAll('table').forEach(t => { const w = document.createElement('div'); w.className = 'tw'; t.replaceWith(w); w.appendChild(t); });
+  // 窄屏也能打开可缩放的原尺寸配图。
+  box.querySelectorAll('img[src$=".svg"]').forEach(img => {
+    if (img.closest('a')) return;
+    const a = document.createElement('a'); a.href = img.getAttribute('src');
+    a.className = 'figure-link'; a.target = '_blank'; a.rel = 'noopener';
+    a.setAttribute('aria-label', (img.alt || '配图') + '：打开原图');
+    img.replaceWith(a); a.appendChild(img); a.append('打开原图');
+  });
   // Mermaid：联网才画，画不了就留原文
   const ms = box.querySelectorAll('pre code.language-mermaid');
   if (ms.length) {
@@ -191,8 +212,8 @@ def page(rel: str, title: str, text: str, prev, nxt) -> str:
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(title)} · CC Wire Analyzer 文档</title>
 <link rel="stylesheet" href="{up}_site/docs.css"></head>
-<body><div class="layout">
-<nav class="side">{''.join(nav)}</nav>
+<body><button class="mobile-nav" aria-expanded="false" aria-controls="doc-nav">展开文档目录</button><div class="layout">
+<nav class="side" id="doc-nav">{''.join(nav)}</nav>
 <main><article id="doc"></article><div class="src">源文件：docs/{html.escape(rel)}</div>{pager}</main>
 <aside class="toc"><div class="t">本页目录</div><div id="toc"></div></aside>
 </div>
@@ -213,8 +234,11 @@ def main():
     if gone:
         sys.exit(f'NAV 里写了但 docs/ 里没有：{gone}')
     if missing:
-        print(f'提示：这些文档没进 NAV，没有编译：{missing}')
+        sys.exit(f'这些文档没进 NAV，没有编译：{missing}')
 
+    # 只清理本检出内的固定生成目录，拒绝符号链接或被重定向到外部的 build。
+    if OUT.is_symlink() or OUT.resolve() != ROOT.resolve() / 'build' / 'docs':
+        sys.exit('拒绝清理不在本检出 build/docs 的输出目录')
     if OUT.exists():
         shutil.rmtree(OUT)
     (OUT / '_site').mkdir(parents=True)

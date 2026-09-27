@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="582" viewBox="0 0 720 582" role="img" aria-labelledby="title desc">
+<title id="title">窗口与服务分开，业务模块由服务统一组装</title><desc id="desc">桌面窗口和命令行通过本机HTTP访问服务。服务内转发与录制并行，查询使用派生结果。关闭窗口不强杀转发服务。</desc>
+<defs><marker id="a" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7" fill="none" stroke="#757575"/></marker></defs>
+<rect width="720" height="582" rx="8" fill="#F9F9F7"/>
+<g font-family="system-ui,-apple-system,Microsoft YaHei,sans-serif" fill="#1E1E1E">
+<text x="28" y="32" font-size="16" font-weight="600">运行方式：窗口可以关闭，转发服务有自己的生命周期</text>
+<rect x="36" y="58" width="296" height="68" rx="6" fill="#FFFFFF" stroke="#E0E0E0"/>
+<text x="54" y="84" font-size="14" font-weight="600">桌面窗口进程</text><text x="54" y="108" font-size="12">阅读、操作、原生文件选择</text>
+<rect x="388" y="58" width="296" height="68" rx="6" fill="#FFFFFF" stroke="#E0E0E0"/>
+<text x="406" y="84" font-size="14" font-weight="600">命令行 / 分析 Agent</text><text x="406" y="108" font-size="12">相同编号、范围和查询结果</text>
+<path d="M184 126V175M536 126V175" stroke="#757575" fill="none" marker-end="url(#a)"/>
+<text x="236" y="153" font-size="12" fill="#757575">本机 HTTP · UI 写操作带能力令牌</text>
+<rect x="24" y="174" width="672" height="294" rx="8" fill="#FAFAFA" stroke="#757575" stroke-dasharray="6 4"/>
+<text x="42" y="202" font-size="14" font-weight="600">服务进程</text><text x="160" y="202" font-size="12" fill="#757575">显式启动 · 一个数据目录一个写入服务</text>
+<rect x="42" y="220" width="300" height="58" rx="6" fill="#D4E4D8" stroke="#4A8C5C"/>
+<text x="59" y="244" font-size="14">转发与线路登记</text><text x="59" y="264" font-size="12">原样流过；录制复制不等待磁盘</text>
+<rect x="378" y="220" width="300" height="58" rx="6" fill="#FFFFFF" stroke="#E0E0E0"/>
+<text x="395" y="244" font-size="14">共用查询与操作登记</text><text x="395" y="264" font-size="12">权限、范围、分页、作业与格式</text>
+<path d="M192 278V322M528 278V322" stroke="#757575" marker-end="url(#a)"/>
+<rect x="42" y="322" width="300" height="58" rx="6" fill="#D4E4D8" stroke="#4A8C5C"/>
+<text x="59" y="346" font-size="14">有界队列 → 单写者 → 事实库</text><text x="59" y="367" font-size="12">提交后才发布可解析的数据</text>
+<rect x="378" y="322" width="300" height="58" rx="6" fill="#E8E8E4"/>
+<text x="395" y="346" font-size="14">解析、时序、工具 → 派生库</text><text x="395" y="367" font-size="12">可重建；按版本服务查询快照</text>
+<path d="M342 350H378" stroke="#4A8C5C" marker-end="url(#a)"/>
+<rect x="42" y="405" width="636" height="40" rx="6" fill="#E8E8E4"/>
+<text x="60" y="430" font-size="13">服务组装：配置 · 进程锁 · 健康计数 · 任务池 · 更新与退出顺序</text>
+<text x="36" y="501" font-size="13" font-weight="600">关闭窗口</text><text x="148" y="501" font-size="13">收尾本窗口的录制和接管，再关闭阅读界面。</text>
+<text x="36" y="530" font-size="13" font-weight="600">退出服务</text><text x="148" y="530" font-size="13">检查在途连接与客户端线路，满足条件后排空并退出。</text>
+<text x="36" y="559" font-size="12" fill="#757575">绿色：通信事实写入路径。灰色：可以从事实重新计算的结果。</text>
+</g></svg>

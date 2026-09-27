@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="688" viewBox="0 0 720 688" role="img" aria-labelledby="title desc">
+<title id="title">模块依赖方向与组装边界</title><desc id="desc">界面只调用查询，查询调用工具与低层公开接口。存储统一读写文件，各模块只读取core类型，app在最外层组装。</desc>
+<defs><marker id="a" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7" fill="#757575"/></marker></defs>
+<rect width="720" height="688" rx="8" fill="#F9F9F7"/>
+<g font-family="system-ui,-apple-system,Microsoft YaHei,sans-serif" fill="#1E1E1E">
+<text x="28" y="34" font-size="16" font-weight="600">依赖从上往下，原始文件只由存储层读写</text>
+<rect x="30" y="60" width="660" height="48" rx="6" fill="#E8E8E4"/>
+<text x="50" y="81" font-size="14">app：组装服务、管理生命周期</text><text x="50" y="99" font-size="11" fill="#757575">创建实例并注入依赖；业务模块不反向导入 app</text>
+<rect x="30" y="132" width="440" height="48" rx="6" fill="#FFFFFF" stroke="#E0E0E0"/>
+<text x="50" y="161" font-size="14">桌面界面 / CLI / HTTP 浏览面</text>
+<path d="M250 180V208" stroke="#757575" marker-end="url(#a)"/><text x="265" y="199" font-size="11" fill="#757575">同一查询</text>
+<rect x="30" y="210" width="440" height="48" rx="6" fill="#D4E4D8" stroke="#4A8C5C"/>
+<text x="50" y="239" font-size="14">query：范围、快照、分页、接口登记</text>
+<path d="M250 258V286" stroke="#757575" marker-end="url(#a)"/>
+<rect x="30" y="288" width="440" height="48" rx="6" fill="#FFFFFF" stroke="#E0E0E0"/>
+<text x="50" y="317" font-size="14">analysis：工具视图、对比、搜索、翻译</text>
+<path d="M250 336V364" stroke="#757575" marker-end="url(#a)"/>
+<rect x="30" y="366" width="440" height="48" rx="6" fill="#FFFFFF" stroke="#E0E0E0"/>
+<text x="50" y="395" font-size="14">timeline：会话、轮步、关系、耗时</text>
+<path d="M250 414V442" stroke="#757575" marker-end="url(#a)"/>
+<rect x="30" y="444" width="440" height="48" rx="6" fill="#FFFFFF" stroke="#E0E0E0"/>
+<text x="50" y="473" font-size="14">protocol：传输还原、三协议、统一结构</text>
+<path d="M250 492V520" stroke="#757575" marker-end="url(#a)"/>
+<rect x="30" y="522" width="440" height="56" rx="6" fill="#D4E4D8" stroke="#4A8C5C"/>
+<text x="50" y="546" font-size="14">store：事实库、派生库、范围读取</text><text x="50" y="565" font-size="11">唯一的录制文件读写者</text>
+<rect x="504" y="132" width="186" height="126" rx="6" fill="#E8E8E4"/>
+<text x="520" y="158" font-size="14">core：公共类型</text><text x="520" y="184" font-size="12">所有层都能读取</text><text x="520" y="208" font-size="12">不含 IO / HTTP</text><text x="520" y="232" font-size="12">不依赖业务模块</text>
+<rect x="504" y="366" width="186" height="48" rx="6" fill="#FFFFFF" stroke="#E0E0E0"/>
+<text x="520" y="395" font-size="14">launch：客户端接入</text>
+<path d="M597 414V442" stroke="#757575" marker-end="url(#a)"/>
+<rect x="504" y="444" width="186" height="48" rx="6" fill="#FFFFFF" stroke="#E0E0E0"/>
+<text x="520" y="473" font-size="14">proxy：线路与转发</text>
+<path d="M597 492V550H471" fill="none" stroke="#757575" marker-end="url(#a)"/>
+<text x="503" y="536" font-size="11" fill="#757575">有界写入接口</text>
+<text x="30" y="612" font-size="12">箭头表示主要依赖；上层可调用更低层的公开接口，禁止直接打开其文件。</text>
+<text x="30" y="638" font-size="12">精确允许列表与各模块的函数签名在正文；此图不表示网络请求的时间顺序。</text>
+<text x="30" y="664" font-size="12" fill="#757575">绿色：跨层共享入口。所有可变资源都由 app 显式拥有与关闭。</text>
+</g></svg>

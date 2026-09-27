@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="672" viewBox="0 0 720 672" role="img" aria-labelledby="title desc">
+  <title id="title">旧代码到 0.5 分层的迁移</title>
+  <desc id="desc">代表性模块的迁移判定。绿色为整体搬运，桃色为改造搬运，灰色为重写。完整的二十八个自有文件判定见正文表格。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 Z" fill="#757575"/></marker>
+  </defs>
+  <style>
+    text{font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;fill:#1e1e1e}
+    .title{font-size:15px;font-weight:600}.head{font-size:12px;font-weight:600}.label{font-size:13px;font-weight:500}.sub{font-size:11px;fill:#595959}.mono{font-family:ui-monospace,Consolas,monospace;font-size:11px}.badge{font-size:11px;font-weight:500}
+    .old{fill:#fafafa;stroke:#e0e0e0}.dest{fill:#fafafa;stroke:#e0e0e0}.line{stroke:#757575;stroke-width:1.5;fill:none;marker-end:url(#arrow)}
+  </style>
+  <rect width="720" height="672" rx="8" fill="#f9f9f7"/>
+  <text x="28" y="32" class="title">迁移的是能力与规则，模块按新契约重新组织</text>
+  <text x="28" y="53" class="sub">源码基准 c9445ba · 下图列代表性路径 · 完整清单见正文</text>
+  <text x="28" y="83" class="head">旧文件 / 能力</text>
+  <text x="311" y="83" class="head">处理</text>
+  <text x="439" y="83" class="head">0.5 去向</text>
+  <line x1="28" y1="94" x2="692" y2="94" stroke="#e0e0e0"/>
+
+  <rect x="28" y="108" width="246" height="52" rx="6" class="old"/>
+  <text x="42" y="130" class="mono">tls_util.py</text><text x="42" y="147" class="sub">系统信任源、随包字体与图标</text>
+  <rect x="292" y="119" width="104" height="30" rx="6" fill="#d4e4d8" stroke="#4a8c5c"/>
+  <text x="344" y="138" text-anchor="middle" class="badge">整体搬运</text>
+  <path d="M400 134 H425" class="line"/>
+  <rect x="439" y="108" width="253" height="52" rx="6" class="dest"/>
+  <text x="453" y="130" class="label">公共出网与随包资源</text><text x="453" y="147" class="sub">改接线后复验平台兼容性</text>
+
+  <rect x="28" y="174" width="246" height="52" rx="6" class="old"/>
+  <text x="42" y="196" class="mono">settings_guard / updater / desktop</text><text x="42" y="213" class="sub">接管保护、换版、窗口入口</text>
+  <rect x="292" y="185" width="104" height="30" rx="6" fill="#fceee0" stroke="#d4a27f"/>
+  <text x="344" y="204" text-anchor="middle" class="badge">改造搬运</text>
+  <path d="M400 200 H425" class="line"/>
+  <rect x="439" y="174" width="253" height="52" rx="6" class="dest"/>
+  <text x="453" y="196" class="label">接入与应用外壳</text><text x="453" y="213" class="sub">显式启动、停止、恢复与校验</text>
+
+  <rect x="28" y="240" width="246" height="52" rx="6" class="old"/>
+  <text x="42" y="262" class="mono">proxy / capture_store</text><text x="42" y="279" class="sub">转发时聚合、JSONL 与复合存储</text>
+  <rect x="292" y="251" width="104" height="30" rx="6" fill="#e8e8e4" stroke="#757575"/>
+  <text x="344" y="270" text-anchor="middle" class="badge">重写</text>
+  <path d="M400 266 H425" class="line"/>
+  <rect x="439" y="240" width="253" height="52" rx="6" class="dest"/>
+  <text x="453" y="262" class="label">转发、队列、事实库与缓存库</text><text x="453" y="279" class="sub">先存原始字节，再后台解析</text>
+
+  <rect x="28" y="306" width="246" height="52" rx="6" class="old"/>
+  <text x="42" y="328" class="mono">pack / snapshot_pack</text><text x="42" y="345" class="sub">旧格式读取、清单与来源登记</text>
+  <rect x="292" y="317" width="104" height="30" rx="6" fill="#fceee0" stroke="#d4a27f"/>
+  <text x="344" y="336" text-anchor="middle" class="badge">改造搬运</text>
+  <path d="M400 332 H425" class="line"/>
+  <rect x="439" y="306" width="253" height="52" rx="6" class="dest"/>
+  <text x="453" y="328" class="label">旧数据转换与导入导出</text><text x="453" y="345" class="sub">逐项核对，明确重建与残缺</text>
+
+  <rect x="28" y="372" width="246" height="52" rx="6" class="old"/>
+  <text x="42" y="394" class="mono">classifier / actions / observe_trace</text><text x="42" y="411" class="sub">归一、请求种类、历史与配对</text>
+  <rect x="292" y="383" width="104" height="30" rx="6" fill="#fceee0" stroke="#d4a27f"/>
+  <text x="344" y="402" text-anchor="middle" class="badge">改造搬运</text>
+  <path d="M400 398 H425" class="line"/>
+  <rect x="439" y="372" width="253" height="52" rx="6" class="dest"/>
+  <text x="453" y="394" class="label">协议层、客户端规则与时序层</text><text x="453" y="411" class="sub">共用结构，每条关系带依据</text>
+
+  <rect x="28" y="438" width="246" height="52" rx="6" class="old"/>
+  <text x="42" y="460" class="mono">snapshot_diff / diagnose / view.html</text><text x="42" y="477" class="sub">逐字比较、失败归组、安全浏览</text>
+  <rect x="292" y="449" width="104" height="30" rx="6" fill="#fceee0" stroke="#d4a27f"/>
+  <text x="344" y="468" text-anchor="middle" class="badge">改造搬运</text>
+  <path d="M400 464 H425" class="line"/>
+  <rect x="439" y="438" width="253" height="52" rx="6" class="dest"/>
+  <text x="453" y="460" class="label">处理工具与接口浏览页</text><text x="453" y="477" class="sub">保留算法，统一输入与来源</text>
+
+  <rect x="28" y="504" width="246" height="52" rx="6" class="old"/>
+  <text x="42" y="526" class="mono">app / cli / index.html</text><text x="42" y="543" class="sub">业务集中、两套参数、全局页面状态</text>
+  <rect x="292" y="515" width="104" height="30" rx="6" fill="#e8e8e4" stroke="#757575"/>
+  <text x="344" y="534" text-anchor="middle" class="badge">重写</text>
+  <path d="M400 530 H425" class="line"/>
+  <rect x="439" y="504" width="253" height="52" rx="6" class="dest"/>
+  <text x="453" y="526" class="label">共用查询、接口登记与页面控制器</text><text x="453" y="543" class="sub">HTTP、命令行和界面各有边界</text>
+
+  <line x1="28" y1="580" x2="692" y2="580" stroke="#e0e0e0"/>
+  <text x="28" y="605" class="head">三种处理都需要新契约的验收</text>
+  <text x="28" y="625" class="sub">旧测试带走行为与事故样例；新测试验证原文、来源、并发和副作用。</text>
+  <text x="28" y="645" class="sub">图中省略辅助文件。每个自有模块的行数、调用者与判定在正文逐项登记。</text>
+</svg>

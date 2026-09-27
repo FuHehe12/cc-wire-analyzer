@@ -24,6 +24,7 @@ CONTRIBUTING 复述的开发约定失真（自测停在 2 条、不变量停在 
   1. HTTP 端点：`@app.route` 的全集 vs 各文档端点表提到的
   2. CLI 子命令：`sub.add_parser` 的全集 vs 文档提到的
   3. 文档里写到的仓库文件路径是否真实存在（防"指了个空"）
+     精确声明的计划入口只免指定文档的文字引用，真实链接仍核对；计划声明失效也报错
   4. 文档里引用的 `IDX_SCHEMA = N` 是否与代码一致
   5. 开发约定「验证」节列的自测命令，对应文件是否存在
   6. 界面语义 token：深色块里的每个 token，`classic`/`light` 是否都给了取值；有没有无人引用的死 token
@@ -33,8 +34,8 @@ CONTRIBUTING 复述的开发约定失真（自测停在 2 条、不变量停在 
   9. 当前与历史 CHANGELOG 必须存在，全文不许机械硬折行；长度不机械检查（口径「一条一句」见 CLAUDE.md）。
      另查三份变更记录的分层（260913）：`CHANGELOG.md` 只准留一个版本、两份 CHANGELOG 不准出现语言小节、
      `RELEASE_NOTES.md` 三语齐全且自报 tag 与 CHANGELOG 里那一版一致
-  10. 架构总览 §3.1 端点分组表的**组覆盖**（软，260912）：每个 `/api/<组>` 前缀在表里出现过——
-      只查组、不查具体端点，所以表里的通配写法（`/api/snapshots/*`）天然兼容
+  10. 仍采用旧 §3.1 端点分组表时检查**组覆盖**（软，260912）：每个 `/api/<组>` 前缀在表里出现过。
+      0.5 架构已改用公共接口登记，功能覆盖与登记结构由 design_audit 检查，不要求保留旧表
   11. 引用开发约定的写法（硬，260925）：代码注释、文档、本地 CLAUDE.md 里「开发约定」后面跟的
       「小节标题」必须是开发约定里真实存在的标题；按节号引用（第 X 节 / § / 不变量 N）一律报错。
       节号会随章节调整变，引用它的地方不会跟着变：260925 实查 43 处数字引用约 17 处已经指错
@@ -98,20 +99,24 @@ DOC_FILES = (sorted(DOCS.rglob("*.md"))
              + [ROOT / "README.md", ROOT / "CONTRIBUTING.md"])
 # 端点表也在代码里躺着一份（产物自带的说明书回落），一并当"文档面"对账。
 GUIDE_FALLBACK = SRC / "app.py"
-# 0.5 设计稿（260927）：写的是 0.5 打算要的接口，程序还是 0.4，所以只免「文档提到但代码没有的端点」
-# 这一项，断链、路径、章节引用照常查。0.5 程序实现后把接口定稿写进 API 契约，再从这里删掉。
-DRAFT_05 = {"Agent接口梳理.md"}
+# 0.5 开发规格描述将来的接口与枚举，使用文档仍描述当前程序。分别核对，不能
+# 把新错误码误认成旧 doctor_code。这里只分开实现值对账；断链、路径、章节仍全查。
+# 开发规格自己的接口唯一性、功能覆盖与配图由 design_audit 检查；实现后逐篇撤下名单。
+DRAFT_05 = {"docs/设计/Agent接口梳理.md", "docs/设计/公共接口.md", "docs/设计/工程与实施.md",
+            "docs/设计/架构总览.md", "docs/设计/前端实现.md", "docs/设计/界面规格.md",
+            "docs/设计/接入.md", "docs/设计/录制与存储.md", "docs/设计/协议解析.md",
+            "docs/设计/Agent时序.md", "docs/设计/查询与处理工具.md"}
 
-# **别的工具的端点**。文档里出现它们是正常的——`docs/guides/同类工具构建手册.md` 的主题
-# 就是给其他 agent 工具做同类分析器，写到被测工具的端点是这份文档的本职内容。
-#
-# 形状照 `classifier.KNOWN_BETAS`：硬编码 + 可审计 + 一条一条加，每条注明属于谁。
-# **不整篇豁免那份手册**——实测它那 5 处端点引用有 4 处是本项目的真端点
-# （`/api/unknowns` ×3、`/api/ai-guide` ×1），整篇豁免等于为消一个误报放弃四处真覆盖：
-# 「主语是别的工具」是段落属性，不是文件属性，用文件粒度的规则去切它必然误伤。
-EXTERNAL_ENDPOINTS = {
-    "/api/anthropic/v1/messages",   # zcode：Electron 客户端 → 自家后端（TLS MITM 实测那节）
+# 迁移期间明确规划、尚未创建的新入口。只免指定文档中的反引号路径声明，
+# 不免 Markdown 链接，也不免该文档里的其他缺失文件；A0 创建文件后撤下相应声明。
+PLANNED_PATHS = {
+    "docs/设计/架构总览.md": {"src/main.py", "src/ccwa/entry.py"},
+    "docs/设计/工程与实施.md": {"src/main.py"},
 }
+
+# 文档仍引用的外部工具端点才可逐条豁免，并注明所属工具；不能整篇免查。
+# 260927：旧 zcode 端点已无引用，删除其豁免。目前没有现行例外。
+EXTERNAL_ENDPOINTS: set[str] = set()
 
 
 def _read(p: pathlib.Path) -> str:
@@ -553,11 +558,15 @@ def _git_ignored(paths: list[str]) -> set[str]:
     if not paths:
         return set()
     try:
-        r = subprocess.run(["git", "check-ignore", "--stdin"],
-                           input="\n".join(paths), capture_output=True,
-                           text=True, cwd=ROOT, timeout=15)
-        return {ln.strip().replace("\\", "/") for ln in r.stdout.splitlines() if ln.strip()}
-    except (OSError, subprocess.SubprocessError):
+        # Windows 的 text=True 会把输入换行写成 CRLF，Git 会把前一行的 CR 当作
+        # 文件名一部分，导致批量查询只认最后一项。NUL 分隔的 UTF-8 字节同时避免此问题和路径转义。
+        r = subprocess.run(["git", "-c", "core.quotepath=false", "check-ignore", "--stdin", "-z"],
+                           input=b"\0".join(p.encode("utf-8") for p in paths) + b"\0",
+                           capture_output=True, cwd=ROOT, timeout=15)
+        if r.returncode not in (0, 1):
+            return set()
+        return {p.replace("\\", "/") for p in r.stdout.decode("utf-8").split("\0") if p}
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return set()
 
 
@@ -678,18 +687,35 @@ def _guide_ref_errors() -> list[str]:
     return _check_guide_refs(texts, names)
 
 
+def _document_texts(paths: list[pathlib.Path], root: pathlib.Path) -> dict[str, str]:
+    """同名的设计与开发文档必须各自保留；键也用于精确限定拟议规格的豁免。"""
+    return {p.relative_to(root).as_posix(): _read(p) for p in paths if p.exists()}
+
+
+def _planned_path_errors(doc_text: dict[str, str]) -> list[str]:
+    """精确声明不能在文档删掉引用或新入口已实现后继续留作永久豁免。"""
+    errors = []
+    for doc, paths in PLANNED_PATHS.items():
+        for path in sorted(paths):
+            if f"`{path}`" not in doc_text.get(doc, ""):
+                errors.append(f"{doc} → {path}：计划路径已无正文引用，请撤下声明")
+            elif (ROOT / path).exists():
+                errors.append(f"{doc} → {path}：计划文件已创建，请撤下声明并按现行文件核对")
+    return errors
+
+
 def audit() -> dict:
     for path in REQUIRED_DOCS:
         _read_required(path)
     routes, cmds, schema = _routes(), _cli_commands(), _idx_schema()
-    doc_text = {p.name: _read(p) for p in DOC_FILES if p.exists()}
-    doc_text["app.py(_AI_GUIDE_FALLBACK)"] = _read(GUIDE_FALLBACK)
+    doc_text = _document_texts(DOC_FILES, ROOT)
+    doc_text["src/app.py(_AI_GUIDE_FALLBACK)"] = _read(GUIDE_FALLBACK)
     joined = "\n".join(doc_text.values())
 
     # 1. 端点：代码有、契约没写。**只认 API契约.md**——开发约定「文档维护：一个事实只在一处定义」指定它是端点的
     #    单一真源，"某份文档里提过"不算数（/api/grep 与 /api/stats 就是这么漏的：
     #    AI_USAGE 有、契约没有，union 式对账查不出来）。
-    contract = doc_text.get("API契约.md", "")
+    contract = doc_text.get("docs/使用/API契约.md", "")
     undocumented = sorted(r for r in routes if r.startswith("/api") and r not in contract)
     # 端点表里写了、代码却没有（改名/删除后遗留）。散文里的通配写法（`/api/proxy/*`）
     # 和上游地址片段（`…:5051/api/anthropic`）不是端点引用，按前缀命中真路由就放过。
@@ -725,7 +751,9 @@ def audit() -> dict:
                 _cands.append({"doc": name, "path": m.group(1)})
     # 生成物（gitignore 的）不算断链：仓库里本来就没有，文档提它是在讲构建机制
     _ignored = _git_ignored(sorted({c["path"] for c in _cands}))
-    missing_paths = [c for c in _cands if c["path"] not in _ignored]
+    missing_paths = [c for c in _cands if c["path"] not in _ignored
+                     and c["path"] not in PLANNED_PATHS.get(c["doc"], set())]
+    planned_path_errors = _planned_path_errors(doc_text)
     dead_links = _dead_links()
 
     # 4. 文档里**断言当前值**的 IDX_SCHEMA（`IDX_SCHEMA = N`）。历史叙述（`9→10`、
@@ -752,7 +780,7 @@ def audit() -> dict:
     #    人会去找一条不存在的规则。未文档化（代码有、文档没列）是软的，与端点同判据。
     kinds, err_kinds, dcodes = _kinds(), _err_kinds(), _doctor_codes()
     ecodes = _error_codes()
-    claims = _doc_enum_claims(joined)
+    claims = _doc_enum_claims(joined_current)
     all_code_enums = kinds | err_kinds | dcodes | _lane_kinds() | ecodes
 
     enums = []
@@ -764,7 +792,7 @@ def audit() -> dict:
         # 而误报会让整个闸门被绕过。**宁可漏一种罕见错，不可制造常见误报。**
         ghosts = sorted(claims[label] - all_code_enums)
         # 未文档化用宽匹配：文档里压根没出现过这个词才算
-        missing = sorted(v for v in code_set if not _mentioned_anywhere(joined, v))
+        missing = sorted(v for v in code_set if not _mentioned_anywhere(joined_current, v))
         enums.append({"enum": label, "ghost": ghosts, "undocumented": missing})
     # `error_code` **只报幽灵、不报未文档化**：代码里有 60+ 个错误码，绝大多数是内部分支，
     # 全列出来是一张没人会看的清单——软差异存在的意义是"提示人做判断"，一张 50 行的
@@ -825,7 +853,11 @@ def audit() -> dict:
     changelog_wrapped = _changelog_style()
     changelog_layout = _changelog_layout()
     bq = _blockquote_style()
-    overview_gaps = _overview_group_gaps(routes, doc_text.get("架构总览.md", ""))
+    overview = doc_text.get("docs/设计/架构总览.md", "")
+    # 旧分组表是可选的导航形式，0.5 已由公共接口登记取代。若仍声明旧表就完整对账；
+    # 没有旧表不等于当前路由全都漏写。新规格的实际检查在 design_audit，结果中明示分工。
+    legacy_overview = bool(re.search(r"^### 3\.1 ", overview, re.M))
+    overview_gaps = _overview_group_gaps(routes, overview) if legacy_overview else []
 
     return {
         "routes": len(routes), "cli_commands": len(cmds), "idx_schema": schema,
@@ -843,15 +875,17 @@ def audit() -> dict:
         "ghost_routes": ghost_routes,
         "stale_external_endpoints": stale_external,
         "uncovered_route_groups": overview_gaps,
+        "route_group_check": "legacy_table" if legacy_overview else "design_audit",
         "undocumented_cli": undocumented_cmds,
         "missing_paths": missing_paths,
+        "planned_path_errors": planned_path_errors,
         "dead_links": dead_links,
         "idx_schema_drift": schema_drift,
         "missing_selftest_files": sorted(set(missing_selftests)),
         "guide_ref_errors": _guide_ref_errors(),
         "tokens": _theme_tokens(),
         "note": ("硬差异（ghost_routes / dead_links / duplicate_endpoint_sections / ghost_methods / "
-                 "ghost_query_args / missing_paths / idx_schema_drift / "
+                 "ghost_query_args / missing_paths / planned_path_errors / idx_schema_drift / "
                  "missing_selftest_files / guide_ref_errors / changelog_hard_wrapped / changelog_layout / "
                  "tokens.theme_gaps / tokens.shared_leaked / "
                  "tokens.unresolved_refs）"
@@ -877,6 +911,7 @@ def _rows(r: dict) -> tuple[list, list]:
     tk = r["tokens"]
     hard = [("文档提到但代码没有的端点", r["ghost_routes"]),
             ("文档指向的不存在文件", [f"{x['doc']} → {x['path']}" for x in r["missing_paths"]]),
+            ("计划路径声明已失效", r.get("planned_path_errors", [])),
             ("点下去到不了的相对链接", r.get("dead_links", [])),
             ("IDX_SCHEMA 数值不一致", [f"{x['doc']} 写 {x['says']}，代码 {x['code']}"
                                        for x in r["idx_schema_drift"]]),
@@ -1016,6 +1051,7 @@ def _selftest() -> int:
     cases = [
         ("幽灵端点挡", n_hard(ghost_routes=["/api/gone"]) == 1),
         ("断链挡", n_hard(missing_paths=[{"doc": "x.md", "path": "docs/nope.md"}]) == 1),
+        ("失效计划路径声明挡", n_hard(planned_path_errors=["x.md → src/gone.py"]) == 1),
         ("IDX_SCHEMA 漂移挡", n_hard(idx_schema_drift=[{"doc": "x", "says": 1, "code": 2}]) == 1),
         ("缺失自测文件挡", n_hard(missing_selftest_files=["src/nope.py"]) == 1),
         ("缺 token 取值挡",
@@ -1035,6 +1071,80 @@ def _selftest() -> int:
          n_hard(tokens={**base["tokens"], "dead_tokens": ["--unused"]}) == 0),
         ("指错的开发约定引用挡", n_hard(guide_ref_errors=["x.py:1 → 开发约定里没有标题「乙」"]) == 1),
     ]
+    # 260927：设计/开发有同名文件。既不能覆盖正文，也不能把 basename 豁免扩到开发规矩。
+    # 通过 audit 的真实端点/枚举分支验证反例，不只验证白名单字符串本身。
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory(prefix="ccwa-doc-audit-") as directory:
+        fixture_root = pathlib.Path(directory)
+        fixture_docs = {
+            "docs/设计/录制与存储.md":
+                "`/api/audit_future`\n**kind 枚举**：`audit_future_kind` / `other`。",
+            "docs/开发/录制与存储.md":
+                "`/api/audit_current`\n**kind 枚举**：`audit_current_kind` / `main`。",
+            "docs/设计/旧代码分析.md":
+                "`/api/audit_legacy`\n**kind 枚举**：`audit_legacy_kind` / `main`。",
+            "docs/使用/API契约.md": "# 当前契约没有列出 config",
+            "docs/设计/API契约.md": "`/api/config`",
+            "docs/设计/架构总览.md": "### 3.1 表\n`/api/config/*`\n### 3.2 下\n"
+                "`src/main.py`、`src/ccwa/entry.py`、`src/unplanned.py`\n[新入口](../../src/main.py)",
+            "docs/设计/工程与实施.md": "`src/main.py`",
+            "docs/开发/架构总览.md": "### 3.1 表\n`/api/audit_override/*`\n### 3.2 下\n`src/main.py`",
+        }
+        fixture_paths = []
+        for relative, content in fixture_docs.items():
+            path = fixture_root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+            fixture_paths.append(path)
+        texts = _document_texts(fixture_paths, fixture_root)
+        fallback = fixture_root / "fallback.py"
+        fallback.write_text("", encoding="utf-8")
+        with patch(__name__ + "._document_texts", return_value=texts.copy()), \
+                patch(__name__ + ".GUIDE_FALLBACK", fallback):
+            fixture_result = audit()
+        with patch(__name__ + ".ROOT", fixture_root), patch(__name__ + ".DOC_FILES", fixture_paths):
+            fixture_dead_links = _dead_links()
+            referenced_plans = _planned_path_errors(texts)
+            missing_plan_refs = _planned_path_errors({})
+            (fixture_root / "src").mkdir()
+            (fixture_root / "src/main.py").write_text("", encoding="utf-8")
+            implemented_plans = _planned_path_errors(texts)
+        subprocess.run(["git", "init", "-q", str(fixture_root)], check=True, capture_output=True)
+        (fixture_root / ".gitignore").write_text("generated/*.py\n生成物/*.py\n", encoding="utf-8")
+        batch_paths = ["generated/with space.py", "src/not-ignored.py", "生成物/中文.py"]
+        with patch(__name__ + ".ROOT", fixture_root):
+            batch_ignored = _git_ignored(batch_paths)
+            reverse_ignored = _git_ignored(list(reversed(batch_paths)))
+        fixture_enums = next(e for e in fixture_result["enums"] if e["enum"] == "kind")
+        cases += [
+            ("同名文档按相对路径分别保存", texts == fixture_docs),
+            ("只有精确设计名单免拟议端点", "/api/audit_future" not in fixture_result["ghost_routes"]),
+            ("同名开发文档仍检出幽灵端点", "/api/audit_current" in fixture_result["ghost_routes"]),
+            ("旧代码分析仍核对当前端点", "/api/audit_legacy" in fixture_result["ghost_routes"]),
+            ("拟议枚举不误免开发及旧代码枚举",
+             set(fixture_enums["ghost"]) == {"audit_current_kind", "audit_legacy_kind"}),
+            ("只在拟议规格出现的枚举仍属当前缺项", "other" in fixture_enums["undocumented"]),
+            ("端点缺项只认使用契约而非同名设计或混合正文",
+             "/api/config" in fixture_result["undocumented_routes"]),
+            ("分组覆盖只读指定设计架构总览",
+             fixture_result["route_group_check"] == "legacy_table"
+             and not any(g.startswith("/api/config/*") for g in fixture_result["uncovered_route_groups"])
+             and any(g.startswith("/api/proxy/*") for g in fixture_result["uncovered_route_groups"])),
+            ("精确计划路径只免指定文档声明",
+             not any(c["doc"].startswith("docs/设计/") and c["path"] in {"src/main.py", "src/ccwa/entry.py"}
+                     for c in fixture_result["missing_paths"])),
+            ("计划文档里的普通缺失路径仍报错",
+             {"doc": "docs/设计/架构总览.md", "path": "src/unplanned.py"} in fixture_result["missing_paths"]),
+            ("其他文档引用计划路径仍报错",
+             {"doc": "docs/开发/架构总览.md", "path": "src/main.py"} in fixture_result["missing_paths"]),
+            ("计划路径不豁免真实 Markdown 断链",
+             any("../../src/main.py" in link for link in fixture_dead_links)),
+            ("计划声明必须仍被引用且尚未创建",
+             not referenced_plans and bool(missing_plan_refs) and bool(implemented_plans)),
+            ("批量 gitignore 不丢首项中文或空格路径",
+             batch_ignored == {"generated/with space.py", "生成物/中文.py"}),
+            ("批量 gitignore 结果与输入顺序无关", reverse_ignored == batch_ignored),
+        ]
     # 第 11 项：拿真开发约定的标题喂三种写法，确认合法的放行、写错的和按节号的都报。
     _gn = _guide_heading_names(_guide_all_text())
     _gr = _check_guide_refs({
@@ -1072,7 +1182,10 @@ def _selftest() -> int:
         # 回归：CI 首跑抓到 `src/_version.py`——CI 从 tag 生成、仓库里没有，本地却存在，
         # 于是这条差异只在干净 checkout 里现身。生成物不算断链。
         ("gitignore 的生成物被豁免", _git_ignored(["src/_version.py"]) == {"src/_version.py"}),
+        ("真实多路径查询只豁免生成版本文件",
+         _git_ignored(["src/_version.py", "src/main.py", "src/ccwa/entry.py"]) == {"src/_version.py"}),
         ("普通缺失文件不被豁免", _git_ignored(["docs/definitely-not-here.md"]) == set()),
+        ("真实计划路径声明仍有效", not _planned_path_errors(_document_texts(DOC_FILES, ROOT))),
     ]
     # 端点标题的机械事实（260904 批二）：提取器要真读到东西，三条硬检查各造一个反例。
     # 读空了检查就静默变成永远通过——本项目惯犯 ③ 犯在守卫自己身上的形状。
@@ -1108,13 +1221,12 @@ def _selftest() -> int:
          not any("releases" in x for x in _dead_links())),
         ("真实文档零断链", not _dead_links()),
     ]
-    # 分组覆盖软检查（260912 / issue 260911）：缺口要能被检出（否则这条检查自己就是摆设），
-    # 真实架构总览必须全覆盖；段落锚点要真的解析到 §3.1 正文——锚点漂移时失效方向必须是
-    # 吵（covered 为空、所有组一起报），不能静默通过。
-    _ov = _read_required(DESIGN / "架构总览.md")
+    # 旧表的判据用正反例保留；当前 0.5 架构不再承诺这张导航表，不能要求它恢复旧节号。
+    # design_audit 验证当前公共接口登记和功能覆盖，doc_audit 继续验证当前 API 使用契约。
+    _ov = "### 3.1 表\n\n| 代理控制 | `/api/proxy/*` |\n\n### 3.2 下\n"
     _ovm = re.search(r"^### 3\.1 .*?$(.*?)(?=^### )", _ov, re.M | re.S)
     ecases += [
-        ("真实架构总览分组全覆盖", not audit()["uncovered_route_groups"]),
+        ("0.5 架构的登记与覆盖交给 design_audit", audit()["route_group_check"] == "design_audit"),
         ("分组缺口能检出",
          _overview_group_gaps({"/api/proxy/start", "/api/snapshots"},
                               "### 3.1 表\n\n| 代理控制 | `/api/proxy/*` |\n\n### 3.2 下\n")
@@ -1123,7 +1235,10 @@ def _selftest() -> int:
          not _overview_group_gaps({"/api/snapshots", "/api/snapshots/export",
                                    "/api/snapshots/<id>/thinking"},
                                   "### 3.1 表\n\n| 快照 | `/api/snapshots/*` |\n\n### 3.2 下\n")),
-        ("§3.1 段落锚点解析得到正文", bool(_ovm and "/api/" in _ovm.group(1))),
+        ("旧表样例的 §3.1 段落解析得到正文", bool(_ovm and "/api/" in _ovm.group(1))),
+        ("显式核对的旧表缺失时仍检出缺口",
+         _overview_group_gaps({"/api/proxy/start"}, "# 没有旧表\n")
+         == ["/api/proxy/*（如 /api/proxy/start）不在架构总览 §3.1 分组表里"]),
         ("分组缺口不挡发版（软）", n_hard(uncovered_route_groups=["/api/x/* 不在表里"]) == 0),
     ]
     # spec 对账：提取器要真读到东西（读空了会让检查静默变成永远通过），

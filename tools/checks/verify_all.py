@@ -28,7 +28,9 @@ PY = sys.executable
 # (阶段, 命令, 查什么)
 STEPS: list[tuple[str, list[str], str]] = [
     ("语法", [PY, "-m", "compileall", "-q", "src", "tests", "tools"], "全部 Python 文件能编译"),
-    ("说明书", [PY, "tools/build/build_manual.py"], "本地说明书能从源文件构建（README 链向它）"),
+    ("说明书", [PY, "tools/build/build_docs.py"], "0.5 文档按当前导航完整编译；旧说明书原料已下线"),
+    ("静态对账", [PY, "tools/checks/design_audit.py", "--self-test"], "规格检查能抓住漏功能、重复接口和坏配图"),
+    ("静态对账", [PY, "tools/checks/design_audit.py"], "开发规格覆盖功能台账、接口登记唯一、SVG可解析且安全"),
 
     ("静态对账", [PY, "tools/checks/doc_audit.py", "--self-test"], "文档检查自己的判据真会响"),
     ("静态对账", [PY, "tools/checks/doc_audit.py"],
