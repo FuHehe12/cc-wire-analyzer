@@ -33,13 +33,13 @@ def readme_errors(path: Path) -> list[str]:
 
 def audit() -> dict:
     errors: list[str] = []
-    required = ['README.md', 'CLAUDE.md', 'CHANGELOG.md', 'docs/README.md', 'docs/需求.md', 'docs/总览.md',
+    # CLAUDE.md 不进公开仓库（私有账本管），worktree 里没有它，不列入。
+    # guides/、manual/、site/ 是 main（0.4）的目录，rewrite-0.5 的 docs/ 不含它们。
+    required = ['README.md', 'CHANGELOG.md', 'docs/README.md', 'docs/总览.md',
                 'docs/开发/开发约定.md', 'docs/设计/架构总览.md',
                 'docs/使用/AI_USAGE.md', 'docs/使用/API契约.md',
                 'docs/使用/界面导览.md', 'docs/参考/Claude_Code的请求种类.md',
-                'docs/guides/同类工具构建手册.md', 'docs/manual/data/product-v3.json',
-                'site/index.html', 'tools/site/build_site.py',
-                'tools/build/build_manual.py', 'tools/checks/doc_audit.py']
+                'tools/checks/doc_audit.py']
     errors.extend(f'Required current file missing: {name}' for name in required if not (ROOT / name).is_file())
     # public/ 是重构前的旧披露快照，260925 整个删除（issue 260925_public清空与界面导览挪位）。
     # local/ 是旧的临时目录，260925 删除并由 tmp/ 取代（issue 260925_local清理与定位）。
