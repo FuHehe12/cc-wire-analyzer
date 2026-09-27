@@ -36,7 +36,7 @@ def audit() -> dict:
     required = ['README.md', 'CLAUDE.md', 'CHANGELOG.md', 'docs/README.md', 'docs/需求.md', 'docs/总览.md',
                 'docs/3-development/开发约定.md', 'docs/2-design/架构总览.md',
                 'docs/4-usage/AI_USAGE.md', 'docs/4-usage/API契约.md',
-                'docs/4-usage/界面导览.md', 'docs/4-usage/报文解读.md',
+                'docs/4-usage/界面导览.md', 'docs/参考/Claude_Code的请求种类.md',
                 'docs/guides/同类工具构建手册.md', 'docs/manual/data/product-v3.json',
                 'site/index.html', 'tools/site/build_site.py',
                 'tools/build/build_manual.py', 'tools/checks/doc_audit.py']

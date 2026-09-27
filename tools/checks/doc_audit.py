@@ -73,7 +73,7 @@ DEVELOPMENT = DOCS / "3-development"
 USAGE = DOCS / "4-usage"
 GUIDE = DEVELOPMENT / "开发约定.md"
 REQUIRED_DOCS = [GUIDE, DESIGN / "架构总览.md"] + [
-    USAGE / name for name in ("AI_USAGE.md", "API契约.md", "界面导览.md", "报文解读.md")]
+    USAGE / name for name in ("AI_USAGE.md", "API契约.md", "界面导览.md")] + [DOCS / "参考" / "Claude_Code的请求种类.md"]
 
 # 具名参考文档的正文下限（字符）。**防的是「文件在、正文没了」**：260906 一次文档合并把
 # 开发约定与 API 契约掏成 3 行「正文已并入说明书」的兼容跳转页，文件仍然存在，于是
@@ -1028,8 +1028,8 @@ def _selftest() -> int:
     # 第 11 项：拿真开发约定的标题喂三种写法，确认合法的放行、写错的和按节号的都报。
     _gn = _guide_heading_names(_read_required(GUIDE))
     _gr = _check_guide_refs({
-        "ok.py": "见开发约定「测危险路径不许动真配置」；[开发约定](x.md)「一、安全不变量（绝不破坏）」；"
-                 "开发约定.md「harness 事实的权威来源」；开发约定「1. 代理路径只改 `ANTHROPIC_BASE_URL` 一个字段」",
+        "ok.py": "见开发约定「测危险路径不许动真配置」；[开发约定](x.md)「一、安全底线（绝不破坏）」；"
+                 "开发约定.md「外部事实从哪里查（加解析逻辑前先读）」；开发约定「1. 代理路径只改 `ANTHROPIC_BASE_URL` 一个字段」",
         "bad.py": "见开发约定「根本没有这一节」",
         "num.md": "见开发约定第五节；[开发约定.md](x.md) 不变量 10；开发约定.md §2.5",
     }, _gn)

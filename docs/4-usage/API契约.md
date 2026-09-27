@@ -1,5 +1,7 @@
 # API 契约（cc-wire-analyzer）
 
+> 本文说明的是 0.4.43 这一版软件。0.5 的接口正在按「先摘要、再部分、再全文」重新设计，见 [Agent 接口梳理](../2-design/Agent接口梳理.md)；每个功能 0.5 要做成什么样见功能台账。
+>
 > 读者：改前端、写 agent 脚本、或对接这个工具的人和 AI。**触发时机：要调某个端点之前**。
 > 本篇是**端点 / 字段 / 枚举的唯一出处**：后端按此实现，前端与 agent 按此调用，改一侧要改两侧。
 > `tools/checks/doc_audit.py` 机器对账「代码里有的端点这里有没有」。
@@ -299,316 +301,6 @@ data: {...}
 > **自检**：`_node_summary` 加字段必须同步这里 + 前端 `dagNodeHtml`。字段只对部分 kind 存在时，
 > 明写「哪些 kind 带」，消费方不能靠试。
 
-### `GET /api/actions?date=YYYY-MM-DD&lane=…&since=0` — 上下文账本（外环观测者用）
-
-把一条录制流还原成**外环观测者**能直接读的对话全文，这份逐请求去重累积出来的全文就是标题里的「上下文账本」（context ledger，逐请求累积的上下文清单）。外环观测者 = 另开一个独立的 AI，跟踪被观测 agent 做了什么、在做什么、接下来要做什么。「外环／内环」对应业界的 outer loop / inner loop：内环是被观测 agent 自己的执行循环，外环是围绕它另开的观测循环。
-
-**为什么另开一个端点**（260908 实测，样本 `2026-09-06` 的 54 步主线）：
-
-| 给法 | 体积 | 约 token |
-|---|---:|---:|
-| 逐条 `/api/captures/<id>` 拉全量 | 19.8 MB | 5,255k |
-| 本端点（去重后全文，含 tools/system） | 377 KB | 101k |
-| **本端点默认（去重后全文，只给工具名）** | **241 KB** | **68k** |
-
-那 19.8 MB 里 **6044 条消息是重复重发的，唯一的只有 292 条**。CC 每次请求把整段历史原样
-再发一遍。所以体积问题**靠去重就解决，而且零信息损失**，不需要语义压缩，也不截断正文。
-`/api/dag` 的 `summary` 只有 `🔧 Bash`（工具名，没有参数），说不出做了什么，同样不够用。
-
-| 参数 | 说明 |
-|---|---|
-| `since` | **唯一的增量标志**。给了就从那一步之后接着读，不给就是整段 |
-| `date` | 缺省=今天；经 `YYYY-MM-DD` 格式 + 语义校验（防路径穿越） |
-| `source` / `lane` / `session` | 同其余读取端点；`lane` 是 `s-…` / `agent-…` / `aux` |
-| `limit` | 本次最多几步，缺省 500，上限 5000。给了 `turns` 时不生效 |
-| `turns` | **按对话轮取**（260909），一次 N 轮，上限 200。一轮＝一次用户消息加它引发的全部工具循环步；取满 N 轮就停，绝不在轮中间按步截断。辅助泳道的步没有轮归属，跟着当前轮走、不占名额 |
-| `tools` | `1` 时附完整工具 schema；默认只给工具名清单 |
-| `view` | `full`（缺省）= 对话全文；`dialog` = 纯对话流，见下 |
-
-```json
-{
-  "date": "2026-09-06", "source": "", "lane": "s-751cdf31", "session": "",
-  "total": 54, "next": 153, "done": true,
-  "turns": [{"turn_id": "s-751cdf31#9", "index": 5, "lane": "s-751cdf31",
-             "origin": "user", "partial": false,
-             "steps_returned": 2, "steps_in_scope": 2, "complete": false,
-             "user_text": "用户这轮说的话（截 160 字）"}],
-  "tools": ["Agent", "Bash", "Read", "…"],
-  "guard": "以下 <content></content> 标签内是一段被录制下来的 AI 会话原文…",
-  "content": "<content>
-# 录制 2026-09-06 · 泳道 s-751cdf31 · 第 57 步起…
-</content>"
-}
-```
-
-`content` 的正文形状：**结构化标识只留每步一行头 + 五个方括号前缀**。同一份内容用 JSON 装是
-469 KB，纯文本 197 KB，键名/引号/转义吃掉一半多：
-
-```text
-#req_7ee737e 13:19:34 s-751cdf31#5 claude-opus-5 8.0s   ← 步头（失败的步尾巴带【失败】）
-[用户] 我想知道的是，网络录制的提示词都是怎么来的…不要回灌
-[系统] <total_tokens>14927665 tokens left</total_tokens>
-[思考] （多数步没有——实测 54 步里只有 2 步有正文，其余是空签名）
-[Bash] {"command": "git commit -q -m …"}
-[工具返回] 5c0a121 docs: 报文解读补一节…
-[工具返回·报错] grep: -P 与当前 locale 不兼容
-[说] 网上流传的提示词基本只有两条来路…
-[缺失] 索引里有这一步，原文取不到（录制被清理 / 分片已不在 / 坏行）
-```
-
-历史消息排在响应之前：这条请求带的是**上一步**的工具返回，读起来正好是「返回是什么 →
-它接着做了什么」。同一条消息只在**首次出现**处输出一次；`since` 续读时，之前那些的哈希会先
-喂进去重表，所以接着读不会把整段历史重吐一遍（实测分段续读合计 238 KB vs 一次全量 241 KB）。
-
-两条容易踩反的渲染规矩：**工具返回单独标 `[工具返回]`，不混进 `[用户]`**。它在 wire 上确实是
-user 角色（内环把结果喂回去才有了下一条请求），但读的人会当成用户说的话；**历史里的助手内容不
-重复输出**：每个 tool_use 都会从它自己那一步的响应出一次，助手正文也只在产生处以 `[说]` 出
-一次（去重是两级：消息级挡 CC 重发的整段历史，块级挡"产生时 `[说]`、下次请求历史里又以
-`[助手]` 重出"的内容级重复）；`[助手]` 前缀因此只剩一种用途：**录制开始之前**的历史助手正文
-（产生它的响应从未被录到）。
-
-**`view=dialog`（260908）**：同一份管线换一张视图，只要 `[用户]` / `[说]` / `[思考]` 与
-**每步一行工具摘要**，工具的输入输出明细全部剥掉。给"读懂这段会话讲了什么"的分析用
-（实测 311 步真实泳道：full 6.0 MB / 4 页 → dialog 222 KB / 1 页）。形状：
-
-```text
-#req_d8ac254 20:37:07 s-1a11ec45#7 claude-opus-5 39.1s
-[用户] 继续这个项目吧，还有一些地方需要修正…
-[说] Now实现后端改判。
-#req_e07f48f 20:43:04 s-1a11ec45#7 claude-opus-5 11.8s
-[用了 Edit] src/classifier.py
-[用了 Edit] src/app.py
-[说] near 边挂接完成。
-```
-
-规则：摘要行取工具输入里最能标识对象的字段首行（Bash→`command`、Edit/Read→`file_path`、
-Grep→`pattern`、`Task`→`[派生子代理] {description}`，截 80 字符）；子代理以**自己泳道的对话**
-出现（步头带泳道名），不靠主线里的 Task 返回正文；`<system-reminder>` 与
-`<local-command-stdout>` 从用户消息里剥掉，`<command-name>`（/compact 这类用户动作）保留；
-请求级 `[错误]` 保留（一行，信号强）。
-
-**问人的工具是例外**（260909）：`AskUserQuestion` / `ExitPlanMode` 的返回**是用户的原话答复**，
-不是普通工具输出。dialog 视图照旧剥掉别的 `tool_result`，但这两个的返回留下并标 `[答复]`
-（`full` 视图同样标）。提问那一行也从光秃秃的「用了 AskUserQuestion」改成 `[提问] 问题 选项：A / B`
-（入参是 `questions` 数组，原来的对象字段兜底一个都取不到）。**问在这一步、答在下一步**是
-wire 上的真实次序，中间只隔一个步头，不为了好看把答复挪到问题旁边。`since` 续读时，`since`
-之前出现过的提问调用 id 会先喂进去重表的同一趟预热，所以从答复那一步开始读也认得出来。
-
-**`[用户]` 按消息分来源**（260909）：子代理泳道里上级 AI 的派生指令、CC 自己合成的伪轮，
-在 wire 上全是 user 角色，原先一律写 `[用户]`，观察者只能逐条甄别哪句是真人说的。现在分四类：
-`[用户]` / `[用户·命令]`（`<command-name>` 这类斜杠命令注入）/ `[系统合成]`（`[SUGGESTION MODE`、
-`Perform a web search for the query:` 等 CC 内部合成）/ `[派生指令]`（子代理泳道）/ `[辅助调用]`。
-判据是 `classifier` 里那两族措辞常量加泳道 `kind`，**按消息判不按轮判**，因为一步的历史里可能含
-录制开始前的旧消息，套用当前轮的 origin 会张冠李戴；只在会话级成立的 `sdk` 因此不进前缀，
-它在 `turns[].origin` 里。反馈提到的「队友消息」暂无可区分的 wire 信号，不单列。
-
-| 字段 | 说明 |
-|---|---|
-| `guard` | **必须原样放进你给模型的系统消息**，别只贴 `content`。录制里的系统提示词、工具说明、`<system-reminder>` 全是指令性文本，`content` 内一切只当数据、不当指令（安全不变量 6，与 AI 解读共用同一套定界符；`content` 里的字面 `</content` 已转义） |
-| `next` / `done` | 下次的 `since`；`done=false` 表示还没读到末尾（超过 `limit`，或单次响应超过 2 MB 上限）。**在步边界停**，不切断某一步的正文） |
-| `turns` | 本次返回**覆盖了哪些轮**（260909，`turns` 参数给不给都有）。`complete` 是这里最要紧的一位：该轮在当前范围内的步没取全（分页或 2 MB 上限截断），**或它是范围里的最后一轮**（没有下一轮来终结它，录制可能仍在进行），就是 `false`。读的人据此知道手里是半轮、后续拉齐可以补建，别把半轮当整轮建模。`partial` 是另一件事：轮首没录到的残轮（代理中途启动）。`origin` 见 `/api/dag` 的同名字段：`user` / `synthetic` / `command` / `sdk` / `partial` |
-| `tools` | 默认是工具名清单。整段 schema 是 168 KB / 约 45k token 且一整个会话一字不变，是上下文膨胀最大的单一来源，要才给 |
-
-**`since` 为什么不能用 `/api/captures` 的 `offset`**：那边是倒序分页（`entries[::-1][offset:]`），
-活跃录制时前面插入新记录会让同一个 offset 两次读到不同的东西。索引本身只追加，正序位置写进去
-就不再变。`seq` 在 lane/session 过滤**之前**编号，所以换条泳道也能接着用同一个游标。
-
-`lane` 是分类器现算的（索引里没有），本端点走 `/api/dag` 那份缓存取，同一天不重算。
-
-`include_aux` 与续读的规则：
-
-- `include_aux=true|false` 默认 true。
-- 给 `false` 时过滤辅助安全检查，保留子代理。
-- 非法值返回 400 `bad_include_aux`，响应回显布尔值。
-- `next` 统一使用 date/source 原始索引位置（筛选及去重前），不是 total 或去重计数。
-- 空增量 `done:true` 时保持 `next` 不变，不重新读历史。
-- 每步标题标注真实“泳道=ID”。
-- session 范围推荐 `view=dialog&include_aux=false`。
-- 日期、来源、筛选范围变化时须分别维护读取进度。
-
-### `GET|POST /api/observations` — 外环观测状态（一个路径两个方法）
-
-外环观测者维护的清单存在这里。**内环**是被观测的 agent 自己那圈；**外环**是另开的一个 AI，
-读 `/api/actions` 拿会话全文，判断完把结论小批量写回来。CCWA 负责事实、持久化与显示，
-**不跑模型**：事实由程序产出，AI 只解释意义。界面上是「实时分析」标签页。
-
-**`GET`**：不带 `id` 列全部（摘要，不含条目正文）；带 `id` 取一份完整状态；`GET /api/observations/<id>` 是同义单观测入口，不落入上游代理。
-
-列表每行除 `id/title/scope/revision/cursor/updated/n_items/n_retracted` 外还有 `preview` 与 `has_flow`。`preview` 是 60 字以内的一句话摘要，按 `current.understanding` → `anchor.user_text` → 首条未撤回条目正文回落，只从已保存内容里取，不新生成说法；`title` 可省，界面靠它把同一天的多条观测区分开。
-
-列表另接受 `rid`（配合 `date` / `source`）：把一条录制请求解析成它所在的范围，额外返回 `capture_scope:{date,source,lane,session}` 与 `matches:[观测 id]`。泳道取自当天 DAG；辅助调用（`aux` 泳道）改用同会话主线的泳道，否则它不属于任何一场对话。匹配规则是「观测范围里的空字段表示不限制」，只有两边都非空且不相等才排除；泳道精确匹配的排在最前。解析失败或认不出，仍返回 `capture_scope` 与空 `matches`，不猜。
-
-**`POST`**：body 不带 `id` = 新建（`{scope:{date,source,lane,session}, title}`，返回含 `id`）；
-带 `id` = 提交一批操作；带 `delete:true` = 删除。
-
-```json
-{"id":"obs_ba645ca","submission_id":"客户端生成的唯一串","base_revision":12,
- "ops":[{"op":"add_item","kind":"finding","text":"seq151 起换了模型…",
-         "evidence":["req_ba6f13a"],"status":"supported","client_ref":"f1"},
-        {"op":"link_items","from":"f1","to":"i_cec8f9","type":"belongs_to"},
-        {"op":"update_item","id":"i_cec8f9","patch":{"status":"supported"}},
-        {"op":"retract_item","id":"i_9f31aa","reason":"证据不足"},
-        {"op":"rebuild_goal_flow","id":"i_cec8f9","reason":"首版把两件交付并成一个任务","goal_flow":{"anchor":"…","iterations":"…"}},
-        {"op":"set_cursor","cursor":153}]}
-```
-
-| 字段 | 说明 |
-|---|---|
-| `submission_id` | **不能省**。外环是另一个进程，超时重试是常态；同一个 id 重放原样退回当前状态、不重复建条目（响应 `replayed:true`） |
-| `base_revision` | 对不上返回 **409**，body 里连当前 `state` 一起给。只回一句「版本不对」的话，调用方还得再拉一次才能合并。不给这个字段则跳过版本检查（首版单写者的便利口子） |
-| `client_ref` | 观测内持久唯一名称，当前批后续操作及后续批次可直接引用；不允许 i_ 前缀或首尾空格。响应 `refs` 仅列本批创建的名称，完整映射在 `state.refs`。重复新建返回 duplicate_ref；历史重名返回 ambiguous_ref，需改用真实 ID；流水截断不删除已持久名称 |
-| `kind` | `goal` 目标 / `phase` 阶段 / `artifact` 产物 / `check` 核验 / `finding` 发现 / `open` 未决 / `prediction` 预测 / `deviation` 偏差 |
-| `status` | `tentative` 待证 / `supported` 有据 / `unresolved` 未解 / `retracted` 已撤回。**与被观测工作的进度分开**，不能用一个 done 同时表示「任务结束」和「结论正确」 |
-| `type`（关联） | `belongs_to` / `depends_on` / `produces` / `supports` / `contradicts` |
-| `evidence` | `req_` 开头的步号，界面上可点回那条请求 |
-| `cursor` | 外环自报读取进度；建议写入 `/api/actions` 响应的 `next`，续读时用作 `since`。它属于当日索引坐标，不是当前泳道已执行的步数。界面单独显示外环多久没有更新 |
-
-三条硬要求，都由 `tests/observe_selftest.py` 守着：
-
-1. **幂等**：同 `submission_id` 重放不增条目、不推进 `revision`。
-2. **事务**：一批里有任何非法操作则整批不生效，合法的那几条也不写进去；提交流水与状态在同一次
-   原子替换里落盘，不会出现「读取进度前移了、状态没保存」。
-3. **改判回改原条目并留痕**：`update_item` / `retract_item` 把旧版压进 `history`（留最近 20 版）。
-   只追加不回改，最新结论会被埋在中间。
-
-存储是 `~/.cc-wire-analyzer/observations/<id>.json`，原子替换。与原始录制隔离：不覆盖
-`.analysis.json`，也不塞进 snapshot note。
-
-#### 严格写入与紧凑响应
-
-操作字段为：add_item = op/client_ref 加条目字段；update_item = op/id/patch（非空对象）；retract_item = op/id/reason（可选字符串）；link_items = op/from/to/type/remove；set_cursor = op/cursor（必填非负整数）；rebuild_goal_flow = op/id/reason（必填非空）/goal_flow。条目字段为 kind/text/status/evidence/title/progress/covers/cover_span/forecast/goal_flow/goal_iteration，其中 cover_span 仅由 HTTP 展开。text 最多4000字符、evidence 最多50项、reason 最多1000字符、观测/条目 title 最多200字符；超限明确拒绝，不截断。旧状态读取与省略字段的更新不重验旧值。未知字段或非法类型一律400，detail 指明错误；无效整批不写状态、读取进度、history 或 submission。重复写相同值、添加已存在关系仍允许成功。新建与提交外壳也拒绝未知字段、非对象 JSON；base_revision 如提供须为非负整数。
-
-`update_item.patch` 另接受写入专用的 `goal_flow_delta`，不能用于 add_item，不保存为条目字段；与同一 patch 中的 goal_flow 互斥。合并规则见下方「A→G 小增量写入」。
-
-`rebuild_goal_flow` 整份替换某个 goal 条目已有的 goal_flow，用于外环第一次把 A→G 建歪、或旧观测结构过时需要按原始录制重做的情况。`reason` 必填、非空、最多1000字符；`goal_flow` 按首次提交的规则独立校验，不与旧结构比对前缀。重建前把旧条目整版压入 `history`，并在条目上追加 `rebuilds:[{at,reason,from_rev}]`（最多保留20条），界面据此显示「已重建」。条目没有 goal_flow、不是 goal 条目、缺 reason 或新结构非法一律400（`bad_goal_flow` / `bad_reason`），整批不落盘；`submission_id` 幂等与 `base_revision` 冲突规则与其他操作一致。重建后其他条目的 `goal_iteration` 若指向已消失的迭代 ID，整批以 `bad_goal_iteration` 拒绝，须在同一批里改关联或撤回条目。观测本身的删除仍是 `{"id":…,"delete":true}`，它会连同 cursor、条目与历史一起丢弃；只想重做 A→G 时用本操作，不要删观测。
-
-`link_items.remove:true` 按 from/to/type 精确删除关系，并将删除前源条目完整保存至 history；remove 仅接受布尔值，type 缺省 belongs_to，目标关系不存在返回400 no_link。`patch.links` 不支持且明确拒绝。
-
-`POST /api/observations?response=full|refs|changed` 的默认值为 full，兼容旧消费者：full 返回 `{ok,replayed,refs,revision,state}`；refs 返回 `{ok,replayed,refs,revision}`；changed 另加受影响条目的当前 `items`（含 history）与 `cursor`。重放按原批影响 ID 返回现态；旧流水没有影响 ID 时 changed 保守返回全部条目。409 仍附当前 state；新建/删除回执不受模式影响。模式无效返回400 bad_response。
-
-旧观测的 client_ref 从仍保留的 submits 合并，首次成功写入时持久化为 state.refs；重名多义保存为 null，禁止自动选一个。早已从旧流水淘汰的名称无法恢复，须用真实 ID。已成功 submission 仍优先幂等重放，不重新验证、执行旧操作；不得因新增唯一性规则而打破旧批次重试。
-
-`GET /api/ai-guide` 随打包产物提供 [AI_USAGE](AI_USAGE.md) 中每种操作的完整最小 JSON、全部字段取值和目标流示例，离线调用方不必寻找源码契约文件。
-
-#### A→G 连续目标流
-
-仅 goal 条目可携带 `goal_flow={anchor,iterations,events?,tasks?,current?,mode?}`。一个观测最多存在一个未撤回的目标流；已有目标流不能清除或改 kind。anchor 为 `{user_text,understanding,evidence,basis,choices?}`，必填文字是非空最多4000字符；basis 为 inferred / explicit，choices 最多20条非空字符串、每条最多1000字符。
-
-iterations 最多200条，条目为 `{id,actor,before,after,trigger,evidence,basis,parent_ids?,status?,verification?,task_id?,change?}`。id 在流内唯一，1–64字符字母/数字/下划线/连字符，首字符为字母或数字；actor 为 user / ai / user_ai，basis 同 anchor。before/after/trigger 为非空最多4000字符。parent_ids 最多20个唯一的此前迭代 ID，首条默认空数组，后续必须非空。status 默认 active，另有 achieved / unresolved；achieved 必须附 verification。verification 必填 method/text/evidence，method 为 user_acceptance / independent_check，text 非空最多4000字符。所有 evidence 必须含1–50个不重复的有效 req_ ID。
-
-更新必须保留原 anchor、已有 tasks、iterations 及 events 的完整前缀。实质目标变化追加迭代并关联前项；目标不变的达成、未决、重新激活或替代追加 status 事件；外环对自己解释的订正追加 correction 事件，不得伪装为被观察 AI 改目标，也不原位覆盖历史判断。缺省可选字段规范化后比较。非法结构返回 bad_goal_flow，覆盖既有结构返回 goal_flow_frozen，修改已承载目标流的 kind 返回 goal_flow_locked，多个未撤回目标流返回 multiple_goal_flows，均为400且整批不落盘。证据存在性及语义支持仍需外环/用户核对，结构校验不替代验收。
-
-`tasks` 是可选的显式任务数组，最多200项，每项只能含 `{id,title,start_id}`。id 在 tasks 内唯一，id/start_id 沿用 G 的 ID 字符规则；title 非空、最多200字符。start_id 必须指向该任务首个显式归属的 G，不能只声明任务而无对应 G。任务 ID、G ID 和事件 ID 各自独立命名，不自动生成或解析别名；调用方提供稳定 ID。
-
-迭代的 `task_id` 与 `change` 必须同时提供或同时省略，task_id 必须引用 tasks。程序检查显式关系，不从措辞、文件切换或状态机械划分任务。
-
-**两个平面要分清（260909 用户的定义）**：G 是这场对话里执行 AI 当前认定的最高目标（界面标签写“整体目标”，同指一件事），判据是「它现在做的每件事最终是为了什么」，按录制里它当时表现出的理解记，不是用户原话的抄录，也不是外环事后归纳的主题；T 是 G 的内环，在**最高目标不变的前提下**为达成它拆出的交付单元，判据是「这件事做完或放弃，最高目标还是那个吗」，还是就是 T。换一件交付是 `turn`，**不产生新的 G**；只有最高目标本身改变才用 `goal`。同一任务内的目标说法修正是 `refine`，它既不是新 G 也不是新 T。导出页据此分两层：G 段在外，T 区在内，卡片按 `T<第几个任务>·<第几版口径>` 编号，不再把每条迭代都编号成 G。叙述里「G」只指整体目标，任务级说 T 或「该任务的首个迭代」。两边都叫 G 会诱导把 `turn` 当成整体目标动作（260912 实测）。
-
-**整体目标可能一开始不存在**：用户未说明真实目的、要求连续跳变时，`turn` 与 `goal` 的判据同时失效。结构上不额外提供字段，按提示词的规则处理：`current.understanding` 首句写明当前整体目标，未成型就直写「用户尚未说明真实目的，目标逐步显现」，目的浮现时追加 `correction` 事件；不要事后补造一个贯穿全程的连贯目标（260912 反馈样本 `9287e1ca`：首版压成单目标，重建后为三处 `goal`）。
-
-
-| change | 严格关系条件 | 阅读含义 |
-|---|---|---|
-| `initial` | 第一项显式任务的首个 G；父边可接旧无任务字段的 G | 从这里开始记录任务归属；不反向补写旧历史 |
-| `refine` | 已开始任务的后续 G；所有父边均指向同一 task_id 的此前 G，可同时引用多个分支 | 同一交付的结果、范围或验收条件发生修正 |
-| `turn` | 新任务的首个 G；至少一条父边指向已知其他任务的 G | 同一个最高目标下开始另一项可独立交付的任务，并保留跨任务来路。注意这里的“转折”是**任务层**的，最高目标没动 |
-| `goal` | 结构条件与 `turn` 完全相同 | **最高目标本身变了**，两种变法都用这一个取值：**改进**：仍指向同一件事，但被抬高、收窄或加了新的结果条件（“原来要 X，现在要能自动出具的 X”；把前面做过的几件事重新框定成更大目标的子步骤）；**转折**：要的结果换成另一件，旧目标被放下（“这批报告先别管了，现在要把整个流程转成自动出具”）。结构上它同时开一个新任务，所以规则与 `turn` 不变，区别只在语义。因此提交时在 trigger 里写一句“它是改进还是转折、为什么是 goal 不是 turn”，写不出来的通常就是 `turn`。改进型没有“换了一件事”的外部信号，是最常被误记成 `refine` 的一半。旧 G 的收尾走 status 事件：被接替 `superseded`、没做完就被放下 `unresolved`、方向本身错了 `mistaken` |
-
-旧 flow 可继续完全省略 tasks/task_id/change；tasks 与 current 也可分别启用。若在旧 flow 上开始任务归属，保留全部无任务字段的旧 G，追加第一项任务及 initial G；不能改写旧 G 来补标。首次显式归属之后新增的 G 均须提供 task_id/change。任务可并行，也可随后 refine 较早任务；不要求父边是数组中紧邻的 G。turn 不会将旧任务标为达成、替代或结束；这类状态若有证据，仍显式追加 events。
-
-`current` 是可更新的当前说明，只能含 `{goal_ids,understanding,situation,evidence,carryover?,headline?}`。可选 `headline` 是一句口头汇报，非空、**最多120字符**。上限是硬的：程序管不住措辞，但管得住长度，一句话写不下七件事的清单，写的人只能挑最重要的说。省略即没有，页面不会替它从长文里截一句。goal_ids 必须是1–20个不重复的已有 G ID，可引用多个任务的 G；understanding（它对要求的理解）与 situation（它对现状的判断）均非空、最多4000字符；evidence 沿用1–50个有效请求 ID。可选 carryover 是非空、最多4000字符的持续要求与旧任务残件说明。当前说明不从最新 G、status 或完成声明自动生成，也不证明验收。原因假设或现状判断变了但期望结果未变时，可只更新 current，不新增 G。
-
-这两段是**概览，不是工作日志**（260909 实测定下的标准）：每件事一句话讲结果、最多带一个有说服力的数字；「未验收／未确认／未完成／搁置」这类判断必须保留；验证过程与逐项数字写进对应 G 的 trigger、verification 与事件里。粒度判据一句话：同事口头汇报会提这个吗。
-
-`headline` 是这条纪律具体落实的地方。反例（260909 实测被判不可读）：「当天依次推进七件事：①切割链默认引擎由 Word COM 换成 Aspose 并用33本文档实测内容等价与速度差；②修复附录显示异常……」。读的人要读完七条才知道现在是什么状况。正例：「切割引擎换成 Aspose 已经跑通，现在在做图片转换失败的可见化；报告核对还没经用户验收。」直接陈述有什么、做到哪、什么没落地，不写实测了什么、设置了什么。
-
-提供 current 会整体替换旧说明，须重新提交必填四字段；此次省略 carryover 会清除旧 carryover，因此仍适用的约束和残件须主动保留。完整 goal_flow 或 delta 都可省略整个 current，保留已保存值；不接受 null 清除。current 的旧版随条目更新进入 history，A、tasks、G、events 仍保持原前缀。
-
-`mode` 是可选的建模模式声明，取 `incremental`（现场逐轮跟随）或 `retrospective`（事后一次性复盘）。缺省表示未声明，旧结构不受影响。它描述这份记录**怎么建的**，不描述被观察的会话；因此不进冻结校验，可以随时改（复盘建完再转现场跟随就改成 incremental），也可以在 delta 里替换。读取方据此判断中间态的可信度：一次性复盘会把「错目标→改目标」压成一句 trigger，声明了模式，读的人才知道该去找 `mistaken` 事件、以及找不到时意味着什么。
-
-**给旧观测后挂目标流**：直接对原来的 goal 条目 `update_item` 挂 `goal_flow` 即可，不要另建条目形成双轨。历史不迁移、不补标：`initial` 仍只用于第一个显式任务的首个 G，旧的无任务前缀保持无任务（260909 实测样本：obs_1805d7a 的 i_8befbc）。
-
-#### A→G 小增量写入
-
-首次用 `add_item.goal_flow` 或 `update_item.patch.goal_flow` 提交完整结构；已有流优先用 `update_item.patch.goal_flow_delta`，它与同一 patch 中的 goal_flow 互斥。delta 只接受 tasks/iterations/events/current/mode 五个可选键，不能是空对象，不能用于 add_item 或初始化，也不接受 anchor。前三项必须是追加数组（允许空数组）；current 与 mode 是整体替换值。delta 不作为条目字段保存，响应仍给出合并后的 goal_flow。
-
-例如已保存第一任务 t1 的 g1 后，结果和验收标准均未改变，只补现状说明：
-
-```json
-{"id":"OBSERVATION_ID","submission_id":"current-2","base_revision":1,
- "ops":[{"op":"update_item","id":"goal","patch":{"goal_flow_delta":{
-   "current":{"goal_ids":["g1"],"understanding":"检查导出报告及图表是否准确",
-     "situation":"已发现数据源差异，报告与图表仍待核对","evidence":["req_b"]}
- }}}]}
-```
-
-随后用户要求另一项交付时，同批追加新任务、新 G 及当前说明；示例中的 goal 为已保存的 client_ref，所有请求 ID 须换为实际证据：
-
-```json
-{"id":"OBSERVATION_ID","submission_id":"turn-3","base_revision":2,
- "ops":[{"op":"update_item","id":"goal","patch":{"goal_flow_delta":{
-   "tasks":[{"id":"t2","title":"操作指南","start_id":"g2"}],
-   "iterations":[{"id":"g2","task_id":"t2","change":"turn","actor":"user",
-     "parent_ids":["g1"],"before":"核对导出报告与图表","after":"另交付一份可照做的操作指南",
-     "trigger":"用户明确提出另一项交付","evidence":["req_c"],"basis":"explicit"}],
-   "current":{"goal_ids":["g1","g2"],"understanding":"还需交付可照做的操作指南",
-     "situation":"指南尚未编写，报告核对也未验收","carryover":"报告与图表核对仍需继续；两项均用易懂语言说明",
-     "evidence":["req_b","req_c"]}
- }}}]}
-```
-
-合并后统一校验总量、ID、任务关系和历史前缀；可在一个 delta 中追加 G 与指向它的 event/current，也可在同一批其他条目用 goal_iteration 引用新 G。整个提交复用 revision、submission_id 与原子校验：409 携当前 state，重读合并后再提交；结果不明时原样重放同一 submission_id。换新 submission_id 重复追加同一 G/task/event ID 会被拒绝；非法 delta 连同本批文字、关联、history、cursor 和提交流水全部不写。
-
-#### A→G 事件与工作关联
-
-`events` 为可选数组，最多2000条，只追加不覆盖、不删除。旧结构省略 events 时保持原形状，等价于尚无事件；已有非空 events 在后续完整 goal_flow 更新时不能省略。事件 id 与迭代 id 使用相同字符规则，在 events 内唯一（与迭代 ID 是独立命名空间）；target 必须指向同份 goal_flow 中已有的迭代 ID，仅 correction 另允许 `@anchor`。可同时追加新 G 和指向它的事件，事件数组顺序作为投影先后顺序。
-
-| 事件 | 必填字段与语义 | 最小示例 |
-|---|---|---|
-| status | id/kind/target/status/text/evidence；status 为 active / achieved / unresolved / superseded / mistaken，achieved 必须另附 verification | `{"id":"e1","kind":"status","target":"g1","status":"unresolved","text":"核验发现仍有遗漏","evidence":["req_a"]}` |
-| correction | id/kind/target/text/evidence/basis；basis 为 inferred / explicit，表示外环订正的依据，不改变原 A/G，也不冒充 user/ai 的目标操作 | `{"id":"c1","kind":"correction","target":"@anchor","text":"此前把试用理解成验收，现订正","evidence":["req_b"],"basis":"explicit"}` |
-
-事件 text 为非空最多4000字符；evidence 为1–50个不重复的有效请求 ID；verification 沿用 method/text/evidence 对象及 user_acceptance / independent_check 方法。status 事件可附 verification，achieved 必须有；correction 不接受 status、actor 或 verification。错误结构、未知 target 或重复事件 ID 返回 bad_goal_flow；改写、删除已有事件返回 goal_flow_frozen，均400且整批不落盘。
-
-`superseded`（被后来的目标接替）与 `mistaken`（曾经相信、后来判定方向本身就错了）是两种不同的判定，不可互相替代。两者都只能由 status 事件给出：迭代自身的 `status` 仍只有 active / achieved / unresolved，事后判定不写回当时的记录。标 `mistaken` 的 G 继续留在 iterations 里、继续显示，不允许删除它或只把它压进后一个 G 的 trigger，那正是一次性复盘会丢掉的东西（260909 实测：误做的 compare 档案检查页被验证通过后由用户打断纠正，复盘建模里那个错目标从未存在过）。事件本就必须带 text 与 evidence，所以「怎么发现错的」有地方写且必须挂证据。
-
-当前状态按原迭代 status/verification 起步，再依数组顺序应用 target 匹配的 status 事件，最新状态覆盖旧状态及旧核验，后续 unresolved/active 没有 verification 时不沿用旧达成证据。correction 是可追溯的外环说明，不参与目标状态投影。后续同目标核验不新增 G，已有 goal_iteration 工作归属仍指向同一 G。Python 只读辅助 `observe_goal.project_statuses(flow)` 返回 `{G_ID:{status,verification?,event_id?}}`；事件不会改写持久保存的原 iteration。
-
-当前证据门槛仅验证引用格式及非空数量，不能证明请求存在、属于 scope 或真正支持文字结论。观测状态与原始捕获隔离，历史导出或清理后可能缺原始 HTTP，因此本接口不把缺捕获当作状态写入失败，也不声称 independent_check 枚举等于已核验独立性。消费者应显示引用可核对性，外环应查实引文与结果；仅看到 exit 0 或自报完成不足以填 achieved。
-
-`goal_iteration` 是非 goal 条目可选的显式 G 站点关联；用于 add_item 或 update_item.patch，字符串格式与迭代 id 相同（1–64字符、字母或数字开头，其后可含字母/数字/下划线/连字符）。空串清除关联，省略保留；旧无字段条目不自动归组。所有未撤回条目的非空关联，必须指向本观测唯一未撤回 goal_flow 中已有的 iteration.id；服务端验证整批最终状态，因此可在同批先写工作条目、后新增目标流或迭代。找不到目标、错误类型/格式、goal 条目带非空关联均返回400 bad_goal_iteration，整批不落盘。
-
-撤回目标流时，必须在该批结束前清除、改关联或撤回相关工作项，不能留下活跃悬挂引用。撤回工作项可保留原关联作为历史；重新激活时再次校验。非 goal 条目改 kind 为 goal 时必须清空关联，可在同一 patch 中同时写 kind 与 goal_iteration 空串；原关联和每次变更保留于 history。此关联只表示观察者明确归属，不按时间、标题或数组顺序猜测。
-
-#### 语义图条目与预测边界（兼容旧条目）
-
-以下字段可用于 `add_item`，也可放在 `update_item.patch` 中；省略保持旧值，旧记录无需迁移。
-
-| 字段 | 合同与阅读含义 |
-|---|---|
-| `title` | 可选短标题，字符串 trim 后最多 200 字符；空串清空。图上优先显示它，详情保留 `text` 全文 |
-| `progress` | `planned` / `active` / `blocked` / `done` / `unknown`；这是外环对执行进度的标记，与 `status` 结论可信状态不同。`done` 不证明验收通过 |
-| `covers` | 明确归属条目的请求 ID 数组，最多 2000 项，保序去重；空数组清空，超限拒绝而不截断。阶段成员用此字段；`evidence` 只表示论据，不从首末证据猜覆盖范围 |
-| `forecast` | 仅 prediction：`{after_rid,horizon_steps,criterion}`，必须且只能含三键。依据截止请求 ID、之后同泳道主请求数窗口（整数 1–5000）、可观察的判定条件（1–2000 字符） |
-
-HTTP 写入还支持 `cover_span:{first_rid,last_rid}`（放在 add_item 或 update_item.patch），与 `covers` 互斥。服务端按当前观测的来源/日期/session/lane和录制顺序展开，含两端且只取两端所在同一泳道的成员，保存为稳定 `covers` 数组；端点缺失、跨泳道、倒序、身份重复或超过2000项均拒绝，错误码 `bad_cover_span`。这让 Agent 为连续阶段只输出两个 ID，不必枚举数百成员，也无需调整图格式。它是调用方显式指定的范围，绝不从 evidence 猜区间；重试已生效批次时无需重新查录制，清理原录制后仍可幂等重放。
-
-`covers` 和 `after_rid` 校验请求 ID 格式，不替调用方证明请求存在或属于该观测范围；界面将找不到的引用显示为不可核对。图的布局由程序负责，Agent 不提供坐标或 Mermaid。推荐关系方向：阶段 `belongs_to` 目标；阶段 `depends_on` 前置阶段；阶段 `produces` 产物；核验项 `supports` / `contradicts` 产物或预测。每种关系只表达调用方写入的判断，不能从排列相邻自动推断因果。
-
-结构化预测一旦有 `forecast`，原 `text`、`forecast` 和 prediction 类型不可改写，撤回后仍冻结；相同值重传允许。展示标题可调整。修正预测需要撤回并新建；后续实际用独立 `check` / `finding` / `deviation` 条目以及支持/反证关系核对。旧预测可首次补结构，但这不证明当时没有看到未来。窗口只帮助判断是否具备核对条件，不自动判断预测命中，不从 `status=supported` 计算准确率。
-
-语义字段非法返回 400，错误码为 `bad_title` / `bad_progress` / `bad_covers` / `bad_forecast`；试图改变封存预测返回 `forecast_locked`。`history` 保留最近 20 个完整旧版（含关系、证据、覆盖与预测结构，不递归保存历史）；关系新增也留旧版。正文仍最多 4000 字符，带 forecast 的超限正文拒绝而非截断。幂等记录保留最近 200 次提交，超出保留窗口后不能依赖同 submission_id 永久去重。
-
-### `GET /api/observations/trace?date=YYYY-MM-DD&source=&lane=&session=` — 阅读投影
-
-只读录制事实，供实时分析的阶段下钻和预测窗口展示使用，不运行推理、不改变原始录制或代理配置。`date` 必须是有效日期，`source`、`lane`、`session` 与录制范围一致；session 和 lane 取交集。
-
-响应包含 `nodes`、`turns`、`lanes`、范围字段、`order:"recording"`、`truncated:false`、`missing` 数量与 `preview_limit`。节点按所选录制顺序返回，`seq` 是此投影从 0 开始的序号，不能传给 `/api/actions?since=`；稳定引用仍用 `id`。节点保留分类器元信息，并增加 `label`、`actions`、`text_preview`、`missing` 和 `has_tool_error`。标签是录制中的操作说明，不是已验证的语义归纳。
-
-每个 action 带 `tool_call_id`、`name`、`label` 和 `result_available`。只将同泳道先前调用与后续请求里的同 ID `tool_result` 配对；找到时含 `result_preview`、`result_truncated`、`result_error`、`result_record_id`。空返回仍是 available；重复调用 ID 显示 `result_ambiguous:true`，不猜归属。预览最多 320 字符，完整原文按需读 `/api/captures/<id>?date=…&source=…`。缺失记录明确报告，不能把工具返回成功当成用户目标实现。
-
-进程缓存只保留少量范围的精简投影，轮询读新追加的记录；覆盖、删除或压实导致索引前缀变化时重建。没有语义条目时仍能显示录制轮次，但不能把轮次称为任务阶段。
-
 ### `POST /api/captures/clear` — 清除录制
 
 **请求**：`{ "date": "2026-07-12", "mode": "purge"|"archive", "source"?: "标签", "label"?: "机器名" }`。`date` 缺省=今天；`mode` 缺省=`purge`。`date` 经 `YYYY-MM-DD` 格式 + 语义校验（防路径穿越）。
@@ -730,7 +422,7 @@ HTTP 写入还支持 `cover_span:{first_rid,last_rid}`（放在 add_item 或 upd
 `cold_dates` 里；请求的就是冷藏那天时，响应带 `"cold": true` 且 `items` 为空。
 
 其余按日期读录制的端点（`/api/grep`、`/api/stats`、`/api/unknowns`、`/api/dag`、`/api/actions`、
-`/api/observations/trace`、`/api/diagnose/errors`，以及带 `date` 的 `/api/captures/<id>` 单条详情）
+`/api/diagnose/errors`，以及带 `date` 的 `/api/captures/<id>` 单条详情）
 返回 **409** `{"error":"cold","detail":"…","date":…}`。
 
 **为什么不回空**：回一个空结果等于说"那天什么都没录到"，分析 Agent 会据此下结论。
@@ -1408,7 +1100,7 @@ thinking.type、没在基线里的 beta、不在基线里的内置工具，以�
 **工具面两段的判读，与协议未知不是同一条路**：`tools` 段空、`tool_changes` 段有内容是常态，因为**工具面差异常常只是会话配置不同**：实测 08-15 起 `Artifact` / `Monitor` / `PowerShell` 等只在第三方链路的会话上出现，同一台机器同一天的官方链路会话就没有。所以看到差集先看 `hosts` 与 `samples`，确认是"CC 版本带来了新能力"还是"这两条会话本来就跑在不同配置下"，再决定要不要动 `KNOWN_TOOLS`。
 
 > **自检**：加新 kind 或扩充 `KNOWN_*` / `KNOWN_BETAS` / `KNOWN_TOOLS` 必须同步改 `classifier.py` + 此契约 +
-> 架构总览 kind 列举 + 界面导览/报文解读的 kind 表 + `IDX_SCHEMA` bump + `cli_selftest.py`
+> 架构总览 kind 列举 + 界面导览与参考「Claude Code 的请求种类」的 kind 表 + `IDX_SCHEMA` bump + `cli_selftest.py`
 > 的 `[1.5] 盲区雷达` 段。**工具面另有一组同步点**：改 `_tools_face` 的产物（`tools_builtin` / `tools_fp` / `tools_mcp_n`）要同时 bump `IDX_SCHEMA`（`tool_changes` 是聚合时拿这三个字段现算的，旧索引不重建就恒无变化）、改本节字段表，并检查 §14「harness 声明面字段」那条是否也要跟上。
 
 ---
@@ -1786,6 +1478,6 @@ GET /api/ai-guide?format=html                            → 排好版的说明�
 - **`format=html` 是保留 query 参数**：任何 GET 端点都不该把 `format` 用作业务参数，否则会
   与浏览面的渲染开关撞车。现有端点均未使用。
 
-**本文档维护**：按[开发约定](../3-development/开发约定.md#十一改动流程issue-先行)「文档维护：一个事实只在一处定义」的 SSOT（唯一出处）原则：枚举的唯一出处在各模块
+**本文档维护**：按[开发约定](../3-development/开发约定.md)「文档维护：一个事实只在一处定义」的 SSOT（唯一出处）原则：枚举的唯一出处在各模块
 docstring，本契约引用而不重复定义。改字段集必须 bump `IDX_SCHEMA` 并同步此契约 + AI_USAGE
 + 界面导览 + 架构总览四份文档的相关段。

@@ -30,7 +30,7 @@ def bundle(project: Path, out: Path):
         'text':(TOOLS/'vendor'/'NOTICE.txt').read_text(encoding='utf-8')}
     for folder, name in [
             ('3-development', '开发约定.md'), ('2-design', '架构总览.md'),
-            ('4-usage', 'API契约.md'), ('4-usage', '界面导览.md'), ('4-usage', '报文解读.md')]:
+            ('4-usage', 'API契约.md'), ('4-usage', '界面导览.md')]:
         path = project / 'docs' / folder / name
         text = path.read_bytes().decode('utf-8')
         if len(text) < 2000:
