@@ -768,7 +768,7 @@ def upstream_history_restore():
     """把 settings.json 的 ANTHROPIC_* 命名空间对齐到指定历史快照（其余字段一律不动）。
 
     只接受**本机采集过的**快照 id，不接受任意 URL/token —— 不给自己开一个写凭据的任意入口
-    （开发约定「显式还原动作的四条边界」）。写前自动备份，走 settings_guard 的原子写。代理运行中时拒绝
+    （功能台账 TOOL-06 的四条边界，整体要求 NFR-07）。写前自动备份，走 settings_guard 的原子写。代理运行中时拒绝
     （409 proxy_running）：那时 BASE_URL 本就该是本地地址，"修复"没有意义。"""
     body = request.get_json(silent=True) or {}
     entry_id = (body.get("id") or request.args.get("id") or "").strip()
@@ -2029,7 +2029,7 @@ def storage():
 INSTANCE_SCAN_START, INSTANCE_SCAN_END = 5051, 5100   # 与 CFG.find_free_port 同一段
 
 # 本进程身份。mode 由 desktop.py 在两个入口注入（形状同 set_listen_port），
-# 源码直跑（uv run）时保持 "dev" —— 三种调用方式见开发约定「单 exe，三种调用」。
+# 源码直跑（uv run）时保持 "dev" —— 三种调用方式见功能台账 APP-02、APP-04。
 _RUN_MODE = "dev"
 _STARTED_AT = time.time()
 
@@ -2148,7 +2148,7 @@ def instances():
 
 # ===== 就地更新（260808，issue 260808_自动更新与产物版本号可见）=====
 # **"点一下就换好"，不是"自动升级"**：没有定时检查、没有静默安装，每一步都由用户点击触发。
-# 逻辑全在 updater.py（含安全边界，见开发约定「自更新只做用户点的那一步，且只认硬编码的那一个来源」），这里只是把它接到 HTTP 上——
+# 逻辑全在 updater.py（含安全边界，见功能台账 APP-01 和开发约定「自更新的下载和替换」），这里只是把它接到 HTTP 上——
 # 让 agent 与界面走同一份实现，也免得前端自己再查一次 GitHub 得到第二个答案。
 
 @app.route("/api/update/check")
