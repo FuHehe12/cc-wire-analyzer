@@ -24,7 +24,9 @@ def test_ready_runtime_and_discovery_agree(server, isolated_env):
     assert data["recording_state"] == "stopped"
     assert data["recording_sessions"] == []
     assert data["active_connections"] == data["active_lines"] == data["catalog_revision"] == 0
-    assert set(data["capabilities"]) == {"guide.read", "runtime.get"}
+    guide = server.request("GET", "/api/ai-guide").json()["data"]
+    assert set(data["capabilities"]) == {item["operation_id"] for item in guide["operations"]}
+    assert {"guide.read", "runtime.get", "recording.start", "recording.stop"} <= set(data["capabilities"])
     assert data["health"]["runtime"]["python_version"] == ".".join(map(str, sys.version_info[:3]))
     assert tuple(map(int, data["health"]["runtime"]["sqlite_version"].split("."))) >= (3, 51, 3)
     runtime = json.loads((isolated_env.home / "runtime.json").read_text())
@@ -34,7 +36,9 @@ def test_ready_runtime_and_discovery_agree(server, isolated_env):
     assert len(records) == 1
     assert records[0]["boot_id"] == data["boot_id"]
     assert "credential" not in records[0] and "home" not in records[0]
-    assert not list(isolated_env.home.rglob("*.sqlite")), "A0 must not fabricate a fact database"
+    assert (isolated_env.home / "catalog.sqlite").is_file()
+    assert (isolated_env.home / "artifacts.sqlite").is_file()
+    assert not list(isolated_env.home.rglob("raw.sqlite")), "Idle service must not invent captured exchanges"
     assert len(server.stdout_lines) == 1
 
 
@@ -154,7 +158,7 @@ def test_http_guide_and_cli_help_share_the_registry(server, isolated_env):
     assert json.loads(command.stdout) == http_help
     text = json.dumps(http_help)
     assert "guide.read" in text and "runtime.get" in text
-    assert "ui.storage.delete" not in text and "recording.start" not in text
+    assert "recording.start" in text
     queried = run_cli(isolated_env, "query", "runtime.get")
     assert queried.returncode == 0, queried.stderr
     assert json.loads(queried.stdout)["data"]["boot_id"] == server.ready["boot_id"]
@@ -175,8 +179,11 @@ def test_runtime_rendering_mime_matches_requested_format(server, format_, mime):
 
 
 def test_no_fabricated_future_routes_or_ui_cli_writes(server, isolated_env):
-    assert server.request("GET", "/api/steps").status_code == 404
-    assert server.request("POST", "/api/recording/start", json={}).status_code == 404
+    empty = server.request("GET", "/api/steps")
+    assert empty.status_code == 200
+    assert empty.json()["data"]["items"] == []
+    assert server.request("GET", "/api/future-unregistered-operation").status_code == 404
+    assert server.request("POST", "/api/recording/start", json={}).status_code == 400
     denied = run_cli(isolated_env, "invoke", "ui.storage.delete")
     assert denied.returncode != 0 and not denied.stdout
     assert json.loads(denied.stderr)["error"]["code"] == "capability_required"

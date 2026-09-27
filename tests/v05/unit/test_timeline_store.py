@@ -1,0 +1,267 @@
+"""Real derived-store publication and frozen read contracts, synthetic wire only."""
+import json
+from urllib.parse import parse_qs, urlsplit
+import pytest
+
+from ccwa.core.errors import AppError
+from ccwa.core.ids import DayRef
+from ccwa.core.schema import validate_json, json_value
+from ccwa.query.registry import Registry
+from ccwa.query.timeline_contracts import register_timeline, page_schema, timing_schema, changes_schema
+from ccwa.query.timeline_service import TimelineService
+from ccwa.query.timeline_workers import TimelinePublisher
+from ccwa.query.workers import ReplayWorkers
+from ccwa.store import CaptureStore
+from ccwa.store.artifacts import ArtifactStore
+from ccwa.store.derived import DerivedStore
+
+
+@pytest.fixture
+def system(tmp_path):
+    raw = CaptureStore(tmp_path).start()
+    artifacts = ArtifactStore(tmp_path).start()
+    derived = DerivedStore(raw.catalog, artifacts).start()
+    query = TimelineService(raw, derived, artifacts)
+    yield raw, artifacts, derived, query, TimelinePublisher(raw, derived)
+    raw.close()
+    artifacts.close()
+
+
+def record(system, *, session="s", stamp=1780185599999999, request=None, response=None, actor=None):
+    raw = system[0]
+    headers = [("content-type", "application/json"), ("user-agent", "claude-cli/2.1.280 (external, cli)"),
+               ("x-claude-code-session-id", session)]
+    if actor:
+        headers.append(("x-claude-code-agent-id", actor))
+    handle = raw.begin({"line_id": "line", "method": "POST", "path": "/v1/messages",
+        "upstream_safe": "https://synthetic.invalid", "headers": headers, "started_utc_us": stamp})
+    body = request or {"model": "synthetic", "max_tokens": 20, "messages": [{"role": "user", "content": "hello"}]}
+    raw.offer(handle, "request", json.dumps(body).encode())
+    raw.event(handle, "request_body_end")
+    raw.event(handle, "upstream_send_end")
+    raw.event(handle, "response_headers", {"status_code": 200}, headers=(("content-type", "application/json"),))
+    raw.event(handle, "response_first_byte")
+    answer = response or {"id": "response", "type": "message", "role": "assistant", "model": "synthetic",
+        "content": [{"type": "text", "text": "answer"}], "stop_reason": "end_turn", "usage": {"input_tokens": 3, "output_tokens": 2}}
+    raw.offer(handle, "response", json.dumps(answer).encode())
+    raw.finish(handle, status_code=200)
+    assert raw.flush()
+    return handle
+
+
+def publish(system):
+    raw, _, derived, _, publisher = system
+    workers = ReplayWorkers(raw, derived, lambda: None)
+    staged = []
+    for item in raw.get_watermarks():
+        value = workers.replay_day(item)
+        assert value
+        if isinstance(value, dict) and "generation_ref" in value:
+            staged.append(value)
+    return publisher.refresh(staged)
+
+
+def read(system, operation="sessions.list", params=None, path=None):
+    value = system[3].read(operation, (params or {"client_session_id": "s"}) | {"_context": {"path": path or {}}})
+    registry = Registry()
+    register_timeline(registry, lambda *args: None)
+    if operation != "steps.list":
+        validate_json(json_value(registry.get(operation).output_schema), value)
+    elif params["fields"] == "timing":
+        validate_json(page_schema(timing_schema()), value)
+    else:
+        validate_json(page_schema({"type": "object", "properties": {"items": {"type": "array", "items": changes_schema()}}}), value)
+    return value
+
+
+def test_real_cross_day_publication_and_session_routes(system):
+    a = record(system)
+    b = record(system, stamp=1780271999999999)
+    result = publish(system)
+    assert result["steps"] == 2 and len(result["roots"]) == 2
+    sessions = read(system)
+    assert len(sessions["data"]["items"]) == 1
+    item = sessions["data"]["items"][0]
+    assert item["step_count"] == 2 and len(item["coverage"]["days"]) == 2
+    sid = item["session_id"]
+    outline = read(system, "sessions.get", {"session": sid}, {"id": sid})
+    assert outline["data"]["session"]["step_count"] == 2
+    turns = read(system, "sessions.turns", {"session": sid}, {"id": sid})
+    assert {s for turn in turns["data"]["items"] for s in turn["step_ids"]} == {a.step_id, b.step_id}
+    timeline = read(system, "sessions.timeline", {"session": sid, "limit": 1}, {"id": sid})
+    assert len(timeline["data"]["nodes"]) == 1
+    assert timeline["data"]["external_refs"]
+    cursor = parse_qs(urlsplit(timeline["next"]["page"]).query)["cursor"][0]
+    tail = read(system, "sessions.timeline", {"cursor": cursor}, {"id": sid})
+    assert {timeline["data"]["nodes"][0]["step_id"], tail["data"]["nodes"][0]["step_id"]} == {a.step_id, b.step_id}
+    with pytest.raises(AppError) as exc:
+        read(system, "sessions.timeline", {"cursor": cursor, "limit": 2}, {"id": sid})
+    assert exc.value.code == "cursor_mismatch"
+
+
+def test_frozen_snapshot_survives_new_generation_and_annotations(system):
+    a = record(system)
+    publish(system)
+    old = read(system)
+    sid = old["data"]["items"][0]["session_id"]
+    system[1].save_annotation(a.step_id, expected_revision=0, star=True, note="changed later")
+    record(system, stamp=1780271999999999)
+    publish(system)
+    frozen = read(system, params={"snapshot_id": old["snapshot_id"]})
+    assert frozen["data"] == old["data"]
+    assert read(system)["data"]["items"][0]["step_count"] == 2
+    excluded = read(system, params={"exclude_session": sid, "since": "2026-01-01T00:00:00Z", "until": "2027-01-01T00:00:00Z"})
+    assert excluded["data"]["items"] == []
+
+
+def test_protocol_only_does_not_fake_empty_timeline(system):
+    record(system)
+    workers = ReplayWorkers(system[0], system[2], lambda: None)
+    for watermark in system[0].get_watermarks():
+        value = workers.replay_day(watermark)
+        if isinstance(value, dict):
+            system[2].publish_roots([value])
+    with pytest.raises(AppError) as exc:
+        read(system)
+    assert exc.value.code == "capability_unavailable"
+
+
+def test_cancelled_refresh_does_not_replace_roots(system):
+    handle = record(system)
+    publish(system)
+    day = DayRef(system[0].source_id, handle.day)
+    before = system[2].get_generation(day)
+    publisher = TimelinePublisher(system[0], system[2], checkpoint=lambda: False)
+    with pytest.raises(AppError):
+        publisher.refresh()
+    assert system[2].get_generation(day) == before
+
+
+def test_content_metadata_roundtrip_and_timing(system):
+    handle = record(system)
+    publish(system)
+    timing = read(system, "steps.list", {"client_session_id": "s", "fields": "timing"})
+    data = timing["data"]
+    assert data["rows"][0][0] == handle.step_id and data["rows"][0][3] is not None
+    changed = read(system, "steps.list", {"client_session_id": "s", "fields": "changes"})
+    assert changed["data"]["items"][0]["system_change"] == "unknown"
+    saved = system[0].get_exchange(handle.step_id)
+    item = system[3].entity(saved, system[2].get_snapshot(timing["snapshot_id"]))
+    assert item["classification"]["rule_version"]
+    assert item["timing"]["response_headers"]["value_ms"] is not None
+
+
+def test_query_scope_and_page_budget_are_enforced(system):
+    record(system, session="s")
+    record(system, session="other", stamp=1780271999999999)
+    publish(system)
+    result = read(system)
+    assert result["data"]["items"][0]["client_session_id"] == "s"
+    with pytest.raises(AppError) as exc:
+        read(system, params={"client_session_id": "s", "max_bytes": 20})
+    assert exc.value.code == "input_too_large"
+
+
+def test_tools_full_scope_counts_and_paginated_result_occurrences(system):
+    answer = {"id": "r", "type": "message", "role": "assistant", "model": "synthetic", "content": [
+        {"type": "tool_use", "id": "call", "name": "Read", "input": {"file_path": "synthetic.txt"}}],
+        "stop_reason": "tool_use", "usage": {"input_tokens": 4, "output_tokens": 8}}
+    first = record(system, response=answer, actor="a")
+    history = {"model": "synthetic", "max_tokens": 20, "messages": [
+        {"role": "user", "content": "hello"}, {"role": "assistant", "content": answer["content"]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call", "content": "a😀"}]}]}
+    record(system, stamp=1780185600000000, request=history, actor="a")
+    record(system, stamp=1780185600000001, request=history, actor="a")
+    publish(system)
+    calls = read(system, "tools.list")
+    call = calls["data"]["items"][0]
+    assert call["step_id"] == first.step_id and call["visible_result_count"] == 2
+    grouped = read(system, "tools.list", {"client_session_id": "s", "group_by": "tool", "limit": 1})
+    group = grouped["data"]["items"][0]
+    assert group["observed_calls"] == 1 and group["result_occurrences"] == 2
+    assert group["distinct_results"] == 1 and group["result_bytes"]["sum"] == 5
+    detail = read(system, "tools.get", {"client_session_id": "s", "limit": 1}, {"id": call["tool_call_id"]})
+    assert len(detail["data"]["results"]) == 1 and detail["next"]["page"]
+    cursor = parse_qs(urlsplit(detail["next"]["page"]).query)["cursor"][0]
+    tail = read(system, "tools.get", {"cursor": cursor}, {"id": call["tool_call_id"]})
+    assert tail["data"]["results"][0]["occurrence_id"] != detail["data"]["results"][0]["occurrence_id"]
+    assert "read_link" in tail["data"]["results"][0]
+
+
+def test_scan_has_no_arbitrary_ten_thousand_step_failure(system):
+    record(system)
+    publish(system)
+    result = read(system)
+    assert result["coverage"]["selected"] == 1 and result["coverage"]["complete"]
+
+
+def test_cross_day_membership_correction_preserves_old_catalog_snapshot(system):
+    record(system)
+    record(system, stamp=1780271999999999)
+    publish(system)
+    old = read(system)
+    staged = []
+    for item in system[0].get_days():
+        day = DayRef(item["source_id"], item["day"])
+        root = system[2].get_generation(day)
+        entities = system[2].list_entities(day, "protocol", root)
+        for entity in entities:
+            for signal in entity["data"]["normalized"]["client_signals"]:
+                if signal["name"] == "x-claude-code-session-id":
+                    signal["value"] = "corrected"
+        changed = system[2].publish_revision(day, root["generation_id"],
+            entities=[entity | {"kind": "protocol"} for entity in entities],
+            raw_watermarks=root["raw_watermarks"], activate=False)
+        staged.append(day.to_dict() | {"generation_ref": changed})
+    system[4].refresh(staged)
+    assert read(system, params={"snapshot_id": old["snapshot_id"]})["data"] == old["data"]
+    assert read(system)["data"]["items"] == []
+    assert read(system, params={"client_session_id": "corrected"})["data"]["items"][0]["step_count"] == 2
+
+
+def test_search_rebuilt_before_timeline_root_is_published(system):
+    from ccwa.store.search import SearchIndex
+    handle = record(system)
+    publish(system)
+    day = DayRef(system[0].source_id, handle.day)
+    root = system[2].get_generation(day)
+    assert set(system[2].generation_info(day, root)["capabilities"]) == {"protocol", "timeline", "search"}
+    candidates = list(SearchIndex(system[2]).candidates(day, root, ["answer"], step_id=handle.step_id))
+    assert candidates and all(c["generation_id"] == root["generation_id"] for c in candidates)
+
+
+def test_300_timing_rows_full_envelope_fit_32k():
+    from uuid import UUID
+    from ccwa.core.ids import ExchangeKey, encode_step_id
+    from ccwa.query.timeline_projection import timing_table
+    from ccwa.query.reads import ReadService
+    from ccwa.query.cursors import canonical
+    from ccwa.query.filtering import coverage
+    values = []
+    for number in range(300):
+        timing = {key: {"value_ms": 12.25 if number % 3 else None,
+            "missing_reason": "missing_arrival" if number % 3 == 0 else None}
+            for key in ("first_text", "first_reasoning", "first_tool_call", "reasoning_span", "text_span", "communication_total")}
+        values.append(({"step_id": encode_step_id(ExchangeKey(UUID(int=1), UUID(int=number+1))),
+            "capture_state": "complete", "parse_state": "complete"}, {"timing": timing}, [1.25, None]))
+    page = ReadService.envelope(timing_table(values), {"as_of": "2026-09-27T00:00:00Z", "snapshot_id": "qs_"+"a"*32}, coverage([v[0] for v in values]))
+    assert len(canonical(page)) <= 32768 and len(page["data"]["rows"]) == 300
+    validate_json(page_schema(timing_schema()), page)
+
+
+def test_tool_aggregate_separates_namespaces_and_keeps_history_only(system):
+    for index, namespace in enumerate(("server_a", "server_b")):
+        call = {"type": "tool_use", "id": f"call-{index}", "name": "read", "namespace": namespace, "input": {}}
+        record(system, stamp=1780185599000000+index, response={"id": f"r-{index}", "type": "message", "role": "assistant",
+            "content": [call], "stop_reason": "tool_use"})
+    record(system, stamp=1780185599000002, request={"model": "synthetic", "max_tokens": 20, "messages": [
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "not-observed", "name": "history",
+                                             "namespace": "server_c", "input": {}}]}]})
+    publish(system)
+    calls = read(system, "tools.list")["data"]["items"]
+    assert {(c["name"], c["namespace"]) for c in calls} == {("read", "server_a"), ("read", "server_b")}
+    groups = read(system, "tools.list", {"client_session_id": "s", "group_by": "tool"})["data"]["items"]
+    assert len(groups) == 3
+    assert all(g["observed_calls"] == 1 for g in groups if g["name"] == "read")
+    history = next(g for g in groups if g["name"] == "history")
+    assert history["observed_calls"] == 0 and history["history_only_calls"] == 1 and history["namespace"] == "server_c"

@@ -15,7 +15,9 @@ def test_contract_generation_reproducible_and_drift_rejected(tmp_path, isolated_
     generated = run()
     assert generated.returncode == 0, generated.stderr
     schema = json.loads((tmp_path / "api.schema.json").read_text(encoding="utf-8"))
-    assert {operation["operation_id"] for operation in schema["x-ccwa-operations"]} == {"guide.read", "runtime.get"}
+    operations = {operation["operation_id"]: operation for operation in schema["x-ccwa-operations"]}
+    assert {"guide.read", "runtime.get", "recording.start", "recording.stop"} <= operations.keys()
+    assert all(row["input"] is not None for row in operations.values() if row["method"] == "POST")
     assert run("--check").returncode == 0
     (tmp_path / "api.types.js").write_text("// edited\n", encoding="utf-8")
     assert run("--check").returncode == 1

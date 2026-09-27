@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import re
 import sys
 import tempfile
 from uuid import uuid4
@@ -20,9 +21,27 @@ from ccwa.query.registry import build_registry
 def _registry():
     # Metadata/help never invokes runtime_handler or touches the user's home.
     from ccwa.app.runtime import runtime_schema
+    from ccwa.app.recording import session_schema
+    from ccwa.query.capture_contracts import register_capture
+    from ccwa.query.read_contracts import register_reads
+    from ccwa.query.job_contracts import register_jobs
+    from ccwa.query.settings_contracts import register_settings
+    from ccwa.query.timeline_contracts import register_timeline
+    from ccwa.query.management_contracts import register_management
+    from ccwa.query.snapshot_reads import register_snapshot_reads
+    from ccwa.query.usage import register_usage
     def unavailable():
         raise AppError("capability_unavailable", message="Start the service to query runtime")
-    return build_registry(unavailable, runtime_schema=runtime_schema())
+    registry = build_registry(unavailable, runtime_schema=runtime_schema())
+    register_capture(registry, runtime_schema(), session_schema(), lambda operation, arguments: unavailable())
+    register_reads(registry, lambda operation, arguments: unavailable())
+    register_jobs(registry, lambda operation, arguments: unavailable())
+    register_settings(registry, lambda operation, arguments: unavailable())
+    register_timeline(registry, lambda operation, arguments: unavailable())
+    register_management(registry, lambda operation, arguments: unavailable(), rebuild_enabled=True)
+    register_snapshot_reads(registry, lambda operation, arguments: unavailable())
+    register_usage(registry, lambda arguments: unavailable())
+    return registry
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -38,6 +57,7 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int)
     serve.add_argument("--test-mode", action="store_true")
     serve.add_argument("--test-root")
+    serve.add_argument("--started-by", choices=("serve", "desktop"), default="serve")
     query = sub.add_parser("query", help="Call a registered shared GET operation")
     query.add_argument("operation")
     query.add_argument("--param", action="append", default=[], metavar="KEY=VALUE")
@@ -47,11 +67,15 @@ def _parser() -> argparse.ArgumentParser:
     for name, schema in fields.items():
         query.add_argument("--" + name, action="append", dest="field_" + name,
                            help="Registered query parameter" + (" (repeatable)" if schema.get("type") == "array" else ""))
+    for name in sorted({name for spec in registry.specs() for name in re.findall(r"\{([a-z_]+)\}", spec.path)}):
+        query.add_argument("--" + name, dest="path_" + name, help="Registered object identifier")
     sub.add_parser("instances", help="Verify local instance discovery records")
     schema = sub.add_parser("schema", help="Generate contracts from the registry")
     schema.add_argument("--format", choices=("json", "jsdoc"), default="json")
-    invoke = sub.add_parser("invoke", help="Shared writes become available in subsequent stages")
+    invoke = sub.add_parser("invoke", help="Call a registered shared POST operation")
     invoke.add_argument("operation")
+    invoke.add_argument("--json", dest="input_json", help="JSON input object; stdin when omitted")
+    invoke.add_argument("--idempotency-key", help="Required UUID, reused only for retries of this input")
     return parser
 
 
@@ -79,7 +103,7 @@ async def _serve(config, resources) -> int:
             signal.signal(value, handler)
 
 
-async def _query(config, operation: str, pairs: list[tuple[str, str]]) -> int:
+async def _query(config, operation: str, pairs: list[tuple[str, str]], path_values=None) -> int:
     import httpx
     from ccwa.app.discovery import verify
     from ccwa.app.files import read_json
@@ -88,6 +112,13 @@ async def _query(config, operation: str, pairs: list[tuple[str, str]]) -> int:
     if spec.audience != "shared" or spec.method != "GET":
         raise AppError("capability_required")
     registry.validate_params(operation, pairs)
+    from urllib.parse import quote
+    path = spec.path
+    for name in re.findall(r"\{([a-z_]+)\}", path):
+        value = (path_values or {}).get(name)
+        if not value:
+            raise AppError("bad_parameter", details={"field": name, "reason": "object_id_required"})
+        path = path.replace("{" + name + "}", quote(value, safe=""))
     def unavailable() -> int:
         error = AppError("capability_unavailable", message="Service unavailable; run serve first")
         print(json.dumps(error.to_dict(str(uuid4())), ensure_ascii=False), file=sys.stderr)
@@ -97,10 +128,14 @@ async def _query(config, operation: str, pairs: list[tuple[str, str]]) -> int:
         return unavailable()
     try:
         async with httpx.AsyncClient(trust_env=False, timeout=10, follow_redirects=False) as client:
-            response = await client.get(f"http://127.0.0.1:{current['port']}{spec.path}", params=pairs)
+            response = await client.get(f"http://127.0.0.1:{current['port']}{path}", params=pairs)
     except httpx.HTTPError:
         return unavailable()
-    print(response.text, file=sys.stdout if response.is_success else sys.stderr)
+    if response.is_success and operation == "steps.raw":
+        sys.stdout.buffer.write(response.content)
+        sys.stdout.buffer.flush()
+    else:
+        print(response.text, file=sys.stdout if response.is_success else sys.stderr)
     if response.is_success:
         return 0
     try:
@@ -109,15 +144,40 @@ async def _query(config, operation: str, pairs: list[tuple[str, str]]) -> int:
         return 1
 
 
+async def _invoke(config, operation, body, key):
+    import httpx
+    from ccwa.app.discovery import verify
+    from ccwa.app.files import read_json
+    registry = _registry()
+    spec = registry.get(operation)
+    if spec.audience != "shared" or spec.method != "POST":
+        raise AppError("capability_required")
+    registry.validate_body(operation, body)
+    from uuid import UUID
+    try:
+        if str(UUID(key)) != key.lower():
+            raise ValueError
+    except (ValueError, AttributeError):
+        raise AppError("bad_parameter", details={"field": "Idempotency-Key", "reason": "uuid_required"}) from None
+    current = await verify(read_json(config.home / "runtime.json"))
+    if current is None:
+        raise AppError("capability_unavailable", message="Service unavailable; run serve first")
+    try:
+        async with httpx.AsyncClient(trust_env=False, timeout=30) as client:
+            response = await client.post(f"http://127.0.0.1:{current['port']}{spec.path}",
+                                         json=body, headers={"Idempotency-Key": key})
+    except httpx.HTTPError:
+        raise AppError("capability_unavailable", message="Service unavailable; retry with the same idempotency key") from None
+    print(response.text, file=sys.stdout if response.is_success else sys.stderr)
+    return 0 if response.is_success else AppError(response.json()["error"]["code"]).cli_exit_code
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if stream is not None and hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         args = _parser().parse_args(argv)
-        if args.command is None:
-            _parser().print_help()
-            return 0
         registry = _registry()
         if args.command == "help":
             data = registry.help(args.topic)
@@ -126,22 +186,36 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "schema":
             print(json.dumps(registry.export_schema(), ensure_ascii=False) if args.format == "json" else registry.export_jsdoc())
             return 0
-        if args.command == "invoke":
-            # There are no implemented shared writes yet; do not advertise fake routes.
-            if args.operation.startswith("ui."):
-                raise AppError("capability_required")
-            raise AppError("capability_unavailable", message="Shared writes are not implemented in A0")
+        if args.command == "invoke" and args.operation.startswith("ui."):
+            raise AppError("capability_required")
         from ccwa.app.config import load_config
         config = load_config(os.environ, user_home=Path.home(), temp_home=Path(tempfile.gettempdir()),
                              test_mode=getattr(args, "test_mode", False),
                              test_root=getattr(args, "test_root", None), port=getattr(args, "port", None))
+        if args.command is None:
+            from ccwa.app.desktop import run_desktop
+            return run_desktop(config)
         if args.command == "serve":
+            from dataclasses import replace
+            config = replace(config, mode=args.started_by)
             from ccwa.app.resources import load_resources
             return asyncio.run(_serve(config, load_resources(Path(__file__).resolve().parents[1] / "_version.py")))
         if args.command == "instances":
             from ccwa.app.discovery import discover
             print(json.dumps(asyncio.run(discover(config.discovery_home)), ensure_ascii=False))
             return 0
+        if args.command == "invoke":
+            spec = registry.get(args.operation)
+            if spec.audience != "shared" or spec.method != "POST":
+                raise AppError("capability_required")
+            try:
+                value = args.input_json if args.input_json is not None else sys.stdin.read(65537)
+                if len(value.encode("utf-8")) > 65536:
+                    raise AppError("input_too_large")
+                body = json.loads(value)
+            except (ValueError, UnicodeError):
+                raise AppError("bad_parameter", details={"field": "body", "reason": "invalid_json"}) from None
+            return asyncio.run(_invoke(config, args.operation, body, args.idempotency_key))
         pairs = []
         for item in args.param:
             key, separator, value = item.partition("=")
@@ -151,7 +225,8 @@ def main(argv: list[str] | None = None) -> int:
         for key, values in vars(args).items():
             if key.startswith("field_") and values is not None:
                 pairs.extend((key[6:], value) for value in values)
-        return asyncio.run(_query(config, args.operation, pairs))
+        paths = {key[5:]: value for key, value in vars(args).items() if key.startswith("path_") and value is not None}
+        return asyncio.run(_query(config, args.operation, pairs, paths))
     except AppError as error:
         print(json.dumps(error.to_dict(str(uuid4())), ensure_ascii=False), file=sys.stderr)
         return error.cli_exit_code

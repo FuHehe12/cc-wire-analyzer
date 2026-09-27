@@ -17,6 +17,16 @@ from ccwa.app.files import HomeLock, current_user_sid, read_json, write_json
 from ccwa.app.http import make_application
 from ccwa.app.resources import Resources
 from ccwa.app.runtime import Runtime, runtime_schema, utc_now
+from ccwa.app.capture import Capture
+from ccwa.app.recording import session_schema
+from ccwa.query.capture_contracts import register_capture
+from ccwa.query.read_contracts import register_reads
+from ccwa.query.job_contracts import register_jobs
+from ccwa.query.settings_contracts import register_settings
+from ccwa.query.timeline_contracts import register_timeline
+from ccwa.query.management_contracts import register_management
+from ccwa.query.snapshot_reads import register_snapshot_reads
+from ccwa.query.usage import register_usage, read_usage
 
 
 class Services:
@@ -32,6 +42,9 @@ class Services:
         self.sweeper = None
         self.sid = None
         self.owns_home = False
+        self.capture = None
+        self.management_active = 0
+        self.usage = None
 
     def report_error(self, request_id: str) -> None:
         print(json.dumps({"event": "internal_error", "request_id": request_id}), file=sys.stderr, flush=True)
@@ -67,11 +80,26 @@ class Services:
                 previous = {"reason": "unclean", "at": utc_now()}
             self.runtime = Runtime(instance_id, self.resources, self.config.mode, previous)
             self.registry = build_registry(self.runtime.view, runtime_schema=runtime_schema())
+            self.capture = Capture(self.config, self.runtime, self.sid)
+            register_capture(self.registry, runtime_schema(), session_schema(), self.capture.execute)
+            register_reads(self.registry, self.capture.read)
+            register_jobs(self.registry, self.capture.job)
+            register_settings(self.registry, self.capture.configure)
+            register_timeline(self.registry, self.capture.read)
+            register_management(self.registry, self.capture.manage, rebuild_enabled=True)
+            register_snapshot_reads(self.registry, self.capture.snapshots)
+            register_usage(self.registry, lambda arguments: read_usage(self.usage, self.registry, arguments))
             credential = secrets.token_urlsafe(32)
-            self.auth = ControlSessions(instance_id, self.runtime.boot_id, credential, self.runtime.changed)
+            self.auth = ControlSessions(instance_id, self.runtime.boot_id, credential, self.runtime.changed,
+                                        detached=self.capture.detach)
             write_json(self.config.home / "running.json", self.runtime.record(), self.sid)
             self.listener = self._bind()
             self.runtime.port = self.listener.getsockname()[1]
+            await self.capture.start()
+            from ccwa.store.usage import UsageStore
+            self.usage = UsageStore(self.capture.artifacts)
+            await asyncio.to_thread(self.usage.start)
+            self.runtime.capture_view = self._capture_view
             from aiohttp import web
             self.runner = web.AppRunner(make_application(self), auto_decompress=False,
                                         handler_cancellation=True, access_log=None, shutdown_timeout=5)
@@ -116,6 +144,11 @@ class Services:
         while True:
             await asyncio.sleep(1)
             self.auth.expire()
+            await asyncio.to_thread(self.capture.refresh_listeners)
+            await self.capture.maintain()
+
+    def _capture_view(self):
+        return {**self.capture.view(), "capabilities": [spec.operation_id for spec in self.registry.specs()]}
 
     def _remove_own(self, path: Path) -> None:
         try:
@@ -153,6 +186,16 @@ class Services:
                     self.listener = None
                 except OSError:
                     failures.append("listener")
+            if self.capture is not None and not failures:
+                try:
+                    if self.usage is not None:
+                        await asyncio.to_thread(self.usage.close)
+                        self.usage = None
+                    await self.capture.close()
+                    self.capture = None
+                    self.runtime.capture_view = None
+                except Exception:
+                    failures.append("capture")
             if failures:
                 raise AppError("internal", message="Shutdown incomplete; runtime ownership retained",
                                details={"components": failures})

@@ -1,0 +1,174 @@
+"""Cache batching, rollback and bounded connection reuse on synthetic history."""
+import cProfile
+import hashlib
+import io
+import pstats
+import sqlite3
+import time
+from uuid import uuid4
+
+import pytest
+
+from ccwa.core.errors import AppError
+from ccwa.core.ids import DayRef
+from ccwa.query.workers import ReplayWorkers
+from ccwa.query.reads import ReadService
+from ccwa.store.read_session import FactReadSession
+from ccwa.query.cursors import canonical
+from ccwa.query.read_contracts import descriptor_schema
+from ccwa.core.schema import validate_json
+from urllib.parse import parse_qs, urlsplit
+from test_timeline_store import system, record
+
+
+def content(value, name):
+    return {"part_id": name, "field": "text", "utf8_bytes": len(value.encode()), "unicode_chars": len(value),
+            "content_hash": hashlib.sha256(value.encode()).hexdigest(), "read_ref": name}
+
+
+def test_batch_rollback_and_scoped_visibility(system, monkeypatch):
+    handle = record(system)
+    raw, _, derived, _, _ = system
+    day = DayRef(raw.source_id, handle.day)
+    generation = derived.create_generation(day, {"schema": 1, "parser": "test", "dialect": "test", "known_set": "test"})
+    good, bad = content("good😀", "good"), content("bad", "bad")
+    with pytest.raises(RuntimeError):
+        with derived.content_batch(day, generation) as batch:
+            batch.put(good, ["good😀".encode()])
+            raise RuntimeError("synthetic abort")
+    # A rolled-back identity may be reused with different bytes.
+    replacement = content("replacement", "good")
+    with derived.content_batch(day, generation) as batch:
+        batch.put(replacement, [b"replacement"])
+        with pytest.raises(AppError):
+            batch.put(bad, [b"wrong"])
+        batch.put(bad, [b"bad"])
+    ref = derived.publish_revision(day, generation, entities=[{"kind": "test", "id": "x", "data": [replacement, bad]}],
+                                   raw_watermarks=raw.get_watermarks([day]))
+    opens, original = [], sqlite3.connect
+    def counted(*args, **kwargs):
+        connection = original(*args, **kwargs)
+        if "derived.sqlite" in str(args[0]):
+            opens.append(connection)
+        return connection
+    monkeypatch.setattr(sqlite3, "connect", counted)
+    with derived.read_session():
+        for _ in range(30):
+            assert derived.read_content(day, "good", ref)["text"] == "replacement"
+            assert derived.read_entity(day, "test", "x", ref) == [replacement, bad]
+        assert len(opens) == 1
+        invalid = ref | {"cache_revision": 123456}
+        with pytest.raises(AppError):
+            derived.validate_ref(day, invalid)
+    with pytest.raises(sqlite3.ProgrammingError):
+        opens[0].execute("SELECT 1")
+    assert derived.read_content(day, "bad", ref)["text"] == "bad"
+
+
+def test_48_step_cumulative_histories_publish_with_batch_io(system, monkeypatch):
+    # Synthetic Claude header/message shape; no saved private wire content.
+    for session in range(8):
+        messages = []
+        for turn in range(6):
+            messages.append({"role": "user", "content": f"session {session} request {turn}"})
+            answer = "same synthetic answer"  # repeated response text must not collapse new inputs
+            record(system, session=f"synthetic-{session}", stamp=1780185599000000+session*100+turn,
+                request={"model": "synthetic", "max_tokens": 32, "messages": list(messages)},
+                response={"id": str(uuid4()), "type": "message", "role": "assistant", "model": "synthetic",
+                    "content": [{"type": "text", "text": answer}], "stop_reason": "end_turn"})
+            messages.append({"role": "assistant", "content": answer})
+    counts = {"connections": 0, "commits": 0}
+    original = sqlite3.connect
+    def counted(*args, **kwargs):
+        connection = original(*args, **kwargs)
+        if "derived.sqlite" in str(args[0]):
+            counts["connections"] += 1
+            def trace(sql):
+                if sql == "COMMIT":
+                    counts["commits"] += 1
+            connection.set_trace_callback(trace)
+        return connection
+    monkeypatch.setattr(sqlite3, "connect", counted)
+    raw, artifacts, derived, _, publisher = system
+    workers = ReplayWorkers(raw, derived, lambda: None)
+    profile = cProfile.Profile()
+    started = time.monotonic()
+    profile.enable()
+    staged = [workers.replay_day(item) for item in raw.get_watermarks()]
+    parsed_at = time.monotonic()
+    published = publisher.refresh(staged)
+    published_at = time.monotonic()
+    profile.disable()
+    assert published["steps"] == 48
+    assert counts["commits"] <= 20, counts
+    assert counts["connections"] <= 45, counts
+    reads = ReadService(raw, derived, artifacts)
+    result = reads.read("steps.list", {"since": "2026-01-01T00:00:00Z", "until": "2027-01-01T00:00:00Z", "limit": 48})
+    assert result["data"]["items"] and all(row["preview"] for row in result["data"]["items"])
+    sessions = reads.read("sessions.list", {"since": "2026-01-01T00:00:00Z", "until": "2027-01-01T00:00:00Z"})
+    assert len(sessions["data"]["items"]) == 8
+    assert all(row["step_count"] == 6 for row in sessions["data"]["items"])
+    assert all(row["turn_count"] == 6 for row in sessions["data"]["items"])
+    stream = io.StringIO()
+    pstats.Stats(profile, stream=stream).strip_dirs().sort_stats("cumulative").print_stats(18)
+    print({"parse_seconds": round(parsed_at-started, 3), "timeline_seconds": round(published_at-parsed_at, 3),
+           "query_seconds": round(time.monotonic()-published_at, 3), **counts})
+    print(stream.getvalue())
+
+
+def test_fact_session_matches_existing_reads_and_releases_maintenance_lease(system):
+    handle = record(system)
+    raw = system[0]
+    day = DayRef(raw.source_id, handle.day)
+    watermark = raw.get_watermarks([day])[0]["commit_seq"]
+    expected = raw.get_exchange(handle.step_id, as_of_commit_seq=watermark, include_arrivals=True)
+    wire = list(raw.iter_wire(handle.step_id, "response", watermark))
+    with FactReadSession(raw) as facts:
+        assert facts.get_exchange(handle.step_id, as_of_commit_seq=watermark, include_arrivals=True) == expected
+        assert list(facts.iter_wire(handle.step_id, "response", watermark)) == wire
+        with pytest.raises(AppError) as error:
+            with raw.maintenance_guard([day]):
+                pytest.fail("live read lease must exclude maintenance")
+        assert error.value.code == "day_busy"
+    assert all(value == 0 for value in raw._read_leases.values())
+    with raw.maintenance_guard([day]):
+        with FactReadSession(raw) as facts:
+            with pytest.raises(AppError) as error:
+                facts.get_exchange(handle.step_id)
+            assert error.value.code == "day_busy"
+
+
+def test_descriptor_roles_previews_and_frozen_long_outline_pages(system):
+    messages = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"synthetic message {i} <script>"}
+                for i in range(120)]
+    handle = record(system, request={"model": "synthetic", "max_tokens": 32, "messages": messages})
+    raw, artifacts, derived, _, publisher = system
+    workers = ReplayWorkers(raw, derived, lambda: None)
+    publisher.refresh([workers.replay_day(item) for item in raw.get_watermarks()])
+    reads = ReadService(raw, derived, artifacts)
+    params = {"max_bytes": 6000, "limit": 7, "_context": {"path": {"id": handle.step_id}}}
+    all_parts, snapshot, first = [], None, None
+    while True:
+        page = reads.read("steps.get", params)
+        assert len(canonical(page)) <= 6000
+        assert snapshot in (None, page["snapshot_id"])
+        snapshot = page["snapshot_id"]
+        first = first or page
+        all_parts.extend(page["data"]["parts"])
+        for part in page["data"]["parts"]:
+            validate_json(descriptor_schema(), part)
+            assert part["preview"] is None or len(part["preview"]) <= 160
+        if page["next"]["page"] is None:
+            break
+        cursor = parse_qs(urlsplit(page["next"]["page"]).query)["cursor"][0]
+        params = {"cursor": cursor, "_context": {"path": {"id": handle.step_id}}}
+    assert len(all_parts) == 123
+    assert len({(p["part_id"], p["field"]) for p in all_parts}) == len(all_parts)
+    assert first["data"]["parts"][0]["direction"] == "response"
+    requests = [p for p in all_parts if p["direction"] == "request" and p["kind"] == "text"]
+    assert {p["message_index"] for p in requests} == set(range(120))
+    assert next(p for p in requests if p["message_index"] == 118)["role"] == "user"
+    assert not any(p["is_new_input"] for p in requests)  # incomplete head is not a claimed new input
+    parameter = next(p for p in all_parts if p["parameter_path"] == "/max_tokens")
+    assert parameter["name"] == "max_tokens" and parameter["preview"] == "32"
+    assert parameter["role"] is None and parameter["message_index"] is None

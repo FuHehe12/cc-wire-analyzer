@@ -1,0 +1,108 @@
+"""Real service replay, frozen API content, safe HTML and binary ranges."""
+import time
+from urllib.parse import urlsplit
+
+import httpx
+
+from test_capture_http import line, start
+
+
+def eventually(server, path, predicate, timeout=15):
+    end = time.monotonic()+timeout
+    while time.monotonic() < end:
+        response = server.request("GET", path)
+        assert response.status_code in (200, 202), response.text
+        if predicate(response.json()):
+            return response.json()
+        time.sleep(.1)
+    raise AssertionError({"reason": "Replay did not publish before deadline", "page": response.json(),
+                          "runtime": server.request("GET", "/api/runtime").json()})
+
+
+def all_steps(server, timeout=15):
+    deadline = time.monotonic()+timeout
+    while time.monotonic() < deadline:
+        page = server.request("GET", "/api/steps?limit=5").json()
+        rows = list(page["data"]["items"])
+        while page["next"]["page"]:
+            page = server.request("GET", page["next"]["page"]).json()
+            rows.extend(page["data"]["items"])
+        if len(rows) == 2 and all(row["membership"] == "computed" for row in rows):
+            return rows
+        time.sleep(.1)
+    raise AssertionError("Two frozen steps were not ready")
+
+
+def test_record_replay_detail_raw_and_read_formats(server, fake_upstream):
+    token = server.exchange()["ui_token"]
+    selected = line(server, fake_upstream.url, token)
+    assert start(server, [selected["line_id"]], token).status_code == 200
+    body = b'{"model":"synthetic","stream":true,"messages":[{"role":"user","content":"<script>alert(1)</script>"}]}'
+    with httpx.Client(trust_env=False) as client:
+        response = client.post(selected["proxy_url"]+"/v1/messages?api_key=fixture-secret", content=body)
+        assert response.status_code == 200
+    page = eventually(server, "/api/steps?limit=5", lambda value: value["data"]["items"] and value["data"]["items"][0]["parse_state"] == "complete")
+    step = page["data"]["items"][0]
+    assert step["model"] == "synthetic"
+    assert step["membership"] == "computed"
+    assert step["session_id"] is None  # No client identity was reported in this request.
+    detail = server.request("GET", f"/api/steps/{step['step_id']}?snapshot_id={page['snapshot_id']}")
+    assert detail.status_code == 200, detail.text
+    outlines = detail.json()["data"]["parts"]
+    assert outlines
+    user_input = next(part for part in outlines if part["direction"] == "request" and part["role"] == "user")
+    assert user_input["message_index"] == 0 and user_input["is_new_input"]
+    assert user_input["preview"] == "<script>alert(1)</script>"
+    directory = server.request("GET", f"/api/steps/{step['step_id']}?snapshot_id={page['snapshot_id']}&limit=1&max_bytes=6000").json()
+    paged = list(directory["data"]["parts"])
+    while directory["next"]["page"]:
+        following = server.request("GET", directory["next"]["page"])
+        assert following.status_code == 200, following.text
+        assert len(following.content) <= 6000
+        directory = following.json()
+        assert directory["snapshot_id"] == page["snapshot_id"]
+        paged.extend(directory["data"]["parts"])
+    assert paged == outlines
+    for part in outlines:
+        response = server.request("GET", part["read_link"])
+        assert response.status_code == 200, response.text
+        assert response.json()["snapshot_id"] == page["snapshot_id"]
+    raw = detail.json()["data"]["raw_links"]["request"]
+    response = server.request("GET", raw, headers={"Range": "bytes=3-10"})
+    assert response.status_code == 206, response.text
+    assert response.content == body[3:11]
+    assert response.headers["Content-Range"] == f"bytes 3-10/{len(body)}"
+    assert server.request("GET", raw, headers={"Range": "bytes=0-1,4-5"}).status_code == 416
+    html = server.request("GET", user_input["read_link"]+"&format=html")
+    assert html.status_code == 200
+    assert "<script>alert" not in html.text
+    assert "default-src 'none'" in html.headers["Content-Security-Policy"]
+    markdown = server.request("GET", f"/api/steps/{step['step_id']}?snapshot_id={page['snapshot_id']}&format=markdown")
+    assert markdown.status_code == 200 and "text/markdown" in markdown.headers["Content-Type"]
+
+
+def test_reported_session_timeline_and_step_projections_over_real_http(server, fake_upstream):
+    token = server.exchange()["ui_token"]
+    selected = line(server, fake_upstream.url, token)
+    assert start(server, [selected["line_id"]], token).status_code == 200
+    headers = {"user-agent": "claude-cli/2.1.280 (external, cli)", "x-claude-code-session-id": "synthetic-session"}
+    with httpx.Client(trust_env=False) as client:
+        for text in ("synthetic first task", "synthetic next task"):
+            response = client.post(selected["proxy_url"]+"/v1/messages", json={"model": "synthetic", "max_tokens": 30,
+                "messages": [{"role": "user", "content": text}]}, headers=headers)
+            assert response.status_code == 200
+    rows = all_steps(server)
+    assert rows[0]["session_id"] == rows[1]["session_id"] and rows[0]["session_id"]
+    sessions = server.request("GET", "/api/sessions?client_session_id=synthetic-session")
+    assert sessions.status_code == 200, sessions.text
+    item = sessions.json()["data"]["items"][0]
+    assert item["step_count"] == 2 and item["input_preview"] == "synthetic first task"
+    session_id = item["session_id"]
+    for suffix in ("", "/turns", "/timeline"):
+        result = server.request("GET", f"/api/sessions/{session_id}{suffix}")
+        assert result.status_code == 200, result.text
+    for fields in ("timing", "changes"):
+        result = server.request("GET", "/api/steps?client_session_id=synthetic-session&fields="+fields)
+        assert result.status_code == 200, result.text
+        assert result.json()["data"]["fields"] == "timing" if fields == "timing" else all(
+            row["fields"] == "changes" for row in result.json()["data"]["items"])

@@ -1,0 +1,127 @@
+# feature_ids: SEQ-01, SEQ-04, SEQ-05, TOOL-01
+"""Adapters and small projections; no inference from ingestion adjacency."""
+import re
+from ccwa.protocol.types import ContentRef, to_dict
+from ccwa.timeline.content import parameters, system_texts, read_text, parts_in
+from ccwa.timeline.types import Step, TimePoint, identity
+from ccwa.query.projections import status
+
+
+def step_from_record(record, parsed):
+    """Only saved clock observations and verified user-agent shapes supply time/version."""
+    run = record["run_id"]
+    events = {e["kind"]: e for e in record["events"]}
+    terminal = events.get("exchange_end", {}).get("payload", {}).get("timing", {})
+    def point(kind, fallback=None):
+        event = events.get(kind, {})
+        mono = event.get("observed_mono_ns", event.get("mono_ns", terminal.get(fallback)))
+        return TimePoint(run, mono, event.get("observed_utc_us")) if mono is not None else None
+    agents = [s.get("value", "") for s in parsed.client_signals if s.get("name") == "user-agent"]
+    client, version = record.get("client_hint") or "unknown", None
+    for agent in agents:
+        for name, pattern in (("claude_code", r"^claude-cli/([^\s]+)"),
+                              ("opencode", r"^opencode/([^\s]+)"), ("dsh", r"^dsh/([^\s]+)")):
+            match = re.match(pattern, agent, re.I)
+            if match and client in ("unknown", name, "claude" if name == "claude_code" else name):
+                client, version = name, match[1]
+    arrivals = tuple((a["arrival_seq"], TimePoint(run, a["observed_mono_ns"]))
+                     for a in record.get("arrivals", ()) if a["direction"] == "response")
+    return Step(parsed, client, version, None,
+        identity("upstream", record["source_id"], record["line_id"], record["upstream_safe"]),
+        record["request_target_safe"], record["day"],
+        TimePoint(run, record["started_mono_ns"], record["started_utc_us"]),
+        point("request_body_end", "request_finished_ns"), point("upstream_send_end", "upstream_send_end_ns"),
+        point("response_headers", "response_headers_ns"), point("response_first_byte", "response_first_byte_ns"),
+        point("exchange_end", "response_finished_ns"), arrivals, record["started_utc_us"],
+        status(record, parsed.to_dict()), record["capture_state"])
+
+
+def changes(step, predecessor, reader):
+    unknown = {"state": "unknown", "changed_names": [], "compared_step_id": None}
+    parts = [p for _, p in parts_in(step.parsed, "response") if p.kind == "reasoning"]
+    visible = [p.payload.get("content") for p in parts if p.payload.get("visibility") == "plain"]
+    refs = [ref for ref in visible if isinstance(ref, ContentRef)]
+    # A signature alone does not prove absence of private reasoning plaintext.
+    plain = sum(ref.unicode_chars for ref in refs) if refs and all(ref.unicode_chars is not None for ref in refs) else None
+    result = {"fields": "changes", "step_id": step.step_id, "capture_state": step.capture_state,
+        "parse_state": step.parsed.coverage.state, "reasoning_presence": "present" if parts else
+        "absent" if step.parsed.coverage.state == "complete" else "unknown", "reasoning_plain_chars": plain,
+        "system_change": "unknown", "tools_change": "unknown", "parameter_changes": unknown, "compared_step_id": None}
+    if predecessor is None or any(s.parsed.coverage.state != "complete" for s in (step, predecessor)):
+        return result
+    def tools(parsed):
+        return [(t.name, t.namespace, read_text(t.description_ref, reader), read_text(t.schema_ref, reader)) for t in parsed.request.tools]
+    systems = [[text for text, _ in system_texts(s.parsed, reader)] for s in (predecessor, step)]
+    result.update(system_change="same" if systems[0] == systems[1] else "changed",
+        tools_change="same" if tools(predecessor.parsed) == tools(step.parsed) else "changed", compared_step_id=predecessor.step_id)
+    first, second = parameters(predecessor.parsed, reader), parameters(step.parsed, reader)
+    names = sorted(name for name in first.keys() | second.keys() if name not in first or name not in second or first[name] != second[name])
+    result["parameter_changes"] = {"state": "changed" if names else "same", "changed_names": names,
+                                   "compared_step_id": predecessor.step_id}
+    return result
+
+
+def summary_membership(row, timeline):
+    """Parent ReadService.project can call this on its frozen timeline entity."""
+    if timeline is None:
+        return row
+    member, turn = timeline["membership"], timeline["turn"]
+    return row | {"membership": "computed", "client_session_id": member["client_session_id"],
+        "session_id": member["session_id"], "actor_id": member["actor_id"],
+        "turn_id": turn["turn_id"] if turn else None, "client": timeline["client"],
+        "preview": timeline.get("input_preview"),
+        "kind": timeline["classification"]["kind"],
+        "changes": {"parameters": timeline["changes"]["parameter_changes"]}}
+
+
+TIMING_COLUMNS = ["step_id", "capture_state", "parse_state", "first_content_ms", "reasoning_span_ms",
+                  "text_span_ms", "communication_total_ms", "tool_result_return_gaps_ms", "missing_reason_codes"]
+
+
+def timing_table(items):
+    """items=(step summary, frozen timeline entity, result-gap value list)."""
+    states, reasons, rows = [], [], []
+    def code(values, value):
+        if value not in values:
+            values.append(value)
+        return values.index(value)
+    for row, item, gaps in items:
+        timing = item["timing"]
+        first = [timing[name]["value_ms"] for name in ("first_text", "first_reasoning", "first_tool_call") if timing[name]["value_ms"] is not None]
+        missing = [value["missing_reason"] for value in timing.values() if value["value_ms"] is None and value["missing_reason"]]
+        rows.append([row["step_id"], code(states, row["capture_state"]), code(states, row["parse_state"]),
+            min(first) if first else None, timing["reasoning_span"]["value_ms"], timing["text_span"]["value_ms"],
+            timing["communication_total"]["value_ms"], list(gaps), [code(reasons, value) for value in sorted(set(missing))]])
+    return {"fields": "timing", "columns": TIMING_COLUMNS, "rows": rows,
+            "dictionaries": {"states": states, "missing_reasons": reasons}}
+
+
+def graph_page(items, selected, *, total):
+    visible = {item["step_id"] for item in selected}
+    lanes = {item["lane"]["lane_id"]: item["lane"] for item in selected}
+    objects = visible | set(lanes) | {lane["session_id"] for lane in lanes.values() if lane["session_id"]}
+    edges = {edge["relation_id"]: edge for item in selected for edge in item["edges"]}
+    external = {}
+    for edge in edges.values():
+        for end in (edge["from_ref"], edge["to_ref"]):
+            if end["id"] not in objects:
+                external[end["type"], end["id"]] = {"object_ref": end, "locate": end}
+    group_ids = {group["group_id"] for item in selected for group in item["groups"]}
+    groups = {}
+    for item in items:
+        for group in item["groups"]:
+            key = group["group_id"]
+            if key not in group_ids:
+                continue
+            if key not in groups:
+                groups[key] = group | {"step_ids": []}
+            groups[key]["step_ids"].append(item["step_id"])
+    allowed = {item["step_id"]: item for item in items}
+    groups = {key: group | {"step_ids": [sid for sid in group["step_ids"] if sid in allowed],
+        "summary": {"step_count": sum(sid in allowed for sid in group["step_ids"]),
+            "errors": sum(allowed[sid]["node"]["status"] in {"upstream_error", "network_error"} for sid in group["step_ids"] if sid in allowed),
+            "uncertain": sum(allowed[sid]["membership"]["confidence"] != "reported" for sid in group["step_ids"] if sid in allowed)}}
+        for key, group in groups.items()}
+    return {"lanes": list(lanes.values()), "nodes": [item["node"] for item in selected],
+        "edges": list(edges.values()), "groups": list(groups.values()), "external_refs": list(external.values()),
+        "coverage": {"total_steps": total, "shown_steps": len(selected)}}

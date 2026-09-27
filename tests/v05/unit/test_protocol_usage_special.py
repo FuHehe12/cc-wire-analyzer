@@ -1,0 +1,149 @@
+"""Hand-computed counters, registered dialect evidence and security boundaries."""
+from dataclasses import replace
+import pytest
+
+from ccwa.protocol.service import parse_exchange
+from ccwa.protocol.types import UsageSample, OriginRef, freeze
+from ccwa.protocol.dialects import DialectProfile
+from ccwa.protocol.usage import normalize_usage, aggregate_cache_rate
+from ccwa.protocol.tags import ThoughtTagSplitter
+from support.protocol_samples import complete_body, event
+from test_protocol import KEY, exchange, read, response_parts
+from test_protocol_states import chat
+
+
+def sample(value, mode="snapshot"):
+    return UsageSample(freeze(value), OriginRef(KEY, "response"), mode)
+
+
+def test_messages_cumulative_usage_cache_total_and_missing_does_not_zero():
+    usage = normalize_usage([
+        sample({"input_tokens": 7, "output_tokens": 0, "cache_read_input_tokens": 11, "cache_creation_input_tokens": 13}, "cumulative"),
+        sample({"output_tokens": 5}, "cumulative"), sample({"output_tokens": 9}, "cumulative")],
+        "messages", DialectProfile(usage_mode="cumulative"))
+    assert (usage.input, usage.input_total, usage.cache_read, usage.cache_write, usage.output) == (7, 31, 11, 13, 9)
+    assert usage.reasoning is None
+    incomplete = normalize_usage([sample({"input_tokens": 7})], "messages", DialectProfile())
+    assert incomplete.input == 7 and incomplete.input_total is None and incomplete.output is None
+
+
+@pytest.mark.parametrize("protocol,prefix,outprefix", [("chat", "prompt", "completion"), ("responses", "input", "output")])
+def test_openai_total_includes_detail_and_rate_uses_sums(protocol, prefix, outprefix):
+    one = normalize_usage([sample({prefix + "_tokens": 100, prefix + "_tokens_details": {"cached_tokens": 60}, outprefix + "_tokens": 20,
+                                  outprefix + "_tokens_details": {"reasoning_tokens": 10}, "total_tokens": 120})], protocol, DialectProfile())
+    two = normalize_usage([sample({prefix + "_tokens": 10, prefix + "_tokens_details": {"cached_tokens": 1}})], protocol, DialectProfile())
+    assert (one.input, one.input_total, one.output, one.reasoning) == (40, 100, 20, 10)
+    assert aggregate_cache_rate([one, two]) == {"numerator": 61, "denominator": 110, "records": 2, "rate": 61 / 110}
+    assert aggregate_cache_rate([])["rate"] is None
+
+
+@pytest.mark.parametrize("value,anomaly", [
+    ({"prompt_tokens": 5, "prompt_tokens_details": {"cached_tokens": 9}}, "negative_derived_input"),
+    ({"prompt_tokens": -1}, "invalid_counter:prompt_tokens"),
+    ({"prompt_tokens": True}, "invalid_counter:prompt_tokens"),
+    ({"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 99}, "total_tokens_mismatch"),
+])
+def test_contradictory_usage_never_clamps_or_fills(value, anomaly):
+    usage = normalize_usage([sample(value)], "chat", DialectProfile())
+    assert anomaly in usage.anomalies
+    assert usage.input is None
+
+
+def test_deepseek_aliases_and_snapshot_delta_per_field():
+    p = DialectProfile(provider="deepseek")
+    usage = normalize_usage([sample({"prompt_tokens": 20, "prompt_cache_hit_tokens": 12, "prompt_cache_miss_tokens": 8,
+                                     "prompt_tokens_details": {"cached_tokens": 12}}),
+                             sample({"completion_tokens": 1}, "delta"), sample({"completion_tokens": 3}, "delta")], "chat", p)
+    assert (usage.input, usage.input_total, usage.output, usage.cache_read) == (8, 20, 4, 12)
+    conflict = normalize_usage([sample({"prompt_tokens": 20, "prompt_cache_hit_tokens": 12,
+                                        "prompt_tokens_details": {"cached_tokens": 3}})], "chat", p)
+    assert conflict.cache_read is None and conflict.input is None and conflict.anomalies
+
+
+def test_unknown_cache_write_overlap_does_not_guess_uncached():
+    result = normalize_usage([sample({"prompt_tokens": 20, "prompt_tokens_details": {"cached_tokens": 4}, "cache_write_tokens": 5})],
+                             "chat", DialectProfile(provider="openrouter"))
+    assert result.input_total == 20 and result.input is None and result.cache_write == 5
+
+
+@pytest.mark.parametrize("upstream,provider,field", [
+    ("https://api.deepseek.com", "deepseek", "reasoning_content"),
+    ("https://dashscope.aliyuncs.com", "qwen", "reasoning_content"),
+    ("https://api.z.ai", "zhipu", "reasoning_content"),
+    ("https://api.moonshot.cn", "kimi", "reasoning_content"),
+    ("https://openrouter.ai", "openrouter", "reasoning"),
+])
+def test_registered_vendor_history_and_stream_reasoning(upstream, provider, field):
+    out = chat([{"choices": [{"index": 0, "delta": {field: "思考"}}]},
+                {"choices": [{"index": 0, "delta": {"content": "答案"}, "finish_reason": "stop"}]}], upstream)
+    assert out.provider == provider
+    assert [read(out, p.payload["content"]) for p in response_parts(out, "reasoning")] == ["思考"]
+    request = {"model": "m", "messages": [{"role": "assistant", "content": "old", field: "history"}]}
+    result = parse_exchange(exchange("chat", request=request, upstream=upstream))
+    assert any(p.kind == "reasoning" and read(result, p.payload["content"]) == "history" for p in result.parts)
+
+
+def test_domain_spoof_and_plain_tags_never_identify_vendor():
+    response = complete_body("chat")
+    response["choices"][0]["message"]["content"] = "<think>literal</think> answer"
+    out = parse_exchange(exchange("chat", response=response, upstream="https://api.deepseek.com.evil.invalid"))
+    assert out.provider is None
+    assert not response_parts(out, "reasoning")
+
+
+def test_minimax_confirmed_tags_and_unverified_stream_cumulative_policy():
+    response = complete_body("chat")
+    response["choices"][0]["message"]["content"] = "<think>thinking</think>answer"
+    out = parse_exchange(exchange("chat", response=response, upstream="https://api.minimax.io"))
+    assert read(out, response_parts(out, "reasoning")[0].payload["content"]) == "thinking"
+    assert read(out, response_parts(out, "text")[0].payload["content"]) == "answer"
+    streamed = chat([{"choices": [{"index": 0, "delta": {"content": "A"}}]},
+                     {"choices": [{"index": 0, "delta": {"content": "AB"}}]}], "https://api.minimax.io")
+    assert [u.preview for u in streamed.unknowns if u.reason_code == "unverified_delta_mode"] == ["A", "AB"]
+    assert not response_parts(streamed, "text")
+
+
+def test_tag_splitter_all_boundaries():
+    text = "before<think>中😀</think>after<think>second</think>"
+    for i in range(len(text) + 1):
+        parser = ThoughtTagSplitter()
+        values = parser.feed(text[:i]) + parser.feed(text[i:]) + parser.finish()
+        actual = {kind: "".join(text for k, text in values if k == kind) for kind in ("reasoning", "text")}
+        assert actual == {"reasoning": "中😀second", "text": "beforeafter"}
+
+
+@pytest.mark.parametrize("reply,verdict,severity,state", [
+    ("<severity>8", "allow", 8, "complete"),
+    ("<severity>70", "block", 70, "complete"),
+    ("<block>yes<reason>synthetic reason", "block", None, "complete"),
+    ("<block>no", "allow", None, "complete"),
+    ("<severity>", None, None, "missing_verdict"),
+    ("no verdict", None, None, "missing_verdict"),
+])
+def test_security_open_tags_and_actual_submitted_materials(reply, verdict, severity, state):
+    request = {"model": "m", "system": "You are a security monitor. Rules.", "messages": [
+        {"role": "user", "content": "project instructions"},
+        {"role": "user", "content": '<transcript>\n{"user":"task"}\n{"Bash":"echo hello"}\n</transcript>\nJudge.'}]}
+    response = complete_body("messages") | {"content": [{"type": "text", "text": reply}]}
+    out = parse_exchange(exchange(request=request, response=response))
+    special = out.special
+    assert special is not None
+    assert (special.verdict, special.severity, special.parse_state) == (verdict, severity, state)
+    assert special.action == "Bash" and read(out, special.arguments) == "echo hello"
+    assert {m["kind"] for m in special.sent_materials} == {"rules", "transcript", "submitted_context"}
+    assert special.sent_materials[1]["entry_count"] == 2
+
+
+def test_security_spoofed_body_tags_not_special():
+    request = {"model": "m", "messages": [{"role": "user", "content": 'You are a security monitor. <transcript>{"Bash":"x"}</transcript>'}]}
+    out = parse_exchange(exchange(request=request))
+    assert out.special is None
+
+
+def test_client_headers_are_reported_not_derived_identity():
+    ex = replace(exchange(), request_headers=(("X-Claude-Code-Session-Id", "client-s"), ("anthropic-beta", "future-beta")))
+    out = parse_exchange(ex)
+    assert out.client_signals[0]["value"] == "client-s"
+    assert out.client_signals[0]["reported"] is True
+    assert any(u.reason_code == "unknown_beta_feature" for u in out.unknowns)
+    assert "session_id" not in out.to_dict()

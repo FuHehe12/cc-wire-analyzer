@@ -1,0 +1,86 @@
+/* D0 candidate values only; production tokens are deliberately independent. */
+@font-face { font-family: Inter; src: url('../../../src/static/fonts/Inter.ttf') format('truetype'); font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url('../../../src/static/fonts/JetBrainsMono.ttf') format('truetype'); font-display: swap; }
+@font-face { font-family: 'Noto Sans SC'; src: url('../../../src/static/fonts/NotoSansSC.ttf') format('truetype'); font-display: swap; }
+:root {
+  color-scheme: light;
+  --font-ui: Inter, 'Noto Sans SC', sans-serif;
+  --font-code: 'JetBrains Mono', monospace;
+  --font-size: 12px;
+  --body-size: 13px;
+  --row-height: 34px;
+  --canvas: #dfe6ed;
+  --surface: #fdfefe;
+  --surface-soft: #f0f4f7;
+  --surface-head: #e9eff3;
+  --ink: #253748;
+  --muted: #536476;
+  --faint: #536476;
+  --line: #c3cfd8;
+  --line-soft: #dde5eb;
+  --accent: #006c64;
+  --accent-strong: #00645c;
+  --accent-text: #ffffff;
+  --selected: #dff1ec;
+  --selected-line: #00877a;
+  --hover: #eaf0f4;
+  --warning: #8c4a06;
+  --warning-bg: #fff0d7;
+  --danger: #ae353b;
+  --danger-bg: #fff0ef;
+  --good: #246b57;
+  --chrome: #344653;
+  --chrome-deep: #25343f;
+  --chrome-ink: #f3f7fa;
+  --chrome-muted: #c8d5de;
+  --edge-light: #ffffff;
+  --edge-dark: #8fa2b1;
+  --review: #f8fafc;
+  --review-ink: #203347;
+  --review-line: #c3cfd8;
+  --paper-well: #dce5ee;
+  --shadow-frame: 0 15px 32px #263e5526, 0 3px 6px #263e5533;
+  --shadow-inset: inset 0 2px 5px #243d5320, inset 0 0 0 1px #233e5317;
+  --shadow-button: 0 1px 1px #263d542e, inset 0 1px 0 #ffffff;
+  --shadow-paper: 0 10px 22px #34526c26, 0 2px 3px #29456126;
+  --focus: #176cbd;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #15212c;
+  --surface: #223340;
+  --surface-soft: #293d4d;
+  --surface-head: #304858;
+  --ink: #e1ebf2;
+  --muted: #b2c4d2;
+  --faint: #a3b7c6;
+  --line: #536d7e;
+  --line-soft: #3c5364;
+  --accent: #8ce1cf;
+  --accent-strong: #85d8c6;
+  --accent-text: #15392f;
+  --selected: #254d4c;
+  --selected-line: #87dccb;
+  --hover: #31495a;
+  --warning: #ffd58d;
+  --warning-bg: #51432c;
+  --danger: #ffb5b3;
+  --danger-bg: #51383f;
+  --good: #a4e0c4;
+  --chrome: #293b48;
+  --chrome-deep: #172630;
+  --chrome-ink: #f0f6fb;
+  --chrome-muted: #bed0dc;
+  --edge-light: #678292;
+  --edge-dark: #12212c;
+  --review: #172b3a;
+  --review-ink: #e6eff5;
+  --review-line: #4a6476;
+  --paper-well: #172b3b;
+  --shadow-frame: 0 15px 32px #00000055, 0 3px 6px #00000066;
+  --shadow-inset: inset 0 2px 6px #00000044, inset 0 0 0 1px #00000033;
+  --shadow-button: 0 1px 2px #00000055, inset 0 1px 0 #6b879455;
+  --shadow-paper: 0 12px 24px #00000044, 0 2px 3px #00000066;
+  --focus: #8fcaff;
+}
+:root[data-size='large'] { --font-size: 14px; --body-size: 16px; --row-height: 40px; }

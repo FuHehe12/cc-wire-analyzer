@@ -257,7 +257,9 @@ def main():
         shutil.copy2(STATIC / name, OUT / '_site' / name)
     if (DOCS / 'assets').exists():
         shutil.copytree(DOCS / 'assets', OUT / 'assets')
-    for extra in DOCS.rglob('*.html'):  # 文档里自带的交互演示页，原样复制
+    for extra in DOCS.rglob('*'):  # 文档里的交互演示页及同目录资源，一起复制
+        if not extra.is_file() or extra.suffix.lower() not in {'.html', '.css', '.js', '.mjs'}:
+            continue
         dst = OUT / extra.relative_to(DOCS)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(extra, dst)

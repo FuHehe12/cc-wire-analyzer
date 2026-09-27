@@ -27,7 +27,7 @@ def test_registered_recursive_pytest_suites_are_accepted(gate):
 
 
 def test_unknown_python_suite_and_unregistered_js_fail(gate):
-    for relative in ("mystery/test_added.py", "mystery/added_test.py", "e2e/test_added.py", "js/services.test.mjs"):
+    for relative in ("mystery/test_added.py", "mystery/added_test.py", "e2e/test_added.py", "unregistered/services.test.mjs"):
         target = gate.ROOT / "tests/v05" / relative
         target.parent.mkdir(exist_ok=True)
         target.write_text("", encoding="utf-8")

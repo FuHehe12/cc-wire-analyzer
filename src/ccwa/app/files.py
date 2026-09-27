@@ -36,12 +36,16 @@ def private_file(path: Path, sid: str | None) -> None:
 
 def write_json(path: Path, data: dict, sid: str | None) -> None:
     """Set private permissions while empty, then write and atomically replace."""
+    write_bytes(path, json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"), sid)
+
+
+def write_bytes(path: Path, data: bytes, sid: str | None) -> None:
     fd, name = tempfile.mkstemp(prefix=".ccwa-", suffix=".tmp", dir=path.parent)
     temporary = Path(name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+        with os.fdopen(fd, "wb") as stream:
             private_file(temporary, sid)
-            json.dump(data, stream, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+            stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
         temporary.replace(path)

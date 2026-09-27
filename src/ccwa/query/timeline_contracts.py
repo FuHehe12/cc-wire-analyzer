@@ -1,0 +1,82 @@
+# feature_ids: SEQ-01, SEQ-03, SEQ-04, TOOL-01, APP-04
+"""Executable contracts for frozen sessions, graphs and call occurrences."""
+from ccwa.core.schema import object_schema
+from ccwa.query.registry import OperationSpec
+from ccwa.query.read_contracts import parameters, page_schema, TEXT, NULLTEXT, COUNT
+
+OBJ = {"type": "object"}
+ANY = {}
+NUMBER = {"type": ["number", "null"]}
+TEXTS = {"type": "array", "items": TEXT}
+OBJECTS = {"type": "array", "items": OBJ}
+
+
+def session_schema():
+    return object_schema({"session_id": TEXT, "source_id": TEXT, "client": TEXT, "client_session_id": NULLTEXT,
+        "first_seen_at": TEXT, "last_seen_at": TEXT, "step_count": COUNT,
+        "input_preview": NULLTEXT, "preview_step_id": NULLTEXT, "last_input_preview": NULLTEXT,
+        "preview_basis": TEXT, "last_input_at": NULLTEXT,
+        "turn_count": COUNT, "tool_count": COUNT, "error_count": COUNT, "actors": TEXTS,
+        "membership_state": {"const": "computed"}, "coverage": OBJ})
+
+
+def turn_schema():
+    return object_schema({"turn_id": TEXT, "branch_id": TEXT, "input_refs": OBJECTS,
+        "origin": TEXT, "origin_basis": TEXT, "boundary": TEXT, "step_ids": TEXTS,
+        "end_state": TEXT, "coverage": TEXTS, "tool_call_ids": TEXTS, "last_termination": NULLTEXT})
+
+
+def call_schema():
+    return object_schema({"tool_call_id": TEXT, "step_id": TEXT, "part_id": TEXT,
+        "candidate_index": COUNT, "ordinal": COUNT, "call_id": NULLTEXT, "name": NULLTEXT, "namespace": NULLTEXT,
+        "execution": TEXT, "input_ref": OBJ, "parameters_ready_at": {"type": ["object", "null"]},
+        "state": TEXT, "result_occurrences": TEXTS, "pairing_evidence": OBJECTS, "reasons": TEXTS,
+        "input_link": TEXT, "visible_result_count": COUNT})
+
+
+def aggregate_schema():
+    counts = ("observed_calls", "history_only_calls", "paired_calls", "pending_calls", "ambiguous_calls",
+              "reported_error_results", "result_occurrences", "distinct_results")
+    return object_schema({"name": NULLTEXT, "namespace": NULLTEXT, **{name: COUNT for name in counts},
+        "result_bytes": object_schema({"sum": NUMBER, "mean": NUMBER, "max": NUMBER}),
+        "sample_calls": TEXTS, "coverage": OBJ})
+
+
+def changes_schema():
+    return object_schema({"fields": {"const": "changes"}, "step_id": TEXT, "capture_state": TEXT, "parse_state": TEXT,
+        "reasoning_presence": {"enum": ["present", "absent", "unknown"]},
+        "reasoning_plain_chars": {"type": ["integer", "null"], "minimum": 0},
+        "system_change": {"enum": ["same", "changed", "unknown"]}, "tools_change": {"enum": ["same", "changed", "unknown"]},
+        "parameter_changes": object_schema({"state": {"enum": ["same", "changed", "unknown"]},
+            "changed_names": TEXTS, "compared_step_id": NULLTEXT}), "compared_step_id": NULLTEXT})
+
+
+def timing_schema():
+    return object_schema({"fields": {"const": "timing"}, "columns": TEXTS,
+        "rows": {"type": "array", "items": {"type": "array", "minItems": 9, "maxItems": 9,
+            "prefixItems": [TEXT, COUNT, COUNT, NUMBER, NUMBER, NUMBER, NUMBER,
+                {"type": "array", "items": NUMBER}, {"type": "array", "items": COUNT}]}},
+        "dictionaries": object_schema({"states": TEXTS, "missing_reasons": TEXTS})})
+
+
+def register_timeline(registry, handler):
+    from ccwa.query.job_contracts import job_schema
+    listing = lambda schema: object_schema({"items": {"type": "array", "items": schema}})
+    graph = object_schema({name: OBJECTS for name in ("lanes", "nodes", "edges", "groups", "external_refs")} | {"coverage": OBJ})
+    rows = [
+        ("sessions.list", "/api/sessions", ("Q-03", "Q-17"),
+            {"q": {"type": "string", "minLength": 1, "maxLength": 256}, "order": {"enum": ["recent", "recent_input"]}}, listing(session_schema()), 20),
+        ("sessions.get", "/api/sessions/{id}", ("Q-04",), {}, object_schema({"session": session_schema(),
+            "turns": {"type": "array", "items": turn_schema()}, "unresolved_step_ids": TEXTS}), 50),
+        ("sessions.turns", "/api/sessions/{id}/turns", ("Q-04",), {}, listing(turn_schema()), 50),
+        ("sessions.timeline", "/api/sessions/{id}/timeline", ("Q-10",), {}, graph, 50),
+        ("tools.list", "/api/tool-calls", ("Q-06", "Q-07"), {"group_by": {"enum": ["tool", "none"]}},
+            listing({"oneOf": [call_schema(), aggregate_schema()]}), 50),
+        ("tools.get", "/api/tool-calls/{id}", ("Q-06",), {}, object_schema({"call": call_schema(),
+            "results": OBJECTS, "result_return_gaps": OBJECTS, "observed_only": {"const": True}}), 50)]
+    for operation, path, questions, extra, result, limit in rows:
+        registry.register(OperationSpec(operation, "GET", path,
+            "Read frozen " + operation.replace(".", " ") + " with evidence coverage.",
+            ("SEQ-01", "SEQ-03", "TOOL-01", "APP-04"), questions, parameters(extra=extra),
+            page_schema({"oneOf": [result, object_schema({"job": job_schema()})]}),
+            item_limit=limit), lambda arguments, op=operation: handler(op, arguments))

@@ -1,0 +1,250 @@
+# feature_ids: REC-01, REC-04, REC-05, REC-09, CON-02, CON-05, NFR-07
+"""Assemble transport, ownership and durable recording resources."""
+import asyncio
+from uuid import UUID
+
+from ccwa.app.files import HomeLock, read_json, write_bytes, write_json
+from ccwa.app.recording import Recording
+from ccwa.core.errors import AppError
+from ccwa.proxy.forward import Forwarder
+from ccwa.proxy.guards import check_target
+from ccwa.proxy.routes import Routes, parse_line
+from ccwa.launch.takeover import Takeover
+
+
+class Capture:
+    def __init__(self, config, runtime, sid):
+        self.config, self.runtime, self.sid = config, runtime, sid
+        self.routes = Routes()
+        self.recording = Recording(runtime, self.routes)
+        self.store = None
+        self.artifacts = None
+        self.forwarder = None
+        self.line_specs = {}
+        self.known_listeners = ()
+        self.guard = None
+        self.pending_detach = set()
+        self.guard_lock = None
+        self.derived = None
+        self.reads = None
+        self.workers = None
+        self.last_health = None
+        self.jobs = None
+        self.settings = None
+        self.management = None
+        self.snapshot_reads = None
+
+    def listeners(self):
+        return [("127.0.0.1", self.runtime.port), ("localhost", self.runtime.port), *self.known_listeners]
+
+    def refresh_listeners(self):
+        listeners = []
+        # Scan only bounded, validated public records; no network on runtime reads.
+        for path in list(self.config.discovery_home.glob("*.json"))[:256]:
+            try:
+                item = read_json(path)
+                if item and type(item.get("port")) is int:
+                    listeners.append(("127.0.0.1", item["port"]))
+            except (OSError, ValueError):
+                continue
+        self.known_listeners = tuple(listeners)
+
+    async def start(self):
+        from ccwa.app.settings import Settings
+        self.settings = Settings(self.config.home, self.sid, self.runtime.changed)
+        await asyncio.to_thread(self.settings.start)
+        from ccwa.store import CaptureStore
+        from ccwa.store.artifacts import ArtifactStore
+        self.store = CaptureStore(self.config.home)
+        await asyncio.to_thread(self.store.start)
+        self.artifacts = ArtifactStore(self.config.home)
+        await asyncio.to_thread(self.artifacts.start)
+        from ccwa.query.jobs import JobManager
+        self.jobs = JobManager(self.artifacts)
+        from ccwa.store.derived import DerivedStore
+        from ccwa.query.reads import ReadService
+        from ccwa.query.workers import ReplayWorkers
+        self.derived = DerivedStore(self.store.catalog, self.artifacts)
+        await asyncio.to_thread(self.derived.start)
+        self.reads = ReadService(self.store, self.derived, self.artifacts, jobs=self.jobs)
+        self.workers = ReplayWorkers(self.store, self.derived, self.runtime.changed)
+        from ccwa.query.management import ManagementService
+        self.management = ManagementService(self.store, self.derived, self.artifacts, self.jobs, self.reads,
+            rebuild=self.workers.rebuild, validate_rebuild=self.workers.validate_rebuild)
+        await asyncio.to_thread(self.management.start)
+        from ccwa.query.snapshot_reads import SnapshotReads
+        self.snapshot_reads = SnapshotReads(self.management.snapshots)
+        await asyncio.to_thread(self.snapshot_reads.start)
+        await asyncio.to_thread(self.jobs.start)
+        await self.workers.start()
+        await asyncio.to_thread(self.refresh_listeners)
+        self.guard_lock = asyncio.Lock()
+        if self.config.claude_settings is not None:
+            loop = asyncio.get_running_loop()
+            def target_check(address):
+                return asyncio.run_coroutine_threadsafe(check_target(parse_line({"upstream_url": address}),
+                    self.listeners()), loop).result(timeout=12)
+            self.guard = Takeover(self.config.claude_settings, self.config.home / "takeover",
+                self.runtime.boot_id, self.config.legacy_homes, lock_factory=HomeLock,
+                private_write=lambda path, data: write_bytes(path, data, self.sid), target_check=target_check)
+            await asyncio.to_thread(self.guard.recover)
+        state = await asyncio.to_thread(read_json, self.config.home / "lines.json") or {"lines": []}
+        for item in state["lines"]:
+            line = parse_line(item["spec"], line_id=str(UUID(item["line_id"])))
+            self.routes.register(line)
+            self.line_specs[line.line_id] = item["spec"]
+        self.forwarder = Forwarder(self.routes, self.store, self.listeners, self.runtime.changed)
+        await self.forwarder.start()
+
+    async def configure(self, operation, arguments):
+        return await self.settings.execute(operation, arguments)
+
+    async def manage(self, operation, arguments):
+        return await self.management.execute(operation, arguments)
+
+    async def snapshots(self, operation, arguments):
+        return await self.snapshot_reads.execute(operation, arguments)
+
+    async def close(self):
+        self.recording.stop()
+        if self.guard is not None:
+            await asyncio.to_thread(self.guard.close)
+            self.guard = None
+        if self.forwarder is not None:
+            await self.forwarder.close()
+            self.forwarder = None
+        if self.store is not None:
+            if self.workers is not None:
+                await self.workers.close()
+                self.workers = None
+            if self.jobs is not None:
+                await asyncio.to_thread(self.jobs.close)
+                self.jobs = None
+            await asyncio.to_thread(self.store.close)
+            self.store = None
+        if self.artifacts is not None:
+            await asyncio.to_thread(self.artifacts.close)
+            self.artifacts = None
+
+    def view(self):
+        active = self.recording.active()
+        health = self.store.health() if self.store else {}
+        return {"recording_state": "recording" if active else "stopped",
+                "recording_sessions": active,
+                "active_connections": self.forwarder.active if self.forwarder else 0,
+                "active_lines": sum(line.state == "active" for line in self.routes.lines.values()),
+                "catalog_revision": health.get("catalog_revision", 0),
+                "config_revision": self.settings.view()["revision"] if self.settings else 0,
+                "health": {"recording": "degraded" if health.get("failed_count") or health.get("dropped_count") else "healthy",
+                           "capture": health,
+                           "derivation": dict(self.workers.health) if self.workers else {},
+                           "restore": self.guard.last_result if self.guard else None}}
+
+    def detach(self, owner):
+        self.recording.stop(owner)
+        self.pending_detach.add(owner)
+
+    async def restore_owner(self, owner=None):
+        async with self.guard_lock:
+            if self.guard is not None and self.guard.lease is not None:
+                if owner is None or self.guard.lease["control_session_id"] == owner:
+                    result = await asyncio.to_thread(self.guard.release)
+                    self.runtime.changed()
+                    if result["status"] == "retry_required":
+                        raise AppError("config_changed")
+            if owner is not None:
+                self.pending_detach.discard(owner)
+
+    async def maintain(self):
+        health = self.store.health() if self.store else {}
+        summary = (health.get("failed_count"), health.get("dropped_count"), health.get("last_error"), health.get("catalog_revision"))
+        if summary != self.last_health:
+            self.last_health = summary
+            self.runtime.changed()
+        for owner in tuple(self.pending_detach):
+            try:
+                await self.restore_owner(owner)
+            except AppError:
+                # The guard retains restore_pending and exposes its last result.
+                continue
+        if self.guard is not None and not self.guard_lock.locked():
+            async with self.guard_lock:
+                try:
+                    result = await asyncio.to_thread(self.guard.inspect_external_change)
+                except (OSError, AppError):
+                    lease = self.guard.lease
+                    self.guard.last_result = {"lease_id": lease["lease_id"] if lease else None,
+                                              "status": "retry_required", "error": "client_config_invalid"}
+                    if lease:
+                        self.recording.stop(lease["control_session_id"])
+                    self.runtime.changed()
+
+                    return
+                if result is not None:
+                    self.recording.stop(result[0])
+                    self.runtime.changed()
+
+    async def read(self, operation, arguments):
+        return await self.reads.execute(operation, arguments)
+
+    async def job(self, operation, arguments):
+        return await self.jobs.execute(operation, arguments)
+
+    async def _save_lines(self):
+        state = {"lines": [{"line_id": key, "spec": spec} for key, spec in self.line_specs.items()
+                            if self.routes.resolve(key).state == "active"]}
+        await asyncio.to_thread(write_json, self.config.home / "lines.json", state, self.sid)
+
+    async def execute(self, operation, arguments):
+        body, context = arguments["_body"], arguments["_context"]
+        owner = context["owner"]
+        if operation == "ui.lines.save":
+            line = parse_line(body)
+            await check_target(line, self.listeners())
+            self.routes.register(line)
+            self.line_specs[line.line_id] = body
+            try:
+                await self._save_lines()
+            except BaseException:
+                self.line_specs.pop(line.line_id)
+                self.routes.lines.pop(line.line_id)
+                self.routes.connections.pop(line.line_id)
+                raise
+            self.runtime.changed()
+            return line.summary(self.runtime.port)
+        if operation == "ui.lines.release":
+            self.recording.check_revision(body["expected_runtime_revision"])
+            line_id = context["path"]["id"]
+            self.routes.retire(line_id)
+            self.line_specs.pop(line_id, None)
+            await self._save_lines()
+            self.runtime.changed()
+            return self.runtime.view()
+        if operation == "recording.start":
+            takeover = body["mode"] == "takeover"
+            if takeover and (self.guard is None or len(body["line_ids"]) != 1):
+                raise AppError("client_config_invalid")
+            previous_sessions = set(self.recording.sessions)
+            session = self.recording.start(body, owner, allow_takeover=takeover)
+            if takeover and session["recording_session_id"] not in previous_sessions:
+                try:
+                    async with self.guard_lock:
+                        line = self.routes.resolve(body["line_ids"][0])
+                        await asyncio.to_thread(self.guard.acquire, line.summary(self.runtime.port)["proxy_url"],
+                                                owner, session["recording_session_id"])
+                    if self.recording.sessions[session["recording_session_id"]]["state"] != "starting":
+                        await self.restore_owner(owner)
+                        raise AppError("revision_conflict")
+                    self.recording.finish_start(session["recording_session_id"], True)
+                    session = dict(self.recording.sessions[session["recording_session_id"]])
+                except BaseException:
+                    self.recording.finish_start(session["recording_session_id"], False)
+                    await self.restore_owner(owner)
+                    raise
+            return {"session": session, "runtime": self.runtime.view()}
+        if operation == "recording.stop":
+            self.recording.check_revision(body["expected_runtime_revision"])
+            self.recording.stop()
+            await self.restore_owner()
+            return self.runtime.view()
+        raise AppError("unknown_operation")

@@ -1,0 +1,74 @@
+// Synthetic hostile text only; no local capture content is copied into fixtures.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {loadContracts} from '../../../src/static/v05/services/bootstrap.mjs';
+import {createContracts} from '../../../src/static/v05/services/contracts.mjs';
+import {createDetailsController} from '../../../src/static/v05/services/details.mjs';
+import {createCache} from '../../../src/static/v05/services/cache.mjs';
+import {compileSchema} from '../../../src/static/v05/services/schema.mjs';
+import {renderWorkspace} from '../../../src/static/v05/views/workspace.mjs';
+import {guide, operation, object, envelope} from './support.mjs';
+import {rowWindow} from '../../../src/static/v05/views/window.mjs';
+import {graphModel} from '../../../src/static/v05/views/timeline.mjs';
+
+test('formal entry resolves its complete named import graph without network or DOM rendering', () => {
+  const entry=new URL('../../../src/static/v05/app.mjs',import.meta.url).href;
+  const code=`const element={addEventListener(){},setAttribute(){}};globalThis.document={getElementById(){return element;}};globalThis.window={addEventListener(){}};globalThis.fetch=async()=>{throw new Error('isolated bootstrap rejection');};await import(${JSON.stringify(entry)});await new Promise(resolve=>setTimeout(resolve,0));if(!element.innerHTML.includes('isolated bootstrap rejection'))throw new Error('entry did not handle bootstrap failure');`;
+  const env={...process.env};delete env.NODE_TEST_CONTEXT;
+  const result=spawnSync(process.execPath,['--input-type=module','-e',code],{env,encoding:'utf8',timeout:5000});assert.equal(result.status,0,result.stderr);
+});
+test('large request tables use bounded rows without changing server ordering',()=>{
+  const first=rowWindow(5000,0,36,600);assert.equal(first.start,0);assert.ok(first.end<50);
+  const middle=rowWindow(5000,90000,36,600);assert.ok(middle.start>2400);assert.equal(middle.top+middle.bottom+(middle.end-middle.start)*36,5000*36);
+  assert.deepEqual(rowWindow(0,0,36,600),{start:0,end:0,top:0,bottom:0});
+});
+test('local graph keeps only selected turn nodes and never invents missing relationships',()=>{
+  const page=envelope({nodes:[{step_id:'a',turn_id:'one',lane_id:'main'},{step_id:'b',turn_id:'two',lane_id:'main'}],lanes:[{lane_id:'main'}],edges:[{relation_id:'r',from_ref:{id:'a'},to_ref:{id:'outside'},type:'unknown'}],coverage:{total_steps:100}});
+  const graph=graphModel([page],'one');assert.equal(graph.nodes.length,1);assert.equal(graph.loaded,2);assert.equal(graph.total,100);assert.equal(graph.edges[0].to_ref.id,'outside');assert.equal(graph.positions.has('outside'),false);
+});
+
+test('bootstrap compiles only bounded JSON guide responses', async () => {
+  const catalog=guide();
+  const result=await loadContracts({fetchImpl:async()=>new Response(JSON.stringify({data:catalog}),{headers:{'Content-Type':'application/json'}})});
+  assert.equal(result.has('sample.read'),true);
+  await assert.rejects(loadContracts({fetchImpl:async()=>new Response('<html>',{headers:{'Content-Type':'text/html'}})}));
+  await assert.rejects(loadContracts({fetchImpl:async()=>new Response(' '.repeat(1048577),{headers:{'Content-Type':'application/json'}})}));
+});
+test('settings property name constraints reject unknown columns and unsafe upstream keys', () => {
+  const validate=compileSchema({type:'object',propertyNames:{enum:['started_at','status']},additionalProperties:{type:'integer',minimum:48}});
+  assert.deepEqual(validate({status:100}),{status:100});
+  assert.throws(()=>validate({unregistered:100}));assert.throws(()=>validate({status:20}));
+});
+test('panoramic request and response readers keep separate pinned outlines for one snapshot', async () => {
+  const ref={source_id:'11111111-1111-4111-8111-111111111111',type:'step',id:'st_synthetic'};
+  const registry=createContracts(guide(['get','request','response'].map(name=>operation(`steps.${name}`,'GET',`/api/steps/{id}${name==='get'?'':`/${name}`}`,{params_schema:object({},[]),output_schema:{type:'object'}}))));
+  const cache=createCache();const api={async read(name){return envelope(name==='steps.get'?{step:{step_id:ref.id,source_id:ref.source_id},pending:false,parts:[]}:{step_id:ref.id,direction:name.split('.')[1],parts:[{part_id:name,field:'text'}]});}};
+  const make=()=>createDetailsController({api,contracts:registry,cache,origin:'http://localhost:5150'});
+  const request=make(),response=make();await request.open(ref,{direction:'request'});await response.open(ref,{direction:'response'});
+  assert.notEqual(request.snapshot().outlineKey,response.snapshot().outlineKey);
+  assert.equal(cache.get(request.snapshot().outlineKey).data.parts[0].part_id,'steps.request');
+  assert.equal(cache.get(response.snapshot().outlineKey).data.parts[0].part_id,'steps.response');request.dispose();response.dispose();cache.clear();
+});
+test('three readers share identical pinned request pages while response content remains separate', async()=>{
+  const ref={source_id:'11111111-1111-4111-8111-111111111111',type:'step',id:'st_synthetic'};
+  const params=object({field:{type:'string'},snapshot_id:{type:'string'}},[]);
+  const registry=createContracts(guide(['get','request','response','part'].map(name=>operation(`steps.${name}`,'GET',name==='part'?'/api/steps/{id}/parts/{part}':`/api/steps/{id}${name==='get'?'':`/${name}`}`,{params_schema:params,output_schema:{type:'object'}}))));
+  const descriptor=id=>({part_id:id,field:'content',kind:'text',read_link:`/api/steps/${ref.id}/parts/${id}?field=content&snapshot_id=qs_sample`});
+  const cache=createCache(),api={async read(name,options){if(name==='steps.part')return envelope({part_id:options.path.part,field:'content',offset_chars:0,text:options.path.part==='request'?'abc':'xyz',total_chars:3,content_hash:'a'.repeat(64),is_last:true});if(name==='steps.get')return envelope({step:{step_id:ref.id,source_id:ref.source_id},pending:false,parts:[descriptor('request'),descriptor('response')]});const direction=name.split('.')[1];return envelope({step_id:ref.id,direction,parts:[descriptor(direction)]});}};
+  const readers=['preview','request','response'].map(()=>createDetailsController({api,contracts:registry,cache,origin:'http://localhost:5150'}));
+  await readers[0].open(ref);await readers[0].select('request','content');
+  await Promise.all(readers.slice(1).map(async(reader,index)=>{const direction=['request','response'][index];await reader.open(ref,{direction,snapshotId:'qs_sample'});await reader.select(direction,'content');assert.equal(reader.snapshot().error,null);}));
+  assert.equal(readers[0].snapshot().pageKeys[0],readers[1].snapshot().pageKeys[0]);assert.notEqual(readers[1].snapshot().pageKeys[0],readers[2].snapshot().pageKeys[0]);
+  assert.equal(readers[1].loadedText(),'abc');assert.equal(readers[2].loadedText(),'xyz');readers.forEach(reader=>reader.dispose());
+});
+test('formal workspace renders every language without interpreting recorded markup', () => {
+  const hostile='<img src=x onerror="alert(1)">';
+  const registry=createContracts(guide());
+  const step={step_id:'st_synthetic',source_id:'11111111-1111-4111-8111-111111111111',ingest_seq:1,started_at:'2026-09-27T00:00:00Z',client:'synthetic',model:hostile,status:'ok',capture_state:'complete',parse_state:'complete',kind:'chat',duration:0,usage:{input:0,output:0},changes:{parameters:{state:'unknown',changed_names:[]}},annotation:{star:false,revision:0},preview:hostile};
+  Object.assign(step,{membership:'unknown',session_id:null,turn_id:null,actor_id:null});step.changes.parameters.compared_step_id=null;
+  const base={contracts:registry,full:false,language:'zh',appearance:'light',scale:100,authorized:false,filters:{since:'2026-09-27T00:00',until:'2026-09-28T00:00',client:'',model:''},list:{status:'ready',pages:[envelope({items:[step]})],next:null},sessions:{status:'ready',pages:[],next:null},readers:{},cache:createCache(),controllers:{},runtime:null,selected:null,sessionSearch:'',sessionQuery:'',openTurns:[],lines:[],jobs:[],error:null,notice:null,upstreamDraft:''};
+  for(const language of ['zh','en','ja'])for(const view of ['requests','sessions','connect','settings','jobs']){
+    const html=renderWorkspace({...base,language,view});assert.ok(html.includes('CC Wire Analyzer'));assert.ok(!html.includes('<img'));assert.ok(!html.includes('undefined'));if(view==='requests')assert.ok(html.includes('&lt;img'));
+  }
+});

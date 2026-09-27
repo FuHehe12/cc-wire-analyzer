@@ -1,0 +1,89 @@
+# feature_ids: SEQ-01, SEQ-02
+"""Sole classification rules: explicit priority, verified clients, evidence."""
+from urllib.parse import urlsplit
+
+from ccwa.core.scope import REQUEST_KINDS
+from ccwa.timeline.content import parameters, system_texts, user_parts, read_text
+from ccwa.timeline.signals.claude import VERIFIED
+from ccwa.timeline.types import RequestClassification, Evidence, RULE_VERSION
+
+# Keep the shared public enum; this table defines the single classification order.
+PRIORITY = {"count_tokens": 1, "security": 2, "title": 3, "compact": 5, "subagent": 6,
+            "self_prompt": 7, "hook_eval": 8, "notify_eval": 9, "other": 10, "main": 11, "quota_probe": 13}
+TITLE = ("5-10 word title", "write a short title", "generate a concise title", "sentence-case title", "captures the main topic or goal of this coding session")
+COMPACT = ("detailed summary of the conversation", "summary of our conversation so far", "create a summary of the conversation")
+SELF_PROMPTS = ("[SUGGESTION MODE: Suggest what the user might naturally type next", "The user stepped away", "Perform a web search for the query:")
+MACHINE_NOTIFICATIONS = ("[SYSTEM NOTIFICATION", "Another Claude session sent a message:")
+
+
+def classify(step, signals, context, reader):
+    parsed = step.parsed
+    evidence = []
+
+    def result(kind, rule, confidence="inferred", reason=None, candidates=()):
+        assert kind in REQUEST_KINDS
+        return RequestClassification(kind, None if kind == "other" else kind not in {"main", "subagent"},
+                                     rule, RULE_VERSION, confidence, tuple(evidence), candidates, reason)
+
+    sessions = {s.value for s in signals if s.type == "session" and s.confidence == "reported"}
+    actors = {s.value for s in signals if s.type == "actor" and s.confidence == "reported"}
+    subagents = {s.value for s in signals if s.type == "subagent" and s.confidence == "reported"}
+    if len(sessions) > 1 or len(actors) > 1 or len(subagents) > 1 or (actors and "false" in subagents):
+        evidence.extend(Evidence("identity_conflict", (s.source_ref,)) for s in signals)
+        return result("other", "identity_conflict", "unresolved", "conflicting_identity", ("main", "subagent"))
+    path = urlsplit(step.path).path
+    if path == "/v1/messages/count_tokens" and parsed.protocol == "messages" and parsed.request.containers:
+        evidence.append(Evidence("count_tokens_endpoint", explanation_key="kind.count_tokens"))
+        return result("count_tokens", "count_tokens_endpoint", "reported")
+    if step.client not in {"claude", "claude_code"} or step.client_version not in VERIFIED:
+        # Other clients get explicit subagent metadata only when their plugin is
+        # verified; no Claude wording or tool-count heuristics leak across clients.
+        parents = [s for s in signals if s.type.startswith("parent_") and s.confidence == "reported"]
+        if parents:
+            evidence.extend(Evidence("reported_parent", (s.source_ref,)) for s in parents)
+            return result("subagent", "reported_parent", "reported")
+        return result("other", "unverified_client_rules", "unresolved", "client_rules_unverified")
+    texts = system_texts(parsed, reader)
+    system = "\n".join(text for text, _ in texts).lower()
+    evidence.extend(Evidence("system_template", refs, explanation_key="kind.system_template") for _, refs in texts)
+    tools = bool(parsed.request.tools)
+    params = parameters(parsed, reader)
+    inputs = user_parts(parsed, context.new_input_part_ids if context else ())
+    new_text = "\n".join(read_text(p.payload.get("content"), reader) for p in inputs)
+    new_refs = tuple(ref for p in inputs for ref in p.source_refs)
+    if parsed.special and parsed.special.kind == "security":
+        evidence.append(Evidence("security_projection", parsed.special.source_refs))
+        return result("security", "verified_security_projection")
+    output = params.get("/output_config")
+    structured = isinstance(output, dict) and isinstance(output.get("format"), dict) and output["format"].get("type") == "json_schema"
+    if not tools and (structured or any(hint in system for hint in TITLE)):
+        return result("title", "cc_naming_shape" if structured else "cc_title_template")
+    if any(hint in system for hint in COMPACT) or (new_text.lower().startswith("your task is to create a detailed summary") and "summarizing conversations" in system):
+        evidence.append(Evidence("new_input_compact", new_refs))
+        return result("compact", "cc_compact_template")
+    if "true" in subagents:
+        evidence.extend(Evidence("billing_subagent", (s.source_ref,)) for s in signals if s.type == "subagent")
+        return result("subagent", "cc_billing_subagent", "reported")
+    if inputs and any(new_text.startswith(prefix) for prefix in SELF_PROMPTS):
+        evidence.append(Evidence("new_input_template", new_refs))
+        return result("self_prompt", "cc_new_input_template")
+    if "stop-condition hook" in system and not tools:
+        return result("hook_eval", "cc_hook_template")
+    if "whether to notify the user" in system and not tools and new_text.startswith("Current state:"):
+        return result("notify_eval", "cc_notify_template")
+    if system and not tools:
+        return result("other", "cc_no_tools_gate", "unresolved", "conversation_without_tools")
+    if any(hint in system for hint in ("you are claude code", "you are an interactive agent")) or tools:
+        return result("main", "cc_main_declaration" if system else "cc_tools_fallback")
+    maximum = params.get("/max_tokens")
+    if not system and not tools and new_text == "quota" and type(maximum) is int and maximum <= 1:
+        return result("quota_probe", "cc_quota_shape")
+    return result("other", "unclassified", "unresolved", "insufficient_evidence")
+
+
+def origin(step, new_parts, reader):
+    if step.client in {"claude", "claude_code"} and step.client_version in VERIFIED:
+        text = "\n".join(read_text(p.payload.get("content"), reader) for p in new_parts)
+        if any(text.startswith(prefix) for prefix in SELF_PROMPTS + MACHINE_NOTIFICATIONS):
+            return "machine", "verified_client_injection"
+    return "human", "default_human"

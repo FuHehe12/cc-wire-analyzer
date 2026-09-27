@@ -17,12 +17,13 @@ dependencies = [
     # gzip/deflate 是 Python 标准库，br/zstd 需第三方包（issue 260731：缺 brotli 曾致
     # DeepSeek 对非流式 security 响应的 body 全丢）。两个都是 C 扩展，PyInstaller 打包
     # 时 build.spec 的 hiddenimports 也要带上。
-    "brotli>=1.1",
+    "brotli>=1.2",
     "zstandard>=0.22",
     # 冻结态的 CA 信任源（issue 260916）：CPython 的 ssl 在 macOS 不读钥匙串，冻结后
     # 编译期证书路径也不存在，mac 包的更新检查因此必挂 CERTIFICATE_VERIFY_FAILED。
     # updater 显式用 certifi 的 bundle；Windows 走系统证书存储本来就通，不用它。
     "certifi>=2024.0",
+    "tzdata>=2025.2",
 ]
 
 [project.optional-dependencies]

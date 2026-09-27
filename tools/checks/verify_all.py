@@ -87,6 +87,8 @@ STEPS: list[tuple[str, list[str], str]] = [
     ("0.5 合约", [PY, "-m", "pytest", "tests/v05/unit", "tests/v05/contract", "-q",
                   "-m", "not (e2e or manual or paid or macos)"],
      "公共类型、显式组装、导入守卫和真实服务/本地合成上游；不执行平台/付费/浏览器项"),
+    ("0.5 前端状态", ["node", "--test", "tests/v05/js/**/*.test.mjs"],
+     "纯状态、接口合同、分页竞态、缓存和路由；布局与实际点击另用浏览器验证"),
 ]
 
 
@@ -108,6 +110,18 @@ def unregistered_v05_tests() -> list[str]:
     errors = []
     root = ROOT / "tests/v05"
     commands = [cmd for _, cmd, _ in STEPS]
+    # Node 24 does not collect an explicit directory argument. Expand the same
+    # registered glob when auditing; a directory prefix alone is not coverage.
+    node_files = set()
+    for cmd in commands:
+        if cmd[:2] != ["node", "--test"]:
+            continue
+        for pattern in cmd[2:]:
+            if pattern.startswith("-"):
+                continue
+            for candidate in ROOT.glob(pattern):
+                if candidate.is_file():
+                    node_files.add(candidate.relative_to(ROOT).as_posix())
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
@@ -119,10 +133,10 @@ def unregistered_v05_tests() -> list[str]:
                     errors.append(relative)
             else:
                 errors.append(relative + "：需登记该层执行器和运行边界")
-        elif path.suffix in {".js", ".mjs", ".cjs"}:
-            if not any(cmd[:2] == ["node", "--test"] and
-                       any(relative.startswith(arg.rstrip("/") + "/") or relative == arg for arg in cmd[2:])
-                       for cmd in commands):
+        elif path.suffix in {".js", ".mjs", ".cjs"} and (
+                path.stem == "test" or path.name.startswith(("test_", "test-"))
+                or path.stem.endswith((".test", "_test", "-test"))):
+            if relative not in node_files:
                 errors.append(relative)
     for suite in ("unit", "contract"):
         if not any(path.name.startswith("test_") or path.stem.endswith("_test")

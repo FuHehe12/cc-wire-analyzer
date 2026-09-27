@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import inspect
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
@@ -11,6 +12,7 @@ from ccwa.core.schema import check_schema, freeze_json, json_value, object_schem
 from ccwa.core.scope import QueryInput, query_values
 from ccwa.query.export import jsdoc_from_schema
 from ccwa.query.render import render
+from ccwa.query.examples import operation_example
 
 Handler = Callable[[Mapping[str, Any]], dict[str, Any]]
 
@@ -35,6 +37,8 @@ class OperationSpec:
     capability: str | None = None
     timeout_ms: int = 5000
     idempotency: str = "none"
+    request_media_type: str | None = None
+    input_headers: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
         for name in ("feature_ids", "question_ids", "formats"):
@@ -58,6 +62,21 @@ class OperationSpec:
             raise ValueError("Shared reads require question identifiers")
         if self.method == "GET" and (self.effect != "read" or self.input_schema is not None):
             raise ValueError("GET cannot have write effects or a request body")
+        media = self.request_media_type or ("application/json" if self.method == "POST" else None)
+        if media not in (None, "application/json", "application/octet-stream"):
+            raise ValueError("Unsupported request media type")
+        if self.method == "GET" and media is not None:
+            raise ValueError("GET cannot declare a request media type")
+        headers = dict(self.input_headers or {})
+        if headers and media != "application/octet-stream":
+            raise ValueError("Input header mapping requires a binary request")
+        if any(key not in (self.input_schema or {}).get("properties", {}) or
+               not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]*", value) for key, value in headers.items()):
+            raise ValueError("Invalid input header mapping")
+        if len({value.lower() for value in headers.values()}) != len(headers):
+            raise ValueError("Duplicate input header mapping")
+        object.__setattr__(self, "request_media_type", media)
+        object.__setattr__(self, "input_headers", freeze_json(headers))
         if not self.formats or set(self.formats) - {"json", "markdown", "html"}:
             raise ValueError("Invalid operation formats")
         if (type(self.item_limit) is not int or not 1 <= self.item_limit <= 500
@@ -86,8 +105,8 @@ class OperationSpec:
                 "byte_budget": self.byte_budget, "formats": list(self.formats),
                 "effect": self.effect, "capability": self.capability,
                 "timeout_ms": self.timeout_ms, "idempotency": self.idempotency,
-                "examples": [{"http": f"{self.method} {self.path}?format=json",
-                              "cli": f"python src/main.py query {self.operation_id} --param format=json"}]}
+                "request_media_type": self.request_media_type, "input_headers": json_value(self.input_headers),
+                "examples": [operation_example(self)]}
 
 
 class Registry:
@@ -117,6 +136,12 @@ class Registry:
     def by_route(self, method: str, path: str) -> OperationSpec:
         operation_id = self._routes.get((method, path))
         if operation_id is None:
+            for (verb, template), candidate in self._routes.items():
+                pattern = re.sub(r"\\\{[a-z_]+\\\}", r"[^/]+", re.escape(template))
+                if verb == method and re.fullmatch(pattern, path):
+                    operation_id = candidate
+                    break
+        if operation_id is None:
             raise AppError("unknown_operation")
         return self._specs[operation_id]
 
@@ -131,7 +156,12 @@ class Registry:
             if props[name].get("type") == "array":
                 normalized[name] = values
             elif len(values) == 1:
-                normalized[name] = values[0]
+                value = values[0]
+                if props[name].get("type") == "integer" and isinstance(value, str) and re.fullmatch(r"-?[0-9]+", value):
+                    value = int(value)
+                elif props[name].get("type") == "boolean" and value in ("true", "false"):
+                    value = value == "true"
+                normalized[name] = value
             else:
                 raise bad_parameter(name, "duplicate_parameter")
         for name, prop in props.items():
@@ -164,6 +194,37 @@ class Registry:
             raise AppError("internal", details={"operation_id": operation_id, "reason": "invalid_output"}) from None
         return data
 
+    def validate_body(self, operation_id: str, body: dict) -> dict:
+        spec = self.get(operation_id)
+        if spec.input_schema is None:
+            raise bad_parameter("body", "operation_has_no_input")
+        try:
+            validate_json(json_value(spec.input_schema), body)
+        except Exception as exc:
+            from jsonschema import ValidationError
+            if not isinstance(exc, ValidationError):
+                raise
+            raise bad_parameter(str(next(iter(exc.absolute_path), "body")), "schema_validation_failed") from None
+        return body
+
+    async def execute_call(self, operation_id: str, params=(), *, body=None, context=None):
+        arguments = self.validate_params(operation_id, params)
+        if body is not None:
+            arguments["_body"] = self.validate_body(operation_id, body)
+        arguments["_context"] = context or {}
+        result = self._handlers[operation_id](arguments)
+        if inspect.isawaitable(result):
+            result = await result
+        data = json_value(result)
+        try:
+            validate_json(json_value(self.get(operation_id).output_schema), data)
+        except Exception as exc:
+            from jsonschema import ValidationError
+            if not isinstance(exc, (ValidationError, TypeError, ValueError)):
+                raise
+            raise AppError("internal", details={"operation_id": operation_id, "reason": "invalid_output"}) from None
+        return data
+
     def help(self, topic: str | None = None) -> dict[str, Any]:
         selected = self.specs() if topic is None else (self.get(topic),)
         return {"schema_version": 1, "operations": [spec.to_dict() for spec in selected],
@@ -177,10 +238,15 @@ class Registry:
             name = "".join(part[:1].upper() + part[1:] for part in spec.operation_id.split("."))
             definitions[name + "Params"] = json_value(spec.params_schema)
             definitions[name + "Result"] = json_value(spec.output_schema)
+            if spec.input_schema is not None:
+                definitions[name + "Input"] = json_value(spec.input_schema)
             operations.append({"operation_id": spec.operation_id, "method": spec.method,
                                "path": spec.path,
+                               "request_media_type": spec.request_media_type,
+                               "input_headers": json_value(spec.input_headers),
                                "params": {"$ref": "#/$defs/" + name + "Params"},
-                               "result": {"$ref": "#/$defs/" + name + "Result"}})
+                               "result": {"$ref": "#/$defs/" + name + "Result"},
+                               "input": {"$ref": "#/$defs/" + name + "Input"} if spec.input_schema is not None else None})
         return {"$schema": "https://json-schema.org/draft/2020-12/schema",
                 "$id": "urn:ccwa:api:a0", "$defs": definitions,
                 "x-ccwa-operations": operations}

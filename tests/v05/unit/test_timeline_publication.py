@@ -1,0 +1,114 @@
+"""Publication failures, management rebuilds and large synthetic index ranges."""
+import json
+from uuid import uuid4
+import pytest
+
+from ccwa.core.errors import AppError
+from ccwa.core.ids import DayRef
+from ccwa.query.jobs import JobManager
+from ccwa.query.workers import ReplayWorkers
+from ccwa.query.timeline_workers import TimelinePublisher
+from ccwa.timeline.context import prefix_digests
+from ccwa.timeline.content import fingerprint
+from ccwa.timeline.graph import check_relations
+from ccwa.timeline.tools import ancestry_lookup
+from ccwa.timeline.types import ContextCandidates, Relation, ObjectRef
+from test_timeline_store import system, record, publish, read
+
+
+def test_failed_later_day_reclaims_private_generations_and_keeps_all_old_roots(system):
+    record(system)
+    record(system, stamp=1780271999999999)
+    publish(system)
+    days = [DayRef(item["source_id"], item["day"]) for item in system[0].get_days()]
+    before = [system[2].get_generation(day) for day in days]
+    output = []
+    def fail(day, ref, entities):
+        output.append((day, ref))
+        if len(output) == 2:
+            raise RuntimeError("synthetic index failure")
+    publisher = TimelinePublisher(system[0], system[2], rebuild_extra=fail)
+    with pytest.raises(RuntimeError):
+        publisher.refresh()
+    assert [system[2].get_generation(day) for day in days] == before
+    for day, ref in output:
+        with pytest.raises(AppError):
+            system[2].validate_ref(day, ref)
+
+
+def test_management_rebuild_uses_common_job_and_atomic_timeline_root(system):
+    handle = record(system)
+    publish(system)
+    workers = ReplayWorkers(system[0], system[2], lambda: None)
+    jobs = JobManager(system[1])
+    jobs.register("ui.storage.rebuild", lambda job, args: workers.rebuild(
+        [DayRef(args["source_id"], day) for day in args["dates"]], job),
+        phases=("validate", "process", "publish"), recoverable=True, validate_retry=workers.validate_rebuild)
+    jobs.start()
+    try:
+        args = {"source_id": str(system[0].source_id), "dates": [handle.day]}
+        reservation = system[1].idem_begin("ui", "ui.storage.rebuild", str(uuid4()), args)
+        before = system[2].get_generation(DayRef(system[0].source_id, handle.day))
+        pending = jobs.submit(reservation, args_safe=args)
+        assert jobs.wait_idle(30)
+        finished = jobs.get(pending["job_id"])
+        assert finished["state"] == "succeeded", finished
+        after = system[2].get_generation(DayRef(system[0].source_id, handle.day))
+        assert after["generation_id"] != before["generation_id"]
+        assert finished["result_ref"]["steps"] == 1
+        assert read(system)["data"]["items"][0]["step_count"] == 1
+        assert not workers.publication_lock.locked()
+    finally:
+        jobs.close()
+
+
+def test_private_protocol_staging_leaves_live_root_unchanged(system):
+    handle = record(system)
+    publish(system)
+    day = DayRef(system[0].source_id, handle.day)
+    old = system[2].get_generation(day)
+    record(system)
+    workers = ReplayWorkers(system[0], system[2], lambda: None)
+    staged = workers.replay_day(system[0].get_watermarks([day])[0])
+    assert staged["generation_ref"] != old
+    assert system[2].get_generation(day) == old
+    workers.timeline.refresh([staged])
+    assert read(system)["data"]["items"][0]["step_count"] == 2
+
+
+def test_prefix_hash_matches_canonical_spelling_and_large_acyclic_chain():
+    values = [{"role": "user", "parts": ["中😀", index, None]} for index in range(1000)]
+    hashes = list(prefix_digests(values))
+    for index in (0, 10, 500, 999):
+        assert hashes[index] == fingerprint(values[:index+1])
+    contexts = {str(i): ContextCandidates(str(i), (str(i-1),) if i else (), (), (), None if i else "initial_input", 0, 0, 0)
+                for i in range(12001)}
+    ancestor = ancestry_lookup(contexts)
+    assert ancestor("0", "12000") and not ancestor("12000", "0") and not ancestor("500", "500")
+    edges = [Relation(str(i), "context", ObjectRef("step", str(i)), ObjectRef("step", str(i+1)), "inferred", ())
+             for i in range(12000)]
+    assert all(edge.state == "accepted" for edge in check_relations(edges))
+    cycle = Relation("cycle", "context", ObjectRef("step", "12000"), ObjectRef("step", "0"), "reported", ())
+    assert all(edge.state == "conflict" for edge in check_relations(edges+[cycle]))
+
+
+def test_query_scan_crosses_10000_with_bounded_input_batches(system, monkeypatch):
+    handle = record(system)
+    publish(system)
+    service = system[3]
+    context, scope, _, _, _, _ = service.context("sessions.list", {"client_session_id": "s"})
+    saved = system[0].get_exchange(handle.step_id)
+    row, predicate, normalized, generation = service.reads.project(saved, context)
+    item = service.entity(saved, context)
+    total, batch_sizes = 10005, []
+    def page(ctx, limit=100, before_ingest_seq=None):
+        end = total+1 if before_ingest_seq is None else before_ingest_seq
+        numbers = list(range(end-1, max(0, end-1-limit), -1))
+        batch_sizes.append(len(numbers))
+        return [saved | {"ingest_seq": number} for number in numbers]
+    monkeypatch.setattr("ccwa.query.timeline_service.read_records", lambda raw, *args, **kw: page(*args, **kw))
+    monkeypatch.setattr(service.reads, "project", lambda saved, ctx: (row | {"ingest_seq": saved["ingest_seq"]}, dict(predicate), normalized, generation))
+    monkeypatch.setattr(service, "entity", lambda saved, ctx: item)
+    entries, stats = service.collect(context, scope)
+    assert len(entries) == total and stats["selected"] == total and stats["complete"]
+    assert max(batch_sizes) == 100 and len(batch_sizes) > 100

@@ -22,13 +22,15 @@ class Session:
 class ControlSessions:
     def __init__(self, instance_id: str, boot_id: str, credential: str,
                  changed: Callable[[], None], *, clock: Callable[[], float] = time.time,
-                 monotonic: Callable[[], float] = time.monotonic):
+                 monotonic: Callable[[], float] = time.monotonic,
+                 detached: Callable[[str], None] | None = None):
         self.instance_id = instance_id
         self.boot_id = boot_id
         self.credential = credential
         self.changed = changed
         self.clock = clock
         self.monotonic = monotonic
+        self.on_detach = detached
         self.sessions: dict[str, Session] = {}
 
     def exchange(self, body: dict) -> dict:
@@ -60,6 +62,9 @@ class ControlSessions:
         expired = [token for token, item in self.sessions.items()
                    if min(item.token_deadline, item.lease_until) <= now]
         for token in expired:
+            session = self.sessions[token]
+            if not session.detached and self.on_detach is not None:
+                self.on_detach(session.control_session_id)
             del self.sessions[token]
         if expired:
             self.changed()
@@ -78,13 +83,17 @@ class ControlSessions:
         session.lease_until = elapsed + 20
         session.token_deadline = elapsed + 1800
         session.expires_at = now + 1800
-        self.changed()
+        # Renewal changes only the private deadline, not the ownership set or
+        # recording state. Bumping runtime CAS here would invalidate a user's
+        # confirmation every five seconds even when nothing visible changed.
         return {"control_session_id": session.control_session_id,
                 "expires_at": self._timestamp(session.expires_at)}
 
     def detach(self, token: str | None) -> dict:
         session = self.require(token, allow_detached=True)
         if not session.detached:
+            if self.on_detach is not None:
+                self.on_detach(session.control_session_id)
             session.detached = True
             self.changed()
         return {"control_session_id": session.control_session_id, "detached": True}

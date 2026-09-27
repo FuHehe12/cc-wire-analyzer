@@ -1,0 +1,171 @@
+# feature_ids: CON-03, CON-05, NFR-05, NFR-06
+"""Durable single-field leases; never restore a whole client configuration."""
+import hashlib
+import json
+import os
+from pathlib import Path
+from uuid import uuid4
+
+from ccwa.core.errors import AppError
+from ccwa.launch.config_patch import MISSING, document, field_value, patch_field
+
+FIELD = ("env", "ANTHROPIC_BASE_URL")
+
+
+class Takeover:
+    def __init__(self, config_path: Path, root: Path, boot_id: str, legacy_homes,
+                 *, lock_factory, private_write, target_check):
+        self.path, self.root, self.boot_id = config_path, root, boot_id
+        self.legacy_homes = tuple(legacy_homes)
+        self.lock_factory, self.write, self.target_check = lock_factory, private_write, target_check
+        self.lease = None
+        self.lock = None
+        self.last_result = None
+
+    def _read(self):
+        try:
+            if self.path.stat().st_size > 1024 * 1024:
+                raise AppError("client_config_invalid")
+            raw = self.path.read_bytes()
+        except FileNotFoundError:
+            raw = b"{}\n"
+        document(raw)
+        return raw
+
+    def _persist(self):
+        self.root.mkdir(parents=True, exist_ok=True)
+        data = json.dumps(self.lease, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.write(self.root / "lease.json", data)
+
+    def _lock(self):
+        # Canonical config identity determines the same inode across data homes.
+        identity = os.path.normcase(str(self.path.resolve()))
+        digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock = self.lock_factory(self.path.parent / (".ccwa-" + digest[:24] + ".lock"))
+        if not lock.acquire():
+            raise AppError("takeover_conflict")
+        self.lock = lock
+        return digest
+
+    def _old_owner(self, value):
+        for root in self.legacy_homes:
+            marker = root / ".patched"
+            try:
+                if marker.stat().st_size > 65536:
+                    raise AppError("takeover_conflict")
+                record = json.loads(marker.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue
+            except (ValueError, OSError):
+                raise AppError("takeover_conflict") from None
+            if record.get("listen") == value:
+                raise AppError("takeover_conflict")
+
+    def acquire(self, patched: str, owner: str, session_id: str):
+        if self.lease is not None:
+            raise AppError("takeover_conflict")
+        identity = self._lock()
+        try:
+            for attempt in range(2):
+                raw = self._read()
+                original = field_value(raw)
+                self._old_owner(original)
+                if original is not MISSING:
+                    if not isinstance(original, str):
+                        raise AppError("client_config_invalid")
+                    self.target_check(original)
+                patched_bytes = patch_field(raw, FIELD, original, patched)
+                lease_id = str(uuid4())
+                self.lease = {"lease_id": lease_id, "control_session_id": owner,
+                    "recording_session_id": session_id, "boot_id": self.boot_id, "client": "claude",
+                    "config_identity": identity, "original_present": original is not MISSING,
+                    "original_value": None if original is MISSING else original,
+                    "env_present": "env" in document(raw)[1], "patched_value": patched,
+                    "backup_id": lease_id, "state": "prepared"}
+                self.root.mkdir(parents=True, exist_ok=True)
+                self.write(self.root / f"backup-{lease_id}.json", raw)
+                self._persist()
+                if self._read() != raw:
+                    self.lease = None
+                    (self.root / "lease.json").unlink(missing_ok=True)
+                    if attempt == 0:
+                        continue
+                    raise AppError("config_changed")
+                self.write(self.path, patched_bytes)
+                if field_value(self._read()) != patched:
+                    raise AppError("config_changed")
+                self.lease["state"] = "active"
+                self._persist()
+                # Only owned backups are retained; never enumerate/delete client data.
+                backups = sorted(self.root.glob("backup-*.json"), key=lambda item: item.stat().st_mtime_ns, reverse=True)
+                for item in backups[5:]:
+                    item.unlink()
+                return dict(self.lease)
+        except BaseException:
+            if self.lease is None:
+                self.lock.close()
+                self.lock = None
+            else:
+                self.lease["state"] = "restore_pending"
+                self._persist()
+            raise
+
+    def release(self):
+        if self.lease is None:
+            return {"lease_id": None, "status": "already_restored"}
+        lease = self.lease
+        result = {"lease_id": lease["lease_id"], "status": "retry_required"}
+        try:
+            raw = self._read()
+            if field_value(raw) != lease["patched_value"]:
+                result["status"] = "external_change"
+            else:
+                original = lease["original_value"] if lease["original_present"] else MISSING
+                if original is not MISSING:
+                    self.target_check(original)
+                updated = patch_field(raw, FIELD, lease["patched_value"], original)
+                if not lease["env_present"] and document(updated)[1].get("env") == {}:
+                    updated = patch_field(updated, ("env",), {}, MISSING)
+                if self._read() != raw:
+                    raise AppError("config_changed")
+                self.write(self.path, updated)
+                if field_value(self._read()) != original:
+                    raise AppError("config_changed")
+                result["status"] = "restored"
+            (self.root / "lease.json").unlink(missing_ok=True)
+            self.lease = None
+            if self.lock is not None:
+                self.lock.close()
+                self.lock = None
+        except (OSError, AppError):
+            lease["state"] = "restore_pending"
+            self._persist()
+        self.last_result = result
+        return result
+
+    def recover(self):
+        marker = self.root / "lease.json"
+        if not marker.exists():
+            return {"lease_id": None, "status": "already_restored"}
+        if marker.stat().st_size > 65536:
+            raise AppError("client_config_invalid")
+        lease = json.loads(marker.read_text(encoding="utf-8"))
+        identity = self._lock()
+        if lease.get("config_identity") != identity:
+            self.lock.close()
+            self.lock = None
+            raise AppError("config_changed")
+        self.lease = lease
+        return self.release()
+
+    def inspect_external_change(self):
+        if self.lease is not None and field_value(self._read()) != self.lease["patched_value"]:
+            owner = self.lease["control_session_id"]
+            return owner, self.release()
+        return None
+
+    def close(self):
+        result = self.release()
+        if result["status"] == "retry_required":
+            raise AppError("config_changed")

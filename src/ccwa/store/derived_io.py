@@ -1,0 +1,94 @@
+# feature_ids: PRO-02, REC-04, NFR-04
+"""Bounded, thread-local cache IO scopes; never change raw durability settings."""
+from collections import OrderedDict
+from contextlib import contextmanager
+
+from ccwa.core.errors import AppError
+from ccwa.store.db import connect, transaction
+from ccwa.store.content import write_content
+
+
+class ReadSession:
+    def __init__(self, store, maximum=8):
+        self.store, self.maximum = store, maximum
+        self.connections = OrderedDict()
+        self.validated = set()
+
+    def connection(self, day):
+        if day in self.connections:
+            self.connections.move_to_end(day)
+            return self.connections[day]
+        if len(self.connections) == self.maximum:
+            old_day, old = self.connections.popitem(last=False)
+            old.close()
+            self.validated = {key for key in self.validated if key[0] != old_day}
+        connection = open_reader(self.store, day)
+        self.connections[day] = connection
+        return connection
+
+    def close(self):
+        for connection in self.connections.values():
+            connection.close()
+        self.connections.clear()
+        self.validated.clear()
+
+
+@contextmanager
+def read_session(store):
+    current = getattr(store._io, "reader", None)
+    if current is not None:
+        yield current
+        return
+    session = ReadSession(store)
+    store._io.reader = session
+    try:
+        yield session
+    finally:
+        store._io.reader = None
+        session.close()
+
+
+@contextmanager
+def read_connection(store, day):
+    session = getattr(store._io, "reader", None)
+    if session is not None:
+        yield session.connection(day)
+    else:
+        connection = open_reader(store, day)
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+
+def open_reader(store, day):
+    path = store._path(day)
+    if not path.exists():
+        raise AppError("source_unavailable", details={"reason": "derived_missing"})
+    return connect(path, readonly=True)
+
+
+class ContentBatch:
+    def __init__(self, connection, generation):
+        self.connection, self.generation = connection, generation
+
+    def put(self, ref, chunks):
+        self.connection.execute("SAVEPOINT content_value")
+        try:
+            value = write_content(self.connection, self.generation, ref, chunks)
+        except BaseException:
+            self.connection.execute("ROLLBACK TO content_value")
+            self.connection.execute("RELEASE content_value")
+            raise
+        self.connection.execute("RELEASE content_value")
+        return value
+
+
+@contextmanager
+def content_batch(store, day, generation):
+    connection = connect(store._path(day))
+    try:
+        with transaction(connection):
+            yield ContentBatch(connection, generation)
+    finally:
+        connection.close()

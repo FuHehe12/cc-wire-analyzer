@@ -17,6 +17,7 @@ class FakeUpstream:
     def __init__(self):
         self.received = queue.Queue()
         self.headers_sent = threading.Event()
+        self.upload_first = threading.Event()
         self.first_sent = threading.Event()
         self.release = threading.Event()
         self.cancelled = threading.Event()
@@ -40,6 +41,7 @@ class FakeUpstream:
                             self.rfile.readline()
                             return b"".join(chunks)
                         chunks.append(self.rfile.read(size))
+                        owner.upload_first.set()
                         assert self.rfile.read(2) == b"\r\n"
                 return self.rfile.read(int(self.headers.get("Content-Length", "0")))
 

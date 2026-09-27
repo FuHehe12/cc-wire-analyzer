@@ -23,6 +23,7 @@ class Runtime:
         self.started_at = utc_now()
         self.revision = 1
         self.state = "starting"
+        self.capture_view = None
 
     def changed(self) -> None:
         self.revision += 1
@@ -37,16 +38,22 @@ class Runtime:
                 "started_at": self.started_at}
 
     def view(self) -> dict:
-        return {**self.record(), "runtime_revision": self.revision, "mode": self.mode,
+        result = {**self.record(), "runtime_revision": self.revision, "mode": self.mode,
                 "state": self.state, "recording_state": "stopped", "recording_sessions": [],
                 "active_connections": 0, "active_lines": 0, "config_revision": 0,
                 "catalog_revision": 0, "capabilities": ["guide.read", "runtime.get"],
                 "health": {"runtime": {"python_version": self.resources.python_version,
                                        "sqlite_version": self.resources.sqlite_version},
                            "recording": "not_implemented"}, "previous_exit": self.previous_exit}
+        if self.capture_view is not None:
+            capture = self.capture_view()
+            result["health"].update(capture.pop("health", {}))
+            result.update(capture)
+        return result
 
 
 def runtime_schema() -> dict:
+    from ccwa.app.recording import session_schema
     text = {"type": "string"}
     count = {"type": "integer", "minimum": 0}
     properties = {name: text for name in ("instance_id", "boot_id", "version", "started_at")}
@@ -54,12 +61,15 @@ def runtime_schema() -> dict:
                                                "active_lines", "config_revision", "catalog_revision")})
     properties.update({"mode": {"enum": ["desktop", "serve"]},
                        "state": {"enum": ["starting", "serving", "draining", "stopped", "degraded"]},
-                       "recording_state": {"enum": ["stopped"]},
-                       "recording_sessions": {"type": "array", "maxItems": 0},
+                       "recording_state": {"enum": ["stopped", "starting", "recording", "stopping", "faulted"]},
+                       "recording_sessions": {"type": "array", "items": session_schema()},
                        "capabilities": {"type": "array", "items": text},
                        "health": {"type": "object", "additionalProperties": False,
                                   "required": ["runtime", "recording"],
-                                  "properties": {"recording": {"const": "not_implemented"},
+                                  "properties": {"recording": {"enum": ["not_implemented", "healthy", "degraded"]},
+                                                 "capture": {"type": "object"},
+                                                 "derivation": {"type": "object"},
+                                                 "restore": {"type": ["object", "null"]},
                                                  "runtime": {"type": "object", "additionalProperties": False,
                                                              "required": ["python_version", "sqlite_version"],
                                                              "properties": {"python_version": text, "sqlite_version": text}}}},
