@@ -265,3 +265,15 @@ GitHub 上有不少「Claude Code 系统提示词」仓库，动辄上百万字�
 2. 拿 Claude Code 本地记录里的编号和录制对上，确认它们是同一套编号。
 3. 凡是「靠猜、但其实已经有编号」的地方，改成用编号。
 4. 新出现的机器发起的轮，找出稳定的开头措辞，加进判别规则。
+
+## 九、两条容易误读的消息形态（0.4 实测）
+
+- **队友消息是外部事实，不是真人新要求**：`Another Claude session sent a message:` 加 `<teammate-message>` 包裹的内容，是别的 Claude Code 会话发进主线的 user 角色消息（实测一天 46 条 user 消息里 28 条是这种）。判断「这轮是不是人发起的」时不能当真人输入读。
+- **AskUserQuestion、ExitPlanMode 的答复不在 user 消息里**：答复只存在于下一条请求的 tool_result 里。所以「每轮用户说了什么」要合并 tool_result 才完整，工具配对也要把这类答复算进去。
+
+## 十、开发期和客户端本地记录对账的 join 键
+
+- jsonl 的 `requestId`＝响应头 `request-id`；
+- 子代理 `meta.json` 的 `toolUseId`＝报文里的 `tool_use.id`；
+- `agent-<id>.jsonl` 文件名＝请求头的 `Agent-Id`。
+- 对账按逻辑响应边界对，不按行数：一个响应在 jsonl 里拆成 3~4 行；wire 记本地时间、jsonl 记 UTC，比时间先对齐时区。
