@@ -25,6 +25,7 @@ NAV = [
         ('功能/Agent时序.md', '第二层：Agent 时序'),
         ('功能/处理工具.md', '第三层：处理工具'),
         ('功能/客户端接入与软件自身.md', '客户端接入与软件自身'),
+        ('功能/Agent问题清单.md', 'Agent 问题清单'),
     ]),
     ('参考', [
         ('参考/三种协议对比.md', '三种协议对比'),
@@ -117,6 +118,7 @@ JS = r"""
     a.setAttribute('href', h.replace(/\.md(#|$)/, '.html$1'));
   });
   // 表格包一层，窄屏能横向滚动
+  box.querySelectorAll('td').forEach(td => { if (/^[A-Z]{1,5}-\d{1,3}$/.test(td.textContent.trim())) td.style.whiteSpace = 'nowrap'; });
   box.querySelectorAll('table').forEach(t => { const w = document.createElement('div'); w.className = 'tw'; t.replaceWith(w); w.appendChild(t); });
   // Mermaid：联网才画，画不了就留原文
   const ms = box.querySelectorAll('pre code.language-mermaid');
