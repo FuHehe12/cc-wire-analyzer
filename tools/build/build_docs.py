@@ -16,48 +16,60 @@ DOCS = ROOT / 'docs'
 OUT = ROOT / 'build' / 'docs'
 STATIC = ROOT / 'src' / 'static'
 
-# (分组名, [(相对 docs 的路径, 导航里显示的名字), ...])
+# (分组名, [(相对 docs 的路径, 导航里显示的名字), ...])；路径写 None 的一项是组里的小标题
 NAV = [
     ('从这里开始', [('总览.md', '总览'), ('需求.md', '需求')]),
-    ('功能台账', [
-        ('功能/底座_录制与存储.md', '底座：录制与存储'),
-        ('功能/协议解析.md', '第一层：协议解析'),
-        ('功能/Agent时序.md', '第二层：Agent 时序'),
-        ('功能/处理工具.md', '第三层：处理工具'),
-        ('功能/客户端接入与软件自身.md', '客户端接入与软件自身'),
-        ('功能/整体要求.md', '整体要求'),
-        ('功能/Agent问题清单.md', 'Agent 问题清单'),
+    ('需求（功能台账）', [
+        ('需求/底座_录制与存储.md', '底座：录制与存储'),
+        ('需求/协议解析.md', '第一层：协议解析'),
+        ('需求/Agent时序.md', '第二层：Agent 时序'),
+        ('需求/处理工具.md', '第三层：处理工具'),
+        ('需求/客户端接入与软件自身.md', '客户端接入与软件自身'),
+        ('需求/整体要求.md', '整体要求'),
+        ('需求/Agent问题清单.md', 'Agent 问题清单'),
     ]),
+    ('设计', [
+        (None, '架构'),
+        ('设计/架构总览.md', '架构总览'),
+        (None, '后端'),
+        ('设计/接入.md', '接入'),
+        ('设计/录制与存储.md', '录制与存储'),
+        ('设计/协议解析.md', '协议解析'),
+        ('设计/Agent时序.md', 'Agent 时序'),
+        ('设计/查询与处理工具.md', '查询与处理工具'),
+        (None, '前端'),
+        ('设计/界面规格.md', '界面规格'),
+        (None, '对外接口'),
+        ('设计/Agent接口梳理.md', 'Agent 接口梳理'),
+    ]),
+    ('开发约定', [
+        (None, '通用'),
+        ('开发/开发约定.md', '开发约定（入口）'),
+        ('开发/改动流程与文档.md', '改动流程与文档'),
+        ('开发/验证与测试.md', '验证与测试'),
+        (None, '后端'),
+        ('开发/客户端配置安全.md', '客户端配置安全'),
+        ('开发/录制与存储.md', '录制与存储'),
+        ('开发/协议解析与外部事实.md', '协议解析与外部事实'),
+        ('开发/时序划分.md', '时序划分'),
+        ('开发/给AI的输出.md', '给 AI 的输出'),
+        (None, '前端'),
+        ('开发/界面.md', '界面'),
+        (None, '打包发布'),
+        ('开发/自更新与打包.md', '自更新与打包'),
+        ('开发/发版.md', '发版'),
+    ]),
+    ('测试', [('测试/测试计划.md', '测试计划')]),
     ('参考', [
         ('参考/三种协议对比.md', '三种协议对比'),
         ('参考/协议方言与客户端接线调研.md', '协议方言与客户端接线'),
         ('参考/Claude_Code的请求种类.md', 'Claude Code 的请求种类'),
-    ]),
-    ('设计', [
-        ('2-design/架构总览.md', '架构总览'),
-        ('2-design/Agent接口梳理.md', 'Agent 接口梳理'),
-        ('2-design/0.5实现契约.md', '0.5 实现契约'),
-        ('2-design/界面规格.md', '界面规格'),
-        ('2-design/测试计划.md', '测试计划'),
-        ('2-design/通信过程分析独立性验证.md', '通信过程分析独立性验证'),
-    ]),
-    ('开发', [
-        ('3-development/开发约定.md', '开发约定（入口）'),
-        ('3-development/客户端配置安全.md', '客户端配置安全'),
-        ('3-development/录制与存储.md', '录制与存储'),
-        ('3-development/协议解析与外部事实.md', '协议解析与外部事实'),
-        ('3-development/时序划分.md', '时序划分'),
-        ('3-development/界面.md', '界面'),
-        ('3-development/给AI的输出.md', '给 AI 的输出'),
-        ('3-development/自更新与打包.md', '自更新与打包'),
-        ('3-development/验证与测试.md', '验证与测试'),
-        ('3-development/改动流程与文档.md', '改动流程与文档'),
-        ('3-development/发版.md', '发版'),
+        ('参考/通信过程分析独立性验证.md', '通信过程分析独立性验证'),
     ]),
     ('使用（0.4.43 的说明，0.5 做完再重写）', [
-        ('4-usage/AI_USAGE.md', 'AI_USAGE'),
-        ('4-usage/API契约.md', 'API 契约'),
-        ('4-usage/界面导览.md', '界面导览'),
+        ('使用/AI_USAGE.md', 'AI_USAGE'),
+        ('使用/API契约.md', 'API 契约'),
+        ('使用/界面导览.md', '界面导览'),
     ]),
 ]
 SKIP = {'README.md'}  # 仓库里的目录入口，网页用总览当首页
@@ -72,7 +84,8 @@ a{color:#2F6E8F;text-decoration:none}a:hover{text-decoration:underline}
 nav.side{border-right:1px solid var(--line);padding:20px 16px;position:sticky;top:0;height:100vh;overflow:auto;background:#F4F4F1}
 nav.side .brand{font-weight:600;font-size:15px;margin:0 0 4px}
 nav.side .sub{font-size:12px;color:var(--faint);margin-bottom:16px}
-nav.side h4{font-size:12px;color:var(--faint);font-weight:600;margin:18px 0 6px;letter-spacing:.5px}
+nav.side h4{font-size:13px;color:var(--text);font-weight:600;margin:20px 0 6px;letter-spacing:.5px}
+nav.side h5{font-size:12px;color:var(--muted);font-weight:500;margin:10px 0 2px 10px}
 nav.side a{display:block;padding:4px 10px;border-radius:6px;color:var(--text);font-size:14px}
 nav.side a:hover{background:#EAEAE5;text-decoration:none}
 nav.side a.on{background:var(--accent-bg);color:#1E1E1E;font-weight:600}
@@ -160,6 +173,9 @@ def page(rel: str, title: str, text: str, prev, nxt) -> str:
     for group, items in NAV:
         nav.append(f'<h4>{html.escape(group)}</h4>')
         for r, name in items:
+            if r is None:
+                nav.append(f'<h5>{html.escape(name)}</h5>')
+                continue
             cls = ' class="on"' if r == rel else ''
             nav.append(f'<a{cls} href="{up}{html.escape(r[:-3])}.html">{html.escape(name)}</a>')
     pager = '<div class="pager"><span>'
@@ -190,7 +206,7 @@ def page(rel: str, title: str, text: str, prev, nxt) -> str:
 def main():
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
-    listed = [r for _, items in NAV for r, _ in items]
+    listed = [r for _, items in NAV for r, _ in items if r]
     on_disk = sorted(p.relative_to(DOCS).as_posix() for p in DOCS.rglob('*.md'))
     missing = [r for r in on_disk if r not in listed and r not in SKIP]
     gone = [r for r in listed if not (DOCS / r).exists()]

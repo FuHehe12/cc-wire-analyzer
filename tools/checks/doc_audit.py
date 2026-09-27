@@ -10,10 +10,10 @@
 第一个有意不公开的内部端点就会卡住发版，接着有人会加 `|| true`，闸门永久失效。
 
 这一步是它从"报告"变成"门"的关键：一个永远 exit 0 的检查靠人记得跑、记得看，而
-`docs/3-development/开发约定.md`「机器门禁与人工核对」自己的判据就是**需要人工定期同步的药方自己就是下一处腐化**。
+`docs/开发/开发约定.md`「机器门禁与人工核对」自己的判据就是**需要人工定期同步的药方自己就是下一处腐化**。
 `.github/workflows/release.yml` 在 PyInstaller 之前跑它，fail-fast。
 
-为什么存在（旧文档策略里挂了很久的"待实现"，现行规则见 `docs/3-development/开发约定.md`「机器门禁与人工核对」）：
+为什么存在（旧文档策略里挂了很久的"待实现"，现行规则见 `docs/开发/开发约定.md`「机器门禁与人工核对」）：
 那份策略自己给出的判据是——**给腐化开的药方如果需要人工定期同步，它自己就是下一处腐化**。
 文档矩阵已有 8 份、24 万字符，靠"改功能时记得回读"守不住：已经发生过的实例包括
 CONTRIBUTING 复述的开发约定失真（自测停在 2 条、不变量停在 3 条、"dev server 实时读模板"
@@ -68,9 +68,9 @@ except Exception:
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC, DOCS = ROOT / "src", ROOT / "docs"
 # 当前规范按职责分类；issues/ 是过程资料，不作为当前规范。
-DESIGN = DOCS / "2-design"
-DEVELOPMENT = DOCS / "3-development"
-USAGE = DOCS / "4-usage"
+DESIGN = DOCS / "设计"
+DEVELOPMENT = DOCS / "开发"
+USAGE = DOCS / "使用"
 GUIDE = DEVELOPMENT / "开发约定.md"
 # 260927 开发约定拆成一个目录：入口 GUIDE 加十来篇专题。「开发约定「X」」在整个目录的标题里找；
 # 讲引用写法的那一篇正文里有故意写错的示例（「第五节」「§2.5」），不扫它。

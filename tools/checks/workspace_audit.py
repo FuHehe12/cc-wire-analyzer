@@ -34,9 +34,9 @@ def readme_errors(path: Path) -> list[str]:
 def audit() -> dict:
     errors: list[str] = []
     required = ['README.md', 'CLAUDE.md', 'CHANGELOG.md', 'docs/README.md', 'docs/需求.md', 'docs/总览.md',
-                'docs/3-development/开发约定.md', 'docs/2-design/架构总览.md',
-                'docs/4-usage/AI_USAGE.md', 'docs/4-usage/API契约.md',
-                'docs/4-usage/界面导览.md', 'docs/参考/Claude_Code的请求种类.md',
+                'docs/开发/开发约定.md', 'docs/设计/架构总览.md',
+                'docs/使用/AI_USAGE.md', 'docs/使用/API契约.md',
+                'docs/使用/界面导览.md', 'docs/参考/Claude_Code的请求种类.md',
                 'docs/guides/同类工具构建手册.md', 'docs/manual/data/product-v3.json',
                 'site/index.html', 'tools/site/build_site.py',
                 'tools/build/build_manual.py', 'tools/checks/doc_audit.py']
@@ -44,7 +44,8 @@ def audit() -> dict:
     # public/ 是重构前的旧披露快照，260925 整个删除（issue 260925_public清空与界面导览挪位）。
     # local/ 是旧的临时目录，260925 删除并由 tmp/ 取代（issue 260925_local清理与定位）。
     # docs/ 260925 按「需求 → 设计 → 开发 → 使用」分层，旧的三个目录不许回来（issue 260925_docs按流程分层重构）。
-    retired = ['public', 'local', 'docs/development', 'docs/usage', 'docs/product', 'docs/reference', 'docs/product-manual.html', 'handbook', 'research',
+    # rewrite-0.5 的 docs/ 260927 改成和网页导航一致的 需求/设计/开发/测试/参考/使用（issue 260927_文档目录按层对齐）。
+    retired = ['public', 'local', 'docs/development', 'docs/usage', 'docs/product', 'docs/reference', 'docs/1-requirements', 'docs/2-design', 'docs/3-development', 'docs/4-usage', 'docs/功能', 'docs/product-manual.html', 'handbook', 'research',
                'qa', 'README.zh.md', 'README.ja.md', '.github/workflows/pages.yml']
     errors.extend(f'Retired maintenance path still exists: {name}' for name in retired if (ROOT / name).exists())
     errors.extend(f'Test still mixed into runtime source: {p.name}' for p in (ROOT / 'src').glob('*selftest.py'))

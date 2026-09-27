@@ -1,5 +1,5 @@
 /* 设计 token：0.5 界面样式的唯一定义处。
-   分层、命名、检查规则和改动步骤见 docs/2-design/界面规格.md「2.2 设计 token 与样式结构（0.5）」，
+   分层、命名、检查规则和改动步骤见 docs/设计/界面规格.md「2.2 设计 token 与样式结构（0.5）」，
    来由见本机 issue 260927_前端设计token与目录结构。检查：uv run python tools/checks/check_tokens.py
    起步值取自 0.4.43 的三套外观，各档数值等 UI/UX 视觉方向定了再调。 */
 

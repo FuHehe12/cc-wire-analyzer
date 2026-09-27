@@ -223,7 +223,7 @@ if modern:
 else:
     lines.extend(['## 本轮依据与尚待决定事项','',
               '用户已确认：从产品定位和主要功能开始梳理，再逐步扩展。首批人群、核心场景和首版范围仍是可修改提案。', '',
-              '参考材料：旧版能力库 docs/manual/data/capabilities.json（104 项）、原项目 docs/guides/同类工具构建手册.md 与 docs/3-development/开发约定.md；它们提供可行能力与证据约束，不证明目标用户有市场需求。', '',
+              '参考材料：旧版能力库 docs/manual/data/capabilities.json（104 项）、原项目 docs/guides/同类工具构建手册.md 与 docs/开发/开发约定.md；它们提供可行能力与证据约束，不证明目标用户有市场需求。', '',
               '下一步：先确认或修改首批用户与一句话定位，再用真实任务验证核心场景，最后决定哪些功能进入首版。'])
 (OUT/'AI_产品定义与需求推导.md').write_text('\n'.join(lines),encoding='utf-8')
 opml=ET.Element('opml',version='2.0')

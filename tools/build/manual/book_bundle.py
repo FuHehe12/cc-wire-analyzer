@@ -29,8 +29,8 @@ def bundle(project: Path, out: Path):
     documents['第三方声明.md'] = {'title':'第三方资产声明','notice':'离线渲染资产的来源与许可。',
         'text':(TOOLS/'vendor'/'NOTICE.txt').read_text(encoding='utf-8')}
     for folder, name in [
-            ('3-development', '开发约定.md'), ('2-design', '架构总览.md'),
-            ('4-usage', 'API契约.md'), ('4-usage', '界面导览.md')]:
+            ('开发', '开发约定.md'), ('设计', '架构总览.md'),
+            ('使用', 'API契约.md'), ('使用', '界面导览.md')]:
         path = project / 'docs' / folder / name
         text = path.read_bytes().decode('utf-8')
         if len(text) < 2000:

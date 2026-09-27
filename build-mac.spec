@@ -30,7 +30,7 @@ from version_res import mac_info_plist, runtime_metadata  # noqa: E402
 datas = [
     ('src/templates', 'templates'),   # Flask 模板
     ('src/static', 'static'),         # vendored marked/DOMPurify + 打包字体（Inter/JetBrains Mono/Noto Sans SC）
-    ('docs/4-usage/AI_USAGE.md', 'docs'),     # /api/ai-guide 的正文，必须随产物走（issue 260801）
+    ('docs/使用/AI_USAGE.md', 'docs'),     # /api/ai-guide 的正文，必须随产物走（issue 260801）
 ] + runtime_metadata()  # Flask/Werkzeug 的 dist-info（与 build.spec 同源，见 version_res.runtime_metadata）
 
 # pywebview 在 macOS 用 WebKit（pyobjc）后端。

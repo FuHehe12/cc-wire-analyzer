@@ -187,7 +187,7 @@ footer a{color:#2f6fd6}
         <tr><td>用量</td><td>顶层 <code>usage</code> 和 <code>choices[0].usage</code>（Kimi）都看，后来的覆盖先来的。缓存命中认三种写法：官方明细里、DeepSeek 的 <code>prompt_cache_hit_tokens</code>、智谱的 <code>cached_tokens</code>。</td><td>同样取最后一个非空值，另外记下原始字段名和出现在第几块，方便核对。</td></tr>
         <tr><td>结束原因</td><td>只认 stop、end、length、content_filter、tool_calls、function_call。error、network_error 和任何不认识的值（如 DeepSeek 的 insufficient_system_resource、智谱的 sensitive）一律当错误抛出。</td><td>我们要原样保存、归类（异常中断、安全拦截、超长），不认识的交给盲区雷达统计，绝不能因此丢掉整条记录。</td></tr>
         <tr><td>stop 加工具</td><td>厂商说 stop 但确实有工具调用（vLLM 指定工具时如此），收尾时改成 tool-calls。</td><td>两个都展示：厂商原话，和修正后的值。</td></tr>
-        <tr><td>结束信号</td><td><code>[DONE]</code> 不是必须的，连接正常关闭也会收尾；但没收到 <code>finish_reason</code> 默认算失败（有配置开关可关）。</td><td>和架构总览一致：连接关闭就收尾，缺协议层结束信号时标「不完整」，不报错。</td></tr>
+        <tr><td>结束信号</td><td><code>[DONE]</code> 不是必须的，连接正常关闭也会收尾；但没收到 <code>finish_reason</code> 默认算失败（有配置开关可关）。</td><td>和协议解析的设计一致：连接关闭就收尾，缺协议层结束信号时标「不完整」，不报错。</td></tr>
         <tr><td>结束后又来内容</td><td>结束原因之后再来正文、思考或工具片段，整条流报错；之后来的用量照收。</td><td>照收不报错，标出「结束后还有内容」，这通常是厂商的毛病。</td></tr>
         <tr><td>工具参数坏了</td><td>拼出来的参数不是合法 JSON 时，尽量按残缺 JSON 修；修不了就当成空对象 <code>{}</code>，不报错。</td><td>我们必须保留参数原文，并标出「客户端实际用的参数和厂商发的不一样」，这是查工具调用失败的关键线索。</td></tr>
         <tr><td>正文里的思考标签</td><td>不处理，<code>&lt;think&gt;</code> 当成正文。</td><td>我们需要能跨块切分的标签识别（MiniMax、未配置的 vLLM）。</td></tr>

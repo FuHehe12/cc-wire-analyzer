@@ -11,7 +11,7 @@
 需求（包括安全底线）写在台账里，开发约定只写写代码的坑，所以同时按台账条目「占用」一项
 列出这次碰到的条目：AI 改代码时先看到要做成什么样，再看到别踩哪些坑。
 
-规矩的格式见开发约定「每条规矩的写法」：docs/3-development/ 下每篇的每个 `## ` 小节是一条规矩，
+规矩的格式见开发约定「每条规矩的写法」：docs/开发/ 下每篇的每个 `## ` 小节是一条规矩，
 开头四项 `- **规矩**：`、`- **防什么**：`、`- **管哪些代码**：`、`- **怎么检查**：`。
 「管哪些代码」里反引号括起的是路径，按前缀匹配（`src/proxy` 同时管 `src/proxy.py` 和 `src/proxy/`）；
 形如 REC-01 的是功能编号，经台账条目「占用」一项里的路径换算成代码路径；「全部改动」表示任何改动都适用，
@@ -29,8 +29,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RULES_DIR = ROOT / "docs" / "3-development"
-LEDGER_DIR = ROOT / "docs" / "功能"
+RULES_DIR = ROOT / "docs" / "开发"
+LEDGER_DIR = ROOT / "docs" / "需求"
 ENTRY = "开发约定.md"
 FIELDS = ("规矩", "防什么", "管哪些代码", "怎么检查")
 EVERYTHING = "全部改动"
@@ -149,7 +149,7 @@ def report(rules, files, id_paths, entries=None) -> str:
         if hit:
             lines.append(f"- 《{r['doc'][:-3]}》「{r['title']}」：{r['fields']['规矩'] or ''}"
                          f"\n    因为改了 {', '.join(hit[:3])}{' 等' if len(hit) > 3 else ''}")
-    head = (f"这次改动（{len(files)} 个文件）碰到的需求（台账条目，在 docs/功能/）：\n"
+    head = (f"这次改动（{len(files)} 个文件）碰到的需求（台账条目，在 docs/需求/）：\n"
             + ("\n".join(req) if req else "- 没有条目的「占用」写到这些文件。")
             + "\n\n碰到的开发规矩：")
     body = "\n".join(lines) if lines else "- 没有专门管这些文件的规矩。"

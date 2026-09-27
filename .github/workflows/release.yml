@@ -82,7 +82,7 @@ jobs:
       - name: Sync dependencies
         run: uv sync ${{ matrix.extra }}
 
-      # 版本号唯一真源是 git tag（见 docs/3-development/开发约定.md「任何地方都不写死版本号」）。构建前从 tag 生成 src/_version.py，
+      # 版本号唯一真源是 git tag（见 docs/开发/开发约定.md「任何地方都不写死版本号」）。构建前从 tag 生成 src/_version.py，
       # exe 运行时 /api/about 因此永远与 tag 一致；顺带同步 pyproject.toml（仅改 CI 工作副本，不入仓库）。
       # workflow_dispatch 无 tag 时用 0.0.0-dev 兜底（测试构建，不出 release）。
       - name: Inject version from tag
@@ -93,7 +93,7 @@ jobs:
           else
             V="0.0.0-dev"
           fi
-          printf 'VERSION = "%s"  # CI 从 tag 注入，勿手改（见 docs/3-development/开发约定.md「任何地方都不写死版本号」）\n' "$V" > src/_version.py
+          printf 'VERSION = "%s"  # CI 从 tag 注入，勿手改（见 docs/开发/开发约定.md「任何地方都不写死版本号」）\n' "$V" > src/_version.py
           sed -i.bak "s/^version = \".*\"/version = \"$V\"/" pyproject.toml && rm pyproject.toml.bak
           # 后面的重命名步骤要用它拼产物名。两份 spec 也读同一个 _version.py 刻进
           # PE 版本资源 / Info.plist（tools/build/version_res.py），所以"文件名说的"和
