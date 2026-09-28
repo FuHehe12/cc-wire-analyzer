@@ -2,13 +2,15 @@
 
 CCWA_TEST_OLD_EXE/NEW_EXE are local acceptance builds 0.0.1/0.0.2.
 The checked download is staged locally; this does not test GitHub delivery,
-normal-window install clicks, or macOS. No process/readiness boundary is mocked.
+normal-window install clicks, or macOS. The apply bridge substitutes only frozen
+identity/executable; all process/readiness boundaries use actual packaged programs.
 """
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import time
 from uuid import uuid4
 
@@ -24,9 +26,10 @@ from ccwa.app.update_journal import InstallJournal
 from ccwa.app.updates import file_digest
 
 
+@pytest.mark.parametrize("entry", ["prepared", "apply"])
 @pytest.mark.manual
 @pytest.mark.skipif(os.name != "nt", reason="Windows packaged process acceptance")
-def test_prepared_update_recovers_through_native_supervisor_worker_and_window(isolated_env):
+def test_packaged_update_runs_supervisor_worker_and_window(isolated_env, entry):
     values = [os.environ.get(name) for name in ("CCWA_TEST_OLD_EXE", "CCWA_TEST_NEW_EXE")]
     if not all(values):
         pytest.skip("Supply two explicitly built Windows acceptance executables")
@@ -59,29 +62,46 @@ def test_prepared_update_recovers_through_native_supervisor_worker_and_window(is
                     assert process.poll() is None, (fixture.root/"native.stderr").read_text(errors="replace")
                     time.sleep(.1)
                 assert runtime and runtime["version"] == "0.0.1"
-                session = DesktopSession(config, runtime).start()
-                token = session.bootstrap(session.origin+"/v05/?desktop=1")["ui_token"]
-                for _ in range(40):
-                    state = client.get(session.origin+"/api/runtime").json()["data"]
-                    reply = client.post(session.origin+"/api/ui/update/prepare", json={"download_id":identity,
-                        "expected_runtime_revision":state["runtime_revision"]},
-                        headers={"X-CCWA-UI-Token":token, "Idempotency-Key":str(uuid4())})
-                    if reply.status_code == 200:
-                        break
-                    assert reply.json()["error"]["code"] == "busy", reply.text
-                    time.sleep(.2)
-                assert reply.status_code == 200, reply.text
-                ticket = reply.json()["data"]["ticket"]
-                journal = InstallJournal(fixture.home, ticket)
-                assert journal.plan["target"] == str(target)
-                assert process.wait(timeout=20) == 0
-                session.service_stopped()
-                session = None
-                # Real recovery entry creates the copied helper and native PID
-                # witness, launches supervisor/worker, then exits its old image.
-                started = time.monotonic()
-                recovery = subprocess.Popen([str(target)], **options)
-                processes.append(recovery)
+                if entry == "prepared":
+                    session = DesktopSession(config, runtime).start()
+                    token = session.bootstrap(session.origin+"/v05/?desktop=1")["ui_token"]
+                    for _ in range(40):
+                        state = client.get(session.origin+"/api/runtime").json()["data"]
+                        reply = client.post(session.origin+"/api/ui/update/prepare", json={"download_id":identity,
+                            "expected_runtime_revision":state["runtime_revision"]},
+                            headers={"X-CCWA-UI-Token":token, "Idempotency-Key":str(uuid4())})
+                        if reply.status_code == 200:
+                            break
+                        assert reply.json()["error"]["code"] == "busy", reply.text
+                        time.sleep(.2)
+                    assert reply.status_code == 200, reply.text
+                    ticket = reply.json()["data"]["ticket"]
+                    journal = InstallJournal(fixture.home, ticket)
+                    assert journal.plan["target"] == str(target)
+                    assert process.wait(timeout=20) == 0
+                    session.service_stopped()
+                    session = None
+                    # Real recovery entry creates the copied helper and native PID
+                    # witness, launches supervisor/worker, then exits its old image.
+                    started = time.monotonic()
+                    recovery = subprocess.Popen([str(target)], **options)
+                    processes.append(recovery)
+                else:
+                    started = time.monotonic()
+                    support = Path(__file__).resolve().parents[1]/"support"/"packaged_apply.py"
+                    source = Path(__file__).resolve().parents[3]/"src"
+                    recovery = subprocess.Popen([sys.executable, str(support), str(target), str(fixture.root), identity, str(source)], **options)
+                    processes.append(recovery)
+                    deadline = time.monotonic()+45
+                    while time.monotonic() < deadline:
+                        plan = read_json(root/"install.json")
+                        if plan:
+                            break
+                        assert recovery.poll() is None
+                        time.sleep(.1)
+                    assert plan
+                    ticket = plan["ticket"]
+                    journal = InstallJournal(fixture.home, ticket)
                 observations = []
                 deadline = started+120
                 while time.monotonic() < deadline:
@@ -101,6 +121,11 @@ def test_prepared_update_recovers_through_native_supervisor_worker_and_window(is
                 assert current["boot_id"] != runtime["boot_id"] and current["version"] == "0.0.2"
                 assert client.get(f"http://127.0.0.1:{current['port']}/api/runtime").status_code == 200
                 assert recovery.wait(timeout=20) == 0
+                if entry == "apply":
+                    applied = read_json(fixture.root/"apply-result.json")
+                    assert applied and applied["result"].get("scheduled") and not applied["result"].get("rolled_back")
+                    assert state.get("worker_ready")
+                    print(json.dumps({"production_apply_handshake":applied}))
                 deadline = time.monotonic()+20
                 while not cleanup_terminal(fixture.home) and time.monotonic() < deadline:
                     time.sleep(.1)
