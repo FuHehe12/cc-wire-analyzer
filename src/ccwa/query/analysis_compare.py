@@ -3,8 +3,10 @@
 import codecs
 import hashlib
 from itertools import zip_longest
+from difflib import SequenceMatcher
 
-from ccwa.analysis.compare import compare, special_characters, NORMALIZATION_VERSION
+from ccwa.analysis.compare import special_characters, NORMALIZATION_VERSION
+from ccwa.analysis.alignment import aligned, ALGORITHM
 from ccwa.analysis.normalization import Reader, normalized_chunks
 from ccwa.core.errors import AppError
 from ccwa.core.ids import decode_step_id, DayRef
@@ -71,6 +73,7 @@ def materialize(service, run, context, state, side, reference, part, check, writ
     if side in state.get("inputs", {}):
         return
     offset, count, shape, counted = 0, 0, hashlib.sha256(), False
+    digest = hashlib.sha256()
     with writer.batch() as batch:
         batch.clear_text(side)
         batch.clear("sections_"+side)
@@ -85,14 +88,17 @@ def materialize(service, run, context, state, side, reference, part, check, writ
                 if section is None:
                     continue
                 begin = offset
+                section_digest = hashlib.sha256()
                 for text in chunks:
                     check()
                     # All chunks stay bounded even if a snapshot source uses larger reads.
                     for start in range(0, len(text), 4096):
                         piece = text[start:start+4096]
                         batch.text(side, offset, piece)
+                        digest.update(piece.encode())
+                        section_digest.update(piece.encode())
                         offset += len(piece)
-                metadata = section | {"start_char": begin, "end_char": offset}
+                metadata = section | {"start_char": begin, "end_char": offset, "digest": section_digest.hexdigest()}
                 batch.put("sections_"+side, f"{count:020}", metadata)
                 # Chunk identity is not a value identity; sections preserve type/boundary.
                 shape.update(canonical([section["kind"], section["field"], offset-begin]))
@@ -101,7 +107,7 @@ def materialize(service, run, context, state, side, reference, part, check, writ
             # An empty known system/tools section is comparable; a missing named part is not.
             if part not in {"system", "tools", "parameters"}:
                 raise AppError("not_found", details={"field": "part"})
-        state.setdefault("inputs", {})[side] = {"length": offset, "section_count": count, "shape": shape.hexdigest()}
+        state.setdefault("inputs", {})[side] = {"length": offset, "section_count": count, "shape": shape.hexdigest(), "digest": digest.hexdigest()}
         batch.save(state)
     check.completed = state["coverage"]["scanned"]
 
@@ -143,30 +149,28 @@ def _comparison(service, job, run, context, writer):
     if run["done"]:
         return
     state, options = run["state"], run["options"]["options"]
+    if state.get("comparison_algorithm") != ALGORITHM:
+        state.update(inputs={}, coverage=coverage([]), comparison_algorithm=ALGORITHM, aligned_done=False)
+        with writer.batch() as batch:
+            batch.clear("items")
+            batch.save(state)
     check = Checkpoint(service, job, context, state, "compare")
     for side in ("a", "b"):
         materialize(service, run, context, state, side, options[side], options["part"], check, writer)
-    length = max(state["inputs"][side]["length"] for side in ("a", "b"))
-    offset = state.get("compare_offset", 0)
-    state.setdefault("raw_equal", True)
-    while offset < length:
-        check()
-        a = service.cache.texts(run["id"], "a", offset=offset, length=4096)
-        b = service.cache.texts(run["id"], "b", offset=offset, length=4096)
-        value = compare(a, b, normalize_variables=False)
+    state['raw_equal'] = state['inputs']['a']['digest'] == state['inputs']['b']['digest']
+    if not state.get('aligned_done'):
         with writer.batch() as batch:
-            for number, change in enumerate(value["changes"]):
-                for name in ("a_start", "a_end", "b_start", "b_end"):
-                    limit = state["inputs"][name[0]]["length"]
-                    change[name] = min(limit, change[name]+offset)
-                batch.put("items", f"change/{offset:020}/{number:04}", {"kind": "change", **change})
-            for side, text in (("a", a), ("b", b)):
-                for item in special_characters(text, side):
-                    item["offset_chars"] += offset
-                    batch.put("items", f"special/{side}/{item['offset_chars']:020}", {"kind": "special_character", **item})
-            state["raw_equal"] &= value["raw_equal"]
-            offset += 4096
-            state["compare_offset"] = offset
+            batch.clear('items')
+            if not state['raw_equal']:
+                for number, change in enumerate(section_changes(service, run, check)):
+                    batch.put('items', f'change/{number:020}', {'kind':'change', **change})
+            for side in ('a','b'):
+                for offset in range(0,state['inputs'][side]['length'],4096):
+                    check()
+                    for item in special_characters(service.cache.texts(run['id'],side,offset=offset,length=4096),side):
+                        item['offset_chars'] += offset
+                        batch.put('items',f"special/{side}/{item['offset_chars']:020}",{'kind':'special_character',**item})
+            state['aligned_done'] = True
             batch.save(state)
     same_shape, normalized = normalized_equal(service, run, state, check, options["normalize"])
     with writer.batch() as batch:
@@ -175,7 +179,30 @@ def _comparison(service, job, run, context, writer):
         state["summary"] = {"a_ref": options["a"], "b_ref": options["b"], "part": options["part"],
             "raw_equal": state["raw_equal"] and same_shape,
             "normalized_equal": normalized,
-            "normalization_version": NORMALIZATION_VERSION, "algorithm": "bounded_positional_v1",
+            "normalization_version": NORMALIZATION_VERSION, "algorithm": ALGORITHM,
             "offset_basis": "concatenated_selected_sections", "sections": {side: state["inputs"][side]["section_count"] for side in ("a", "b")}}
         batch.save(state, done=True)
     job.checkpoint("compare", state["coverage"]["scanned"], unit="steps")
+
+
+def section_changes(service, run, check):
+    selected = {side:list(sections(service,run['id'],side)) for side in ('a','b')}
+    keys = {side:[(row['kind'],row['field'],row['role'],row['digest']) for row in selected[side]] for side in ('a','b')}
+    for op,i,j,k,l in SequenceMatcher(None,keys['a'],keys['b'],autojunk=False).get_opcodes():
+        if op == 'equal':
+            continue
+        anchor_a = selected['a'][j-1]['end_char'] if j>i else selected['a'][i]['start_char'] if i<len(selected['a']) else run['state']['inputs']['a']['length']
+        anchor_b = selected['b'][l-1]['end_char'] if l>k else selected['b'][k]['start_char'] if k<len(selected['b']) else run['state']['inputs']['b']['length']
+        for first,second in zip_longest(selected['a'][i:j],selected['b'][k:l]):
+            check()
+            readers, starts = {}, {}
+            for side,section,anchor in (('a',first,anchor_a),('b',second,anchor_b)):
+                start = section['start_char'] if section else anchor
+                length = section['end_char']-start if section else 0
+                starts[side] = start
+                readers[side] = Reader(lambda offset,n,side=side,start=start: service.cache.texts(run['id'],side,offset=start+offset,length=n),length,check)
+            for change in aligned(readers['a'],readers['b']):
+                for side in ('a','b'):
+                    change[side+'_start'] += starts[side]
+                    change[side+'_end'] += starts[side]
+                yield change

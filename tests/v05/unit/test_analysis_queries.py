@@ -148,6 +148,32 @@ def test_comparison_named_section_links_keep_an_empty_side_null(system, analysis
     assert value["data"]["section_links"]["b"] == value["next"]["parts"][0]
 
 
+def test_long_prompt_insertion_is_one_small_aligned_change(system, analysis):
+    text = "".join(f"Rule {i}: preserve evidence and exact input boundaries.\n" for i in range(350))
+    a = record(system, request=request(system=text))
+    b = record(system, request=request(system="added"+text))
+    publish(system)
+    page = completed(analysis,"compare.get",{"a":a.step_id,"b":b.step_id,"part":"system","max_bytes":32768})
+    assert page["next"]["page"] is None
+    changes = [c for c in page["data"]["changes"] if c["kind"] == "change"]
+    assert len(changes) == 1
+    assert changes[0]["operation"] == "insert" and changes[0]["b_text"] == "added"
+    assert len(canonical(page)) < 32768
+
+
+def test_adding_tool_does_not_replace_following_definitions(system, analysis):
+    tools = [{"name":f"Tool{i}","description":f"description {i} "+"unchanged "*200,"input_schema":{"type":"object"}} for i in range(4)]
+    extra = {"name":"Extra","description":"new tool","input_schema":{"type":"object"}}
+    a = record(system,request=request(system="Preserve system boundary",tools=tools))
+    b = record(system,request=request(system="Preserve system boundary",tools=[extra,*tools]))
+    publish(system)
+    page = completed(analysis,"compare.get",{"a":a.step_id,"b":b.step_id,"part":"system_and_tools","max_bytes":32768})
+    assert page["next"]["page"] is None
+    changes = [c for c in page["data"]["changes"] if c["kind"] == "change"]
+    assert changes and all(c["operation"] == "insert" for c in changes)
+    assert not any("unchanged" in c["b_text"] for c in changes)
+
+
 def test_system_and_tools_compare_answers_both_sections_without_user_history(system, analysis):
     tool = {"name": "Read", "description": "synthetic", "input_schema": {"type": "object"}}
     first = record(system, request=request("private history A", system="system A", tools=[tool]))

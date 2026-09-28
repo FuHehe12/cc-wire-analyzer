@@ -111,3 +111,11 @@ def test_positional_diff_reconstructs_long_adversarial_inputs():
     pieces.append(a[cursor:])
     assert "".join(pieces) == b
     assert len(value["changes"]) <= 11
+
+
+def test_distant_insertions_do_not_shift_later_alignment_windows():
+    a = "".join(f"Distinct line {i}: preserve original content.\n" for i in range(5000))
+    b = a[:31]+"FIRST"+a[31:180000]+"SECOND"+a[180000:]
+    result = compare(a,b,normalize_variables=False)
+    assert all(c["operation"] == "insert" for c in result["changes"])
+    assert sum(len(c["b_text"]) for c in result["changes"]) == 11
