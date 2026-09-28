@@ -91,7 +91,8 @@ def register_timeline(registry, handler):
             "results": OBJECTS, "result_return_gaps": OBJECTS, "observed_only": {"const": True}}), 50)]
     for operation, path, questions, extra, result, limit in rows:
         registry.register(OperationSpec(operation, "GET", path,
-            "Read frozen " + operation.replace(".", " ") + " with evidence coverage.",
+            ("List tool calls in reverse ingestion order; group_by=tool summarizes the selected scope."
+             if operation == "tools.list" else "Read frozen " + operation.replace(".", " ") + " with evidence coverage."),
             ("SEQ-01", "SEQ-03", "TOOL-01", "APP-04"), questions, parameters(extra=extra),
             page_schema({"oneOf": [result, object_schema({"job": job_schema()})]}),
             item_limit=limit), lambda arguments, op=operation: handler(op, arguments))

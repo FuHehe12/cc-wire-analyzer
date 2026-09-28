@@ -8,8 +8,8 @@ USAGE = ("Usage: ccwa serve starts the local service; no arguments opens the des
          "CLI: help <operation_id> --json; query <operation_id> --param KEY=VALUE. "
          "HTTP query values must be UTF-8 percent-encoded; Windows shell code pages can corrupt non-ASCII input. "
          "Reads default to recent data; use explicit source/since/until for history. "
-         "Follow next.page and next.parts unchanged; coverage and null values report missing evidence. "
-         "Long queries return a job: poll jobs.get only while queued/running/cancelling; succeeded follows result_ref. failed/cancelled/interrupted are terminal: report error, do not keep polling. Q-06: tools.get defaults to distinct results; occurrences=all pages repeated history. Q-10: sessions.timeline fields=relations reads subagent evidence without graph nodes. "
+         "Follow next.page and next.parts unchanged; coverage counts steps, not sessions or text parts. null values report missing evidence. "
+         "Long queries return a job: save next.page and poll jobs.get only while queued/running/cancelling; on succeeded follow saved next.page when present (result_ref may be an internal reference). failed/cancelled/interrupted are terminal: report error, do not keep polling. Q-06: discover chronological tool_call_ids in sessions.get or sessions.turns. tools.get defaults to distinct results; occurrences=all pages repeated history. Q-10: sessions.timeline fields=relations reads subagent evidence without graph nodes. "
          "Writes require a UUID Idempotency-Key. UI operations require the desktop capability and are omitted from this index.")
 
 
