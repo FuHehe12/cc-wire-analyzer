@@ -1,8 +1,7 @@
 # feature_ids: APP-04, TOOL-01, TOOL-04, TOOL-05, TOOL-07, NFR-11
-"""Resumable keyset scan. One raw exchange is the atomic aggregation unit."""
+"""Resumable keyset scan. Bounded record batches commit rows and their resume watermark together."""
 import hashlib
 import time
-from contextlib import nullcontext
 from urllib.parse import urlencode
 
 from ccwa.analysis.search import streaming_matches, terms
@@ -48,20 +47,21 @@ def scan(service, job, run, context):
         return
     scope = restored_scope(context["scope"])
     check = Checkpoint(service, job, context, state)
+    search_index = SearchIndex(service.derived)
     check()
-    with service.cache.writer(run_id) as writer, (FactReadSession(service.raw) if operation == "unknowns.list" else nullcontext()) as facts:
+    with service.cache.writer(run_id) as writer, FactReadSession(service.raw) as facts:
         while True:
             with service.derived.read_session():
-                records = read_records(service.raw, context, limit=16, before_ingest_seq=state["before"])
+                records = read_records(service.raw, context, limit=16, before_ingest_seq=state["before"], facts=facts)
                 if not records:
                     break
                 annotations = service.artifacts.annotations_at([r["step_id"] for r in records], context["annotation_revision"])
-                for record in records:
-                    check()
-                    compact = operation in {"stats.get", "errors.list", "unknowns.list", "search.list"}
-                    row, predicate, normalized, root = service.reads.project(record, context, compact,
-                        annotation=annotations[record["step_id"]])
-                    with writer.batch() as batch:
+                with writer.batch() as batch:
+                    for record in records:
+                        check()
+                        compact = operation in {"stats.get", "errors.list", "unknowns.list", "search.list"}
+                        row, predicate, normalized, root = service.reads.project(record, context, compact,
+                            annotation=annotations[record["step_id"]])
                         state["coverage"]["scanned"] += 1
                         matched = matches(predicate, scope, str(service.raw.catalog.source_id))
                         # Missing parse/membership cannot prove that a content filter excluded a step.
@@ -90,15 +90,15 @@ def scan(service, job, run, context):
                             elif normalized:
                                 day = DayRef(record["source_id"], record["day"])
                                 if operation == "search.list":
-                                    search(service, batch, state, row, normalized, day, root, options, context, check)
+                                    search(service, batch, state, row, normalized, day, root, options, context, check, search_index)
                                 elif operation == "tools.result":
                                     tool_result(service, batch, state, row, record, normalized, day, root, options, path, context, check)
                                 elif operation == "instructions.list":
                                     from ccwa.query.instruction_sources import extract
                                     extract(service, batch, state, row, normalized, day, root, context, check)
                         state["before"] = record["ingest_seq"]
-                        batch.save(state)
-                    check.completed = state["coverage"]["scanned"]
+                        check.completed = state["coverage"]["scanned"]
+                    batch.save(state)
         with writer.batch() as batch:
             if state["coverage"]["pending"]:
                 state["coverage"]["selected"] = None
@@ -112,8 +112,7 @@ def scan(service, job, run, context):
         job.checkpoint("scan", state["coverage"]["scanned"], unit="steps")
 
 
-def search(service, batch, state, row, parsed, day, root, options, context, check):
-    index = SearchIndex(service.derived)
+def search(service, batch, state, row, parsed, day, root, options, context, check, index):
     summary = state["summary"]
     summary.setdefault("indexed_parts", 0)
     summary.setdefault("excluded_parts", {"media": 0, "encrypted": 0, "redacted": 0, "signature": 0})

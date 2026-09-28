@@ -74,7 +74,9 @@ class FactReadSession:
         watermarks = {(item["source_id"], item["day"]): item["commit_seq"] for item in context["commit_seq"]}
         result = []
         for item in self.raw.catalog.list_locations(limit=limit, before_ingest_seq=before_ingest_seq,
-                catalog_revision=context["catalog_revision"], resolved_days=context["resolved_days"]):
+                catalog_revision=context["catalog_revision"], resolved_days=context["resolved_days"],
+                client_session_id=context.get("member_predicate", {}).get("client_session_id"),
+                membership_revision=context.get("membership_catalog_revision")):
             location = (item["source_id"], item["day"])
             if location not in watermarks:
                 raise AppError("bad_parameter", details={"reason": "missing_snapshot_watermark"})
@@ -102,6 +104,8 @@ class FactReadSession:
                     "raw_offset": start, "arrival_seq": arrival["arrival_seq"], "observed_mono_ns": arrival["observed_mono_ns"]}
 
 
-def read_records(raw, context, *, limit=100, before_ingest_seq=None):
+def read_records(raw, context, *, limit=100, before_ingest_seq=None, facts=None):
+    if facts is not None:
+        return facts.list_records_at(context, limit=limit, before_ingest_seq=before_ingest_seq)
     with FactReadSession(raw) as session:
         return session.list_records_at(context, limit=limit, before_ingest_seq=before_ingest_seq)

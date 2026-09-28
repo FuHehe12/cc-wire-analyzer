@@ -58,3 +58,5 @@ def test_535_records_and_300_step_conversation_measure_full_first_rebuild(system
         "timeline_seconds":round(indexed-parsed,2),"query_seconds":round(elapsed-indexed,2), "phases":phases}
     (tmp_path/'scale-report.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
     print(json.dumps(report),flush=True)
+    from test_query_scale_budgets import assert_question_budgets
+    assert_question_budgets(system)

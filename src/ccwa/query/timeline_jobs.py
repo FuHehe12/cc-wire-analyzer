@@ -67,15 +67,15 @@ class TimelineQueries:
             if record["args_safe"]["snapshot_id"] != context["snapshot_id"] or record["args_safe"]["operation"] != operation:
                 raise AppError("cursor_mismatch")
         number = position.get("number", 0)
+        part = self.service.artifacts.get_job_part(job_id, number*2+1)
+        if part and part["state"] == "succeeded":
+            saved = json.loads(part["result_ref_json"])
+            if saved.get("kind") == "page":
+                # A committed page is immutable even while later pages build.
+                result = saved["value"]
+                result["next"]["page"] = self.link(operation, context, scope, page, extras, path, job_id, number+1) if saved["more"] else None
+                return result
         if job["state"] == "succeeded":
-            for part in self.service.artifacts.list_job_parts(job_id):
-                if part["part_no"] == number*2+1 and part["state"] == "succeeded":
-                    saved = json.loads(part["result_ref_json"])
-                    if saved.get("kind") == "page":
-                        result = saved["value"]
-                        # Re-sign after restart; persisted page bodies remain frozen.
-                        result["next"]["page"] = self.link(operation, context, scope, page, extras, path, job_id, number+1) if saved["more"] else None
-                        return result
             raise AppError("not_found", details={"reason": "query_page_missing"})
         if job["state"] in {"failed", "cancelled", "interrupted"}:
             code = (job["error"] or {}).get("code", "busy")
@@ -101,7 +101,7 @@ class TimelineQueries:
         before, stats = (previous["before"], previous["stats"]) if previous else (None, coverage([]))
         job.checkpoint("scan", stats["scanned"], unit="steps")
         if previous is None or not previous["finished"]:
-            for batch, stats, before, finished in self.service.scan(context, scope, before=before, previous=stats, extras=args["extras"]):
+            for batch, stats, before, finished in self.service.scan(context, scope, before=before, previous=stats, extras=args["extras"], operation=args["operation"]):
                 self.service.derived.get_snapshot(context["snapshot_id"])
                 part = {"kind": "scan", "entries": batch, "stats": stats, "before": before, "finished": finished}
                 job.save_part(len(scans)*2, hashlib.sha256(canonical({"snapshot": context["snapshot_id"], "number": len(scans)})).hexdigest(), part)

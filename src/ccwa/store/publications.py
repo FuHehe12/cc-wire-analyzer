@@ -52,11 +52,13 @@ def publish_roots(store, refs, members):
                 connection.execute("UPDATE session_members SET valid_to_catalog_revision=? WHERE source_id=? AND day=? AND valid_to_catalog_revision IS NULL",
                                    (revision, source, day))
             member_digest = hashlib.sha256(b"[")
+            client_keys_complete = True
             for index, staged_member in enumerate(connection.execute("SELECT value FROM staged_members ORDER BY source,exchange")):
                 if index:
                     member_digest.update(b",")
                 member_digest.update(staged_member[0].encode("utf-8"))
                 member = json.loads(staged_member[0])
+                client_keys_complete = client_keys_complete and "client_session_id" in member
                 ref = keys[(member["source_id"], member["day"])]
                 row = connection.execute("SELECT day FROM exchange_locations WHERE source_id=? AND exchange_id=?",
                                          (member["source_id"], member["exchange_id"])).fetchone()
@@ -65,6 +67,10 @@ def publish_roots(store, refs, members):
                 connection.execute("INSERT INTO session_members VALUES(?,?,?,?,NULL,?,?,?,?,?)", (
                     member["session_id"], member["source_id"], member["exchange_id"], revision, member["day"],
                     ref["generation_id"], ref["cache_revision"], member["started_utc_us"], member["membership_state"]))
+                connection.execute("INSERT INTO client_session_members VALUES(?,?,?,?)",
+                    (member["source_id"], member["exchange_id"], revision, member.get("client_session_id")))
+            if client_keys_complete:
+                connection.execute("INSERT INTO client_session_publications VALUES(?)", (revision,))
             sources = {key[0] for key in keys}
             member_digest.update(b"]")
             connection.execute("INSERT INTO timeline_publications VALUES(?,?,?,?,?,'ready')",

@@ -35,12 +35,15 @@ class TimelineService:
     async def execute(self, operation, arguments):
         return await asyncio.to_thread(self.read, operation, arguments)
 
-    def entity(self, record, context):
+    def entity(self, record, context, *, compact=False):
         ref = next((x["generation_ref"] for x in context["cache_generation"]
                     if x["source_id"] == record["source_id"] and x["day"] == record["day"]), None)
         if ref is None:
             return None
         try:
+            if compact:
+                from ccwa.store.query_projection import timeline_summary
+                return timeline_summary(self.derived, DayRef(record["source_id"], record["day"]), record["step_id"], ref)
             return self.derived.read_entity(DayRef(record["source_id"], record["day"]), "timeline", record["step_id"], ref)
         except AppError as error:
             if error.code != "not_found":
@@ -99,9 +102,9 @@ class TimelineService:
             return replace(scope, session=path["id"])
         return scope
 
-    def scan(self, context, scope, *, before=None, previous=None, extras=None):
+    def scan(self, context, scope, *, before=None, previous=None, extras=None, operation=None):
         # A background scan releases connections at each persisted batch.
-        iterator = self._scan(context, scope, before=before, previous=previous, extras=extras)
+        iterator = self._scan(context, scope, before=before, previous=previous, extras=extras, operation=operation)
         while True:
             with self.derived.read_session():
                 batch = next(iterator, None)
@@ -109,7 +112,7 @@ class TimelineService:
                 return
             yield batch
 
-    def _scan(self, context, scope, *, before=None, previous=None, extras=None):
+    def _scan(self, context, scope, *, before=None, previous=None, extras=None, operation=None):
         """Bounded raw batches; callers may persist each batch and resume its key."""
         if context["resolved_days"] and "timeline" not in context["capabilities"]:
             raise AppError("capability_unavailable", details={"required_capabilities": ["timeline"],
@@ -151,6 +154,24 @@ class TimelineService:
                              "termination": normalized["response"]["termination"]["reason"]}
                     if extras and extras.get("q"):
                         entry["keyword_match"] = self.keyword(record, generation, item, extras["q"])
+                    if operation in {"sessions.list", "sessions.get", "sessions.turns"}:
+                        # Directory jobs do not need cumulative result histories.
+                        entry["timeline"] = {key: item[key] for key in
+                            ("turn", "turn_ordinal", "input_preview", "preview_basis")}
+                        entry["timeline"]["calls"] = [{"tool_call_id": c["tool_call_id"]} for c in item["calls"]]
+                    elif operation == "steps.list" and (extras or {}).get("fields") == "changes":
+                        entry["timeline"] = {"changes": item["changes"]}
+                    elif operation == "steps.list" and (extras or {}).get("fields") == "timing":
+                        entry["timeline"] = {"timing": item["timing"],
+                            "calls": [{k: c[k] for k in ("step_id", "result_occurrences", "parameters_ready_at")} for c in item["calls"]],
+                            "results": [{k: r[k] for k in ("occurrence_id", "first_seen", "duplicate_of")}
+                                        for r in item["results"] if r["duplicate_of"] is None]}
+                    elif operation == "tools.list" and (extras or {}).get("group_by") == "tool":
+                        entry["timeline"] = {
+                            "calls": [{k: c.get(k) for k in ("tool_call_id", "name", "namespace", "state")} for c in item["calls"]],
+                            "results": [{**{k: r[k] for k in ("occurrence_id", "first_seen", "duplicate_of", "paired_tool_call_ids",
+                                "pairing_state", "candidate_tool_call_ids", "error_marker")}, "content_ref": {"utf8_bytes": r["content_ref"]["utf8_bytes"]}}
+                                for r in item["results"]], "history_only": item["history_only"]}
                     entries.append(entry)
             before = batch[-1]["ingest_seq"]
             yield entries, dict(stats), before, False
@@ -168,9 +189,9 @@ class TimelineService:
                 tail, offset = folded[-len(needle):], offset+len(part)
         return False
 
-    def collect(self, context, scope, extras=None):
+    def collect(self, context, scope, extras=None, *, operation=None):
         entries, stats = [], coverage([])
-        for batch, stats, _, _ in self.scan(context, scope, extras=extras):
+        for batch, stats, _, _ in self.scan(context, scope, extras=extras, operation=operation):
             entries.extend(batch)
         return entries, stats
 
@@ -178,7 +199,7 @@ class TimelineService:
         context, scope, page, extras, path, position = self.context(operation, arguments)
         if self.jobs and (position.get("job") or self.jobs.should_defer(context)):
             return self.jobs.read(operation, context, scope, page, extras, path, position)
-        entries, stats = self.collect(context, scope, extras)
+        entries, stats = self.collect(context, scope, extras, operation=operation)
         items, project = self.prepare(operation, context, scope, extras, path, entries, stats)
         return self.page(operation, context, scope, page, extras, path, position["offset"], items, project, stats)
 
@@ -214,7 +235,7 @@ class TimelineService:
             items.sort(key=timeline_order)
             project = lambda selected: graph_page(items, selected, total=len(items))
         elif operation in {"tools.list", "tools.get"}:
-            calls, results = self.calls(entries, context)
+            calls, results = self.calls(entries, context, links=not (operation == "tools.list" and extras.get("group_by") == "tool"))
             if scope.tool:
                 calls = [c for c in calls if c["name"] == scope.tool]
             if operation == "tools.list":
@@ -233,12 +254,19 @@ class TimelineService:
             if extras["fields"] == "changes":
                 project = lambda selected: changes_table([e["timeline"]["changes"] for e in selected])
             else:
-                calls, results = self.calls(entries, context)
+                calls = [c for e in entries for c in e["timeline"]["calls"]]
+                results = [r for e in entries for r in e["timeline"]["results"]]
+                calls_by_step = defaultdict(list)
+                for call in calls:
+                    calls_by_step[call["step_id"]].append(call)
+                results_by_id = {result["occurrence_id"]: result for result in results}
                 def project(selected):
                     values = []
                     for entry in selected:
-                        mine = [c for c in calls if c["step_id"] == entry["row"]["step_id"]]
-                        gaps = [self.gap(c, r)["value_ms"] for c in mine for r in results if r["occurrence_id"] in c["result_occurrences"]]
+                        mine = calls_by_step[entry["row"]["step_id"]]
+                        gaps = [self.gap(c, results_by_id[rid])["value_ms"] for c in mine
+                                for rid in c["result_occurrences"] if rid in results_by_id
+                                and results_by_id[rid]["duplicate_of"] is None]
                         values.append((entry["row"], entry["timeline"], gaps))
                     return timing_table(values)
         else:
@@ -342,11 +370,13 @@ class TimelineService:
         return f"/api/steps/{step_id}/parts/{quote(ref['part_id'], safe='')}?"+urlencode(
             {"field": ref["field"], "snapshot_id": snapshot, "offset_chars": offset})
 
-    def calls(self, entries, context):
-        results = [r | {"read_link": self.part_link(r["step_id"], r["content_ref"], context["snapshot_id"])}
+    def calls(self, entries, context, *, links=True):
+        results = [r | ({"read_link": self.part_link(r["step_id"], r["content_ref"], context["snapshot_id"])} if links else {})
                    for e in entries for r in e["timeline"]["results"]]
         results.sort(key=lambda r: ((r["first_seen"] or {}).get("utc_us") or 0,
                                    (r["first_seen"] or {}).get("mono_ns") or 0, r["occurrence_id"]))
+        if not links:
+            return [c for e in entries for c in e["timeline"]["calls"]], results
         visible = {r["occurrence_id"] for r in results}
         calls = [c | {"namespace": c.get("namespace"),
                       "input_link": self.part_link(c["step_id"], c["input_ref"], context["snapshot_id"]),
@@ -368,14 +398,26 @@ class TimelineService:
         history = [h for e in entries for h in e["timeline"]["history_only"]]
         for item in history:
             grouped.setdefault((item.get("name"), item.get("namespace")), [])
+        owner = {c["tool_call_id"]: key for key, values in grouped.items() for c in values}
+        paired_groups, first_results = defaultdict(list), {}
+        ambiguous = set()
+        for result in results:
+            if result["pairing_state"] == "ambiguous":
+                ambiguous.update(result["candidate_tool_call_ids"])
+            keys = set()
+            for cid in result["paired_tool_call_ids"]:
+                if cid in owner:
+                    keys.add(owner[cid])
+                    first_results.setdefault(cid, result)
+            for key in keys:
+                paired_groups[key].append(result)
         output = []
         for (name, namespace), items in sorted(grouped.items(), key=lambda pair: tuple(v or "" for v in pair[0])):
             ids = {c["tool_call_id"] for c in items}
-            paired = [r for r in results if ids & set(r["paired_tool_call_ids"])]
-            ambiguous = {cid for r in results if r["pairing_state"] == "ambiguous" for cid in r["candidate_tool_call_ids"]}
+            paired = paired_groups[name, namespace]
             sizes = []
             for call in items:
-                first = next((r for r in paired if call["tool_call_id"] in r["paired_tool_call_ids"]), None)
+                first = first_results.get(call["tool_call_id"])
                 if first:
                     sizes.append(first["content_ref"]["utf8_bytes"])
             output.append({"name": name, "namespace": namespace, "observed_calls": len(items),

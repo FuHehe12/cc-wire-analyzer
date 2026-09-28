@@ -91,7 +91,8 @@ def publish(publisher, work, roots, versions, capabilities, created, reader):
                         work.put("members_output", (step.source_id, str(step.parsed.exchange_key.exchange_id)), {
                             "session_id": member["session_id"], "source_id": step.source_id,
                             "exchange_id": str(step.parsed.exchange_key.exchange_id), "day": step.day,
-                            "started_utc_us": step.order_utc_us, "membership_state": "computed"})
+                            "started_utc_us": step.order_utc_us, "membership_state": "computed",
+                            "client_session_id": member["client_session_id"]})
             ref = flush()
         if entities or ref is None:
             ref = flush()

@@ -90,7 +90,9 @@ def _json_copy(value: Any) -> Any:
     """Accept JSON values only, without ever invoking user objects or __dict__."""
     import math
     if type(value) is str:
-        if any(0xD800 <= ord(character) <= 0xDFFF for character in value):
+        # Python's per-scalar loop dominated persisted query pages at scale.
+        # The C regex engine makes the same check without allocating UTF-8.
+        if not value.isascii() and re.search(r"[\ud800-\udfff]", value):
             raise TypeError("JSON strings must contain valid Unicode scalars")
         return value
     if value is None or type(value) in (bool, int):

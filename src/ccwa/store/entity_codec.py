@@ -52,3 +52,8 @@ def protocol_summary(value):
         "response":{k:v for k,v in parsed["response"].items() if k != "candidates"},
         "parts":[{"kind":"tool_call", "payload":{"name":p.get("payload", {}).get("name")}}
                  for p in parts if p["kind"] == "tool_call"], "_search_excluded":dict(excluded)}
+
+
+def timeline_summary(value):
+    return {key: value[key] for key in ("membership", "turn", "client", "input_preview", "preview_basis", "classification")} | {
+        "changes": {"parameter_changes": value["changes"]["parameter_changes"]}}

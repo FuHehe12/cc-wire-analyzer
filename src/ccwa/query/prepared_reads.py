@@ -15,9 +15,12 @@ async def execute_prepared(read, operation, arguments, jobs, *, timeout=4):
     deadline = asyncio.get_running_loop().time()+timeout
     while asyncio.get_running_loop().time() < deadline:
         current = await asyncio.to_thread(jobs.get, job["job_id"])
-        if current["state"] in {"succeeded", "failed", "cancelled", "interrupted"}:
+        terminal = current["state"] in {"succeeded", "failed", "cancelled", "interrupted"}
+        if terminal or current.get("phase") == "project":
             cursor = parse_qs(urlsplit(link).query)["cursor"][0]
-            return await asyncio.to_thread(read, operation, {
+            candidate = await asyncio.to_thread(read, operation, {
                 "cursor": cursor, "_context": arguments.get("_context", {})})
+            if terminal or "job" not in candidate.get("data", {}):
+                return candidate
         await asyncio.sleep(.1)
     return result

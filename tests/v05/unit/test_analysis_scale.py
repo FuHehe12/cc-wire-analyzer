@@ -16,7 +16,7 @@ def test_10005_streamed_steps_and_5001_groups_paginate_from_disk(system, analysi
     context, *_ = analysis.context("stats.get", RANGE)
     base, predicate, parsed, root = analysis.reads.project(template, context)
     batch_sizes = []
-    def records(raw, frozen, *, limit, before_ingest_seq):
+    def records(raw, frozen, *, limit, before_ingest_seq, facts=None):
         top = min(10005, before_ingest_seq-1) if before_ingest_seq is not None else 10005
         result = [{"ingest_seq": number, "step_id": handle.step_id} for number in range(top, max(0, top-limit), -1)]
         batch_sizes.append(len(result))

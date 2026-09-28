@@ -118,7 +118,8 @@ class Catalog:
             raise AppError("not_found")
         return DayRef(key.source_id, row["day"]), row["ingest_seq"]
 
-    def list_locations(self, *, limit=100, before_ingest_seq=None, catalog_revision=None, resolved_days=None):
+    def list_locations(self, *, limit=100, before_ingest_seq=None, catalog_revision=None, resolved_days=None,
+                       client_session_id=None, membership_revision=None):
         revision = self.revision if catalog_revision is None else catalog_revision
         from ccwa.store.db import canonical
         day_filter = ""
@@ -127,6 +128,16 @@ class Catalog:
             day_filter = """ AND EXISTS(SELECT 1 FROM json_each(?) d WHERE json_extract(d.value,'$.source_id')=r.source_id
               AND json_extract(d.value,'$.day')=r.day)"""
             values.append(canonical(resolved_days))
+        if client_session_id is not None:
+            # Positive lookup still includes unpublished facts: missing parse
+            # cannot prove exclusion, and the query must report that gap.
+            day_filter += """ AND (EXISTS(SELECT 1 FROM session_members m JOIN client_session_members c
+                ON c.source_id=m.source_id AND c.exchange_id=m.exchange_id AND c.revision=m.valid_from_catalog_revision
+                WHERE m.source_id=r.source_id AND m.exchange_id=r.exchange_id AND c.client_session_id=?
+                AND m.valid_from_catalog_revision<=? AND (m.valid_to_catalog_revision IS NULL OR m.valid_to_catalog_revision>?))
+                OR NOT EXISTS(SELECT 1 FROM session_members m WHERE m.source_id=r.source_id AND m.exchange_id=r.exchange_id
+                AND m.valid_from_catalog_revision<=? AND (m.valid_to_catalog_revision IS NULL OR m.valid_to_catalog_revision>?)))"""
+            values.extend([client_session_id, *([membership_revision]*4)])
         values.append(limit)
         with opened(self.path, readonly=True) as connection:
             rows = connection.execute("""SELECT r.* FROM ingest_receipts r JOIN exchange_locations e

@@ -117,7 +117,7 @@ class ReadService:
         row = summary(record, normalized, annotation)
         if membership and "timeline" in context.get("capabilities", ()):
             from ccwa.query.timeline_projection import summary_membership
-            row = summary_membership(row, self.timeline.entity(record, context))
+            row = summary_membership(row, self.timeline.entity(record, context, compact=compact))
         predicate = dict(row, started_utc_us=record["started_utc_us"],
             tool_names=[part["payload"].get("name") for part in normalized["parts"]
                         if part["kind"] == "tool_call"] if normalized else [])

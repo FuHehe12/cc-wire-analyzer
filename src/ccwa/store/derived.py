@@ -38,6 +38,12 @@ CREATE TABLE IF NOT EXISTS session_members(session_id TEXT,source_id TEXT,exchan
  PRIMARY KEY(session_id,source_id,exchange_id,valid_from_catalog_revision));
 CREATE INDEX IF NOT EXISTS members_session_revision ON session_members(session_id,valid_from_catalog_revision,valid_to_catalog_revision);
 CREATE INDEX IF NOT EXISTS members_exchange ON session_members(source_id,exchange_id);
+CREATE TABLE IF NOT EXISTS client_session_lookup_meta(version INTEGER NOT NULL);
+INSERT INTO client_session_lookup_meta SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM client_session_lookup_meta);
+CREATE TABLE IF NOT EXISTS client_session_members(source_id TEXT,exchange_id TEXT,revision INTEGER,client_session_id TEXT,
+ PRIMARY KEY(source_id,exchange_id,revision));
+CREATE INDEX IF NOT EXISTS client_session_lookup ON client_session_members(client_session_id,revision,source_id,exchange_id);
+CREATE TABLE IF NOT EXISTS client_session_publications(revision INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS timeline_publications(publication_id TEXT PRIMARY KEY,catalog_revision INTEGER NOT NULL UNIQUE,
  source_id TEXT,generation_refs_json TEXT NOT NULL,member_digest TEXT NOT NULL,state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS query_snapshots(snapshot_id TEXT PRIMARY KEY,context_json TEXT NOT NULL,created_at INTEGER NOT NULL,
@@ -58,6 +64,9 @@ class DerivedStore:
     def start(self):
         with opened(self.catalog.path) as connection:
             schema_version(connection)
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE name='client_session_lookup_meta'").fetchone():
+                if connection.execute("SELECT version FROM client_session_lookup_meta").fetchone()[0] != 1:
+                    raise AppError("source_unavailable", details={"reason": "client_session_lookup_schema"})
             connection.executescript(PUBLICATION_SCHEMA)
         self.cache.start()
         return self
@@ -117,7 +126,8 @@ class DerivedStore:
                 raise bad_parameter("entities", "duplicate_or_invalid_entity")
             seen.add((kind, entity_id))
             payload, codec = entity_codec.encode(item["data"])
-            compact = canonical(entity_codec.protocol_summary(item["data"])) if kind == "protocol" else None
+            projection = {"protocol": entity_codec.protocol_summary, "timeline": entity_codec.timeline_summary}.get(kind)
+            compact = canonical(projection(item["data"])) if projection else None
             prepared.append((kind, entity_id, payload, codec, compact))
             payloads.append(item["data"])
         with opened(self._path(day)) as connection:

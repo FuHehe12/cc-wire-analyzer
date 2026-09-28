@@ -26,6 +26,11 @@ def freeze(store, scope, operation, ordering, resolved_days, *, session_id=None,
                 raise AppError("day_busy", details={"reason": "cache_eviction"})
         revision = connection.execute("SELECT revision FROM meta WHERE id=1").fetchone()[0]
         membership_revision = connection.execute("SELECT COALESCE(MAX(catalog_revision),0) FROM timeline_publications WHERE state='ready'").fetchone()[0]
+        # Old immutable publications lack this optional lookup. Fall back to
+        # projecting facts until all relevant current publications carry it.
+        lookup = bool(scope.get("client_session_id")) and all(connection.execute(
+            "SELECT 1 FROM client_session_publications WHERE revision=?", (row[0],)).fetchone()
+            for row in connection.execute("SELECT DISTINCT catalog_revision FROM generation_roots"))
         if session_id or exclude_session:
             if not timeline_ready(connection, {str(ref.source_id) for ref in references}):
                 raise AppError("capability_unavailable", details={"state": "building", "required_capabilities": ["timeline"]})
@@ -66,6 +71,8 @@ def freeze(store, scope, operation, ordering, resolved_days, *, session_id=None,
                    "capabilities": sorted(capabilities or ()), "member_predicate": {"session_id": session_id, "exclude_session": exclude_session},
                    "as_of": datetime.fromtimestamp(stamp/1_000_000, timezone.utc).isoformat().replace("+00:00", "Z"),
                    "expires_at": stamp+int(lifetime_seconds*1_000_000)}
+        if lookup and "timeline" in context["capabilities"]:
+            context["member_predicate"]["client_session_id"] = scope["client_session_id"]
         encoded = canonical(context)
         size = len(encoded.encode("utf-8"))
         if size > max_metadata_bytes or max_snapshots < 1:

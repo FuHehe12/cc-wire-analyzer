@@ -267,6 +267,11 @@ class ArtifactStore:
         with opened(self.path, readonly=True) as connection:
             return [dict(row) for row in connection.execute("SELECT * FROM job_parts WHERE job_id=? ORDER BY part_no", (job_id,))]
 
+    def get_job_part(self, job_id, part_no):
+        with opened(self.path, readonly=True) as connection:
+            row = connection.execute("SELECT * FROM job_parts WHERE job_id=? AND part_no=?", (job_id, part_no)).fetchone()
+            return dict(row) if row else None
+
     @property
     def annotation_revision(self):
         with opened(self.path, readonly=True) as connection:

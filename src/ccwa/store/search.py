@@ -1,6 +1,7 @@
 # feature_ids: TOOL-07, REC-04
 """Versioned content occurrences and SQLite FTS5 trigram candidate filtering."""
 import json
+from collections import OrderedDict
 
 from ccwa.core.errors import AppError
 from ccwa.store.db import opened, transaction
@@ -20,6 +21,7 @@ CREATE TABLE IF NOT EXISTS search_occurrences(generation_id TEXT NOT NULL,step_i
 class SearchIndex:
     def __init__(self, derived):
         self.derived = derived
+        self.plans = OrderedDict()
 
     def initialize(self, day):
         with opened(self.derived._path(day)) as connection:
@@ -62,12 +64,21 @@ class SearchIndex:
         generation, revision = generation_ref["generation_id"], generation_ref["cache_revision"]
         with self.derived._read_connection(day) as connection:
             trigrams = list(dict.fromkeys(term.casefold()[offset:offset+3] for term in needles for offset in range(max(0, len(term.casefold())-2))))
-            rarest, count = None, None
-            for trigram in trigrams:
-                expression = '"'+trigram.replace('"', '""')+'"'
-                amount = connection.execute("SELECT count(*) FROM search_fts JOIN search_documents ON document_id=search_fts.rowid WHERE search_fts MATCH ? AND generation_id=?", (expression, generation)).fetchone()[0]
-                if count is None or amount < count:
-                    rarest, count = expression, amount
+            key = (day, generation, revision, tuple(trigrams))
+            if key not in self.plans:
+                rarest, count = None, None
+                for trigram in trigrams:
+                    expression = '"'+trigram.replace('"', '""')+'"'
+                    amount = connection.execute("SELECT count(*) FROM search_fts JOIN search_documents ON document_id=search_fts.rowid WHERE search_fts MATCH ? AND generation_id=?", (expression, generation)).fetchone()[0]
+                    if count is None or amount < count:
+                        rarest, count = expression, amount
+                    if count == 0:
+                        break
+                self.plans[key] = rarest
+                if len(self.plans) > 8:
+                    self.plans.popitem(last=False)
+            self.plans.move_to_end(key)
+            rarest = self.plans[key]
             clauses, values = "", []
             if rarest is not None:
                 clauses = """AND content_hash IN (SELECT content_hash FROM search_fts
