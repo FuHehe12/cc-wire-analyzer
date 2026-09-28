@@ -26,6 +26,8 @@ ROWS = {
         "upstream_error": ("上游错误", "Upstream error", "上流エラー"),
         "network_error": ("网络错误", "Network error", "ネットワークエラー"),
         "pending": ("传输中", "In progress", "通信中"),
+        "cancelled": ("传输已取消", "Transfer cancelled", "通信をキャンセル"),
+        "interrupted": ("传输未完整结束", "Incomplete stream", "通信が未完了"),
         "unknown": ("证据不足", "Insufficient evidence", "証拠不足")},
     "protocol": {
         "messages": ("Messages 协议", "Messages protocol", "Messages プロトコル"),

@@ -215,6 +215,7 @@ def test_vocabulary_is_complete_trilingual_versioned_and_contains_no_recorded_te
     record(system, request=request("private synthetic string", model="private synthetic model"))
     first = checked(discovery, "vocabulary.get", {})
     terms = {term["key"]: term for term in first["data"]["terms"]}
+    assert {"status.cancelled", "status.interrupted"} <= set(terms)
     assert "request_kind.main" in terms and "content_kind.media" in terms and "metric.cache_read" in terms
     assert all(set(term["labels"]) == {"zh", "en", "ja"} and all(term["labels"].values()) for term in terms.values())
     assert "private synthetic" not in str(first)
