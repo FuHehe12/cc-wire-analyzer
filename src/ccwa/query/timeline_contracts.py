@@ -70,6 +70,8 @@ def register_timeline(registry, handler):
         "preview_basis": {"enum": ["new_input", "last_visible_user_text", "unavailable"]}})
     graph = object_schema({name: OBJECTS for name in ("lanes", "edges", "groups", "external_refs")} |
         {"nodes": {"type": "array", "items": node}, "coverage": OBJ})
+    relations = object_schema({"fields": {"const": "relations"}, "items": OBJECTS,
+        "recorded_only": {"const": True}, "total_items": COUNT})
     rows = [
         ("sessions.list", "/api/sessions", ("Q-03", "Q-17"),
             {"q": {"type": "string", "minLength": 1, "maxLength": 256}, "order": {"enum": ["recent", "recent_input"]}}, listing(session_schema()), 20),
@@ -77,7 +79,9 @@ def register_timeline(registry, handler):
             "turns": {"type": "array", "items": turn_schema()}, "unresolved_step_ids": TEXTS}), 50),
         ("sessions.turns", "/api/sessions/{id}/turns", ("Q-04",), {}, listing(turn_schema()), 50),
         ("sessions.timeline", "/api/sessions/{id}/timeline", ("Q-10",),
-            {"turn_id": {"type": "string", "minLength": 1, "maxLength": 512}}, graph, 50),
+            {"turn_id": {"type": "string", "minLength": 1, "maxLength": 512},
+             "fields": {"enum": ["graph", "relations"], "description": "Q-10: relations returns evidenced triggers, reported parents and unresolved subjects without graph nodes; default graph is paginated."}},
+            {"oneOf": [graph, relations]}, 50),
         ("tools.list", "/api/tool-calls", ("Q-06", "Q-07"), {"group_by": {"enum": ["tool", "none"]}},
             listing({"oneOf": [call_schema(), aggregate_schema()]}), 50),
         ("tools.get", "/api/tool-calls/{id}", ("Q-06",), {}, object_schema({"call": call_schema(),

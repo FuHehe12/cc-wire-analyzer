@@ -12,7 +12,7 @@ from ccwa.core.scope import PageRequest, parse_scope_page
 from ccwa.query.cursors import Cursors, canonical
 from ccwa.query.reads import ReadService, restored_scope
 from ccwa.query.filtering import matches, coverage
-from ccwa.query.timeline_projection import summary_membership, timing_table, changes_table, graph_page
+from ccwa.query.timeline_projection import summary_membership, timing_table, changes_table, graph_page, subagent_relations
 from ccwa.timeline.timing import difference
 from ccwa.timeline.types import TimePoint
 from ccwa.protocol.types import to_dict
@@ -56,6 +56,8 @@ class TimelineService:
         extras = {k: args.pop(k) for k in ("group_by", "fields", "q", "order", "turn_id") if k in args}
         if "turn_id" in extras and (operation != "sessions.timeline" or not isinstance(extras["turn_id"], str) or not extras["turn_id"]):
             raise AppError("bad_parameter", details={"field": "turn_id"})
+        if operation == "sessions.timeline" and extras.get("fields", "graph") not in {"graph", "relations"}:
+            raise AppError("bad_parameter", details={"field": "fields"})
         value = self.cursors.decode(args["cursor"], operation) if args.get("cursor") else None
         if value:
             context = self.derived.get_snapshot(value["s"])
@@ -73,6 +75,8 @@ class TimelineService:
                 raise AppError("bad_parameter", details={"field": "session"})
             args["session"] = path["id"]
         default = 20 if operation == "sessions.list" else 300 if extras.get("fields") in {"timing", "changes"} else 50
+        if extras.get("fields") == "relations":
+            args.setdefault("max_bytes", 16384)
         if extras.get("fields") in {"timing", "changes"}:
             args.setdefault("max_bytes", 32768)
         if args.get("snapshot_id"):
@@ -159,6 +163,8 @@ class TimelineService:
                         entry["timeline"] = {key: item[key] for key in
                             ("turn", "turn_ordinal", "input_preview", "preview_basis")}
                         entry["timeline"]["calls"] = [{"tool_call_id": c["tool_call_id"]} for c in item["calls"]]
+                    elif operation == "sessions.timeline" and (extras or {}).get("fields") == "relations":
+                        entry["timeline"] = {key: item[key] for key in ("step_id", "edges", "classification", "membership")}
                     elif operation == "steps.list" and (extras or {}).get("fields") == "changes":
                         entry["timeline"] = {"changes": item["changes"]}
                     elif operation == "steps.list" and (extras or {}).get("fields") == "timing":
@@ -223,6 +229,10 @@ class TimelineService:
         elif operation == "sessions.timeline":
             if not entries:
                 raise AppError("not_found")
+            if extras.get("fields") == "relations":
+                items = subagent_relations(entries)
+                return items, lambda selected: {"fields": "relations", "items": selected,
+                    "recorded_only": True, "total_items": len(items)}
             items = [e["timeline"] | {"node": e["timeline"]["node"] | {
                 "ingest_seq": e["row"]["ingest_seq"],
                 "input_preview": e["timeline"].get("input_preview"),

@@ -22,6 +22,8 @@ def assert_question_budgets(system):
                  ("Q-07", "tools.list", {"client_session_id": "scale-loop", "group_by": "tool"}, 8192),
                  ("Q-08", "steps.list", {"client_session_id": "scale-loop", "fields": "timing"}, 32768),
                  ("Q-09", "steps.list", {"client_session_id": "scale-loop", "fields": "changes"}, 32768)]
+        session = system[3].read("sessions.list", scope | {"client_session_id":"scale-loop"})["data"]["items"][0]["session_id"]
+        cases.append(("Q-10", "sessions.timeline", {"_context":{"path":{"id":session}},"fields":"relations"},16384))
         failures = []
         for question, operation, params, budget in cases:
             service = analysis if operation in ("search.list", "errors.list") else reads
@@ -35,6 +37,8 @@ def assert_question_budgets(system):
                 failures.append(row)
             else:
                 assert page["coverage"]["complete"]
+                if question == "Q-10":
+                    assert page["data"]["items"] == [] and not page["next"]["page"]
                 if question == "Q-03":
                     assert len(page["data"]["items"]) == 20
                 if question == "Q-17":

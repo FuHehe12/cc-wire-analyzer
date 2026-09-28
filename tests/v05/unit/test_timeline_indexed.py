@@ -38,7 +38,8 @@ def compare(tmp_path, steps):
             assert actual["node"] == next(to_dict(n) for n in expected.graph["nodes"] if n["step_id"] == sid)
             assert {r["relation_id"] for r in actual["edges"]} == {
                 r.relation_id for r in expected.relations if
-                {r.from_ref.id, r.to_ref.id} & {sid, actual["membership"]["session_id"], actual["membership"]["actor_id"]}}
+                {r.from_ref.id, r.to_ref.id} & {sid, actual["membership"]["session_id"], actual["membership"]["actor_id"],
+                    *[c.tool_call_id for c in expected.pairing.calls if c.step_id == sid]}}
             assert actual["calls"] == [to_dict(c) for c in expected.pairing.calls if c.step_id == sid]
             assert sorted(actual["results"], key=lambda r:r["occurrence_id"]) == sorted(
                 [to_dict(r) for r in expected.pairing.results if r.step_id == sid], key=lambda r:r["occurrence_id"])

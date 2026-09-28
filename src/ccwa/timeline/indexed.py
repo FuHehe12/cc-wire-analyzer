@@ -69,7 +69,7 @@ def projection(work, step):
             stats["uncertain"] += work.get("members", rid).confidence != "reported"
         groups.append({"group_id": identity("retry", list(retry.step_ids)), "type": "retry", "step_ids": [sid], "summary": stats})
     edges = {}
-    for target in {sid, member.session_id, member.actor_id}:
+    for target in {sid, member.session_id, member.actor_id, *work.linked("step_calls", sid)}:
         if target:
             for edge in work.linked("edges", target):
                 edges[edge["relation_id"]] = edge

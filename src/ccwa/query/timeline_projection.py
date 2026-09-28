@@ -137,7 +137,7 @@ def graph_page(items, selected, *, total):
                 groups[key] = group | {"step_ids": []}
             groups[key]["step_ids"].append(item["step_id"])
     allowed = {item["step_id"]: item for item in items}
-    groups = {key: group | {"step_ids": [sid for sid in group["step_ids"] if sid in allowed],
+    groups = {key: group | {"step_ids": [sid for sid in group["step_ids"] if sid in visible],
         "summary": {"step_count": sum(sid in allowed for sid in group["step_ids"]),
             "errors": sum(allowed[sid]["node"]["status"] in {"upstream_error", "network_error"} for sid in group["step_ids"] if sid in allowed),
             "uncertain": sum(allowed[sid]["membership"]["confidence"] != "reported" for sid in group["step_ids"] if sid in allowed)}}
@@ -145,3 +145,32 @@ def graph_page(items, selected, *, total):
     return {"lanes": list(lanes.values()), "nodes": [item["node"] for item in selected],
         "edges": list(edges.values()), "groups": list(groups.values()), "external_refs": list(external.values()),
         "coverage": {"total_steps": total, "shown_steps": len(selected)}}
+
+
+RELATION_TYPES = frozenset({"trigger", "parent_session", "parent_executor"})
+
+
+def subagent_relations(entries):
+    """Reported parents are not tool triggers; absent evidence stays unresolved."""
+    edges = {edge["relation_id"]: edge for entry in entries for edge in entry["timeline"]["edges"]
+             if edge["type"] in RELATION_TYPES}
+    triggers = {edge["to_ref"]["id"] for edge in edges.values()
+                if edge["type"] == "trigger" and edge["state"] == "accepted"}
+    subjects = {}
+    for entry in entries:
+        item = entry["timeline"]
+        if item["classification"]["kind"] == "subagent":
+            member = item["membership"]
+            kind, value = ("executor", member["actor_id"]) if member["actor_id"] else ("session", member["session_id"])
+            if value:
+                subjects[(kind, value)] = {"type": kind, "id": value}
+            else:
+                subjects[("step", item["step_id"])] = {"type": "step", "id": item["step_id"]}
+    for edge in edges.values():
+        if edge["type"] != "trigger":
+            target = edge["to_ref"]
+            subjects[(target["type"], target["id"])] = target
+    rows = [{"kind": "relation", "relation": edge} for edge in edges.values()]
+    rows.extend({"kind": "unresolved", "object_ref": value, "reason": "trigger_not_recorded"}
+                for (_, key), value in subjects.items() if key not in triggers)
+    return rows
