@@ -104,3 +104,18 @@ test('formal workspace renders every language without interpreting recorded mark
     }
   }
 });
+
+test('expired panorama has a fresh query action and does not pretend parsing found no parts',()=>{
+  const selected={id:'st_synthetic',source_id:'source'};
+  for(const language of ['zh','en','ja']){
+    const detail={ref:selected,status:'error',outlineStatus:'error',error:{code:'cursor_expired'}};
+    const state={full:true,view:'requests',language,appearance:'light',scale:100,authorized:false,
+      selected,contracts:createContracts(guide()),cache:createCache(),filters:{source:'local'},
+      list:{pages:[]},sessions:{pages:[]},readers:{request:detail,response:detail},
+      controllers:{request:{loadedText:()=>''},response:{loadedText:()=>''}}};
+    const html=renderWorkspace(state);
+    assert.ok(html.includes('data-action="refresh"'),`${language}: expired panorama must be recoverable`);
+    assert.ok(html.includes(ui('refresh',language)));
+    assert.ok(!html.includes(ui('no_parts',language)),'A failed request is not an empty parsed response');
+  }
+});
