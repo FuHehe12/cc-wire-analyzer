@@ -14,6 +14,63 @@ from ccwa.app.update_journal import InstallJournal, install_status
 from ccwa.core.errors import AppError
 
 
+@pytest.mark.parametrize("failure_at", [1, 2])
+def test_production_replace_failure_preserves_old_and_removes_stage(install_fixture, monkeypatch, failure_at):
+    import os
+    config, journal, old, _ = install_fixture
+    real_replace = os.replace
+    calls = 0
+    def replace(source, target):
+        nonlocal calls
+        calls += 1
+        if calls == failure_at:
+            raise PermissionError("synthetic sharing violation")
+        return real_replace(source, target)
+    monkeypatch.setattr("ccwa.app.update_install.os.replace", replace)
+    with pytest.raises(PermissionError):
+        install_plan(config.home, journal.ticket, "previous-boot", executable=journal.target, frozen=True, journal=journal)
+    assert journal.target.read_bytes() == old
+    assert not journal.sibling("new").exists()
+
+
+def test_macos_failed_stage_is_cleaned_and_failed_bundle_is_not_launchable(install_fixture, tmp_path, monkeypatch):
+    import shutil
+    from ccwa.app.update_install import _stage
+    _, journal, old, _ = install_fixture
+    bundle = tmp_path / "Application.app"
+    target = bundle / "Contents/MacOS/application"
+    target.parent.mkdir(parents=True); target.write_bytes(old)
+    journal.target = target
+    journal.plan.update(platform="darwin", target=str(target))
+    def run(command, **kwargs):
+        if command[0] == "/usr/bin/codesign":
+            if Path(command[-1]) == journal.sibling("new"):
+                raise OSError("synthetic final staged signature failure")
+        elif command[0] == "/usr/bin/ditto" and "-x" in command:
+            extracted = Path(command[-1]) / "Incoming.app/Contents/MacOS/application"
+            extracted.parent.mkdir(parents=True); extracted.write_bytes(b"new")
+        elif command[0] == "/usr/bin/ditto":
+            shutil.copytree(command[1], command[2])
+        else:
+            raise AssertionError(command)
+    monkeypatch.setattr("ccwa.app.update_install.subprocess.run", run)
+    with pytest.raises(OSError):
+        _stage(journal, journal.root / "unused-fixture-archive")
+    assert not journal.sibling("new").exists()
+    assert not (journal.root / ("unpack-" + journal.ticket)).exists()
+    assert journal.target.read_bytes() == old
+    assert journal.sibling("failed").suffix != ".app"
+
+
+def test_recovery_before_rename_removes_abandoned_stage(install_fixture):
+    _, journal, old, new = install_fixture
+    journal.sibling("new").write_bytes(new)
+    journal.mark("staging")
+    recover_files(journal)
+    assert journal.target.read_bytes() == old
+    assert not journal.sibling("new").exists()
+
+
 @pytest.fixture
 def install_fixture(tmp_path, monkeypatch):
     monkeypatch.setattr(update_journal, "write_json", lambda path, data, sid: path.write_text(json.dumps(data)))

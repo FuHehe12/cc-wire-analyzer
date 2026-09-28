@@ -111,7 +111,7 @@ class InstallJournal:
         if kind not in {"new", "old", "failed"}:
             raise ValueError("Invalid install sibling")
         current = self.current
-        suffix = ".app" if current.suffix == ".app" else ""
+        suffix = ".quarantined" if kind == "failed" and current.suffix == ".app" else ".app" if current.suffix == ".app" else ""
         return current.with_name(current.name+".ccwa-"+kind+"-"+self.ticket+suffix)
 
     def binary(self, path):

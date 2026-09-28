@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from ccwa.app.files import read_json
 from ccwa.app.updates import file_digest
@@ -18,72 +18,11 @@ from ccwa.core.errors import AppError
 class Replacement:
     current: Path
     backup: Path
-    journal: InstallJournal | None = None
+    journal: InstallJournal
 
     def rollback(self):
-        if self.journal is not None:
-            return recover_files(self.journal)
-        failed = self.current.with_name(self.current.name+".ccwa-failed-"+str(uuid4()))
-        if self.current.exists():
-            os.rename(self.current, failed)
-        try:
-            os.rename(self.backup, self.current)
-        except BaseException:
-            if failed.exists() and not self.current.exists():
-                os.rename(failed, self.current)
-            raise
+        return recover_files(self.journal)
 
-
-def replace_file(source, current, expected, *, replace=os.replace):
-    """Only source/current are caller-selected native paths; HTTP never supplies them."""
-    source, current = Path(source), Path(current)
-    if source.is_symlink() or current.is_symlink() or file_digest(source) != expected:
-        raise AppError("integrity_failed", details={"reason": "update_file_changed"})
-    identity = str(uuid4())
-    staging = current.with_name(current.name+".ccwa-new-"+identity)
-    backup = current.with_name(current.name+".ccwa-old-"+identity)
-    try:
-        with source.open("rb") as incoming, staging.open("xb") as outgoing:
-            shutil.copyfileobj(incoming, outgoing, 1024*1024)
-            outgoing.flush()
-            os.fsync(outgoing.fileno())
-        if file_digest(staging) != expected:
-            raise AppError("integrity_failed")
-        replace(current, backup)
-        try:
-            replace(staging, current)
-        except BaseException:
-            replace(backup, current)
-            raise
-        return Replacement(current, backup)
-    finally:
-        staging.unlink(missing_ok=True)
-
-
-def replace_bundle(archive, executable):
-    current = executable.parent.parent.parent
-    if current.suffix != ".app" or executable.parent.name != "MacOS" or executable.parent.parent.name != "Contents":
-        raise AppError("capability_unavailable", details={"reason": "application_bundle_required"})
-    if "/AppTranslocation/" in str(current):
-        raise AppError("capability_unavailable", details={"reason": "move_app_to_applications"})
-    staging = current.with_name(".ccwa-update-"+str(uuid4()))
-    staging.mkdir()
-    try:
-        subprocess.run(["/usr/bin/ditto", "-x", "-k", str(archive), str(staging)], check=True, capture_output=True, timeout=120)
-        candidates = list(staging.glob("*.app"))
-        if len(candidates) != 1 or not (candidates[0]/"Contents"/"MacOS"/executable.name).is_file():
-            raise AppError("integrity_failed", details={"reason": "update_bundle_layout"})
-        subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(candidates[0])], check=True, capture_output=True, timeout=60)
-        backup = current.with_name(current.stem+".ccwa-old-"+str(uuid4())+".app")
-        os.rename(current, backup)
-        try:
-            os.rename(candidates[0], current)
-        except BaseException:
-            os.rename(backup, current)
-            raise
-        return Replacement(current, backup)
-    finally:
-        shutil.rmtree(staging)
 
 
 def _digest(path):
@@ -122,6 +61,7 @@ def recover_files(journal, *, fault=lambda phase: None):
     current_hash = _digest(journal.binary(current))
     if current_hash == old_hash:
         _verify_bundle(journal, current)
+        _remove_stage(journal.sibling("new"))
         journal.mark("restarting_old")
         return
     if _digest(journal.binary(backup)) != old_hash:
@@ -140,6 +80,7 @@ def recover_files(journal, *, fault=lambda phase: None):
     journal.mark("restoring_old")
     os.replace(backup, current)
     fault("old_restored")
+    _remove_stage(journal.sibling("new"))
     journal.mark("restarting_old")
 
 
@@ -147,6 +88,14 @@ def _stage(journal, source):
     stage = _owned(journal.sibling("new"))
     journal.mark("staging")
     _remove_stage(stage)
+    try:
+        return _stage_contents(journal, source, stage)
+    except BaseException:
+        _remove_stage(stage)
+        raise
+
+
+def _stage_contents(journal, source, stage):
     if journal.plan["platform"] == "win32":
         with source.open("rb") as incoming, stage.open("xb") as outgoing:
             shutil.copyfileobj(incoming, outgoing, 1024*1024)
@@ -211,4 +160,6 @@ def install_plan(home, ticket, boot_id, *, executable=None, platform=sys.platfor
     except Exception:
         recover_files(journal)
         raise
+    finally:
+        _remove_stage(stage)
     return replacement, plan

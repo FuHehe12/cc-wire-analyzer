@@ -11,7 +11,7 @@ import pytest
 
 from ccwa.app import updates
 from ccwa.app.update_source import ReleaseSource, LATEST_API, REPOSITORY, allowed
-from ccwa.app.update_install import install_plan, replace_file
+from ccwa.app.update_install import install_plan
 from ccwa.core.errors import AppError
 from ccwa.query.jobs import JobManager
 from ccwa.store.artifacts import ArtifactStore
@@ -126,24 +126,6 @@ def test_real_jobs_download_persist_rehash_and_native_target_cas(tmp_path, monke
         assert not restored.status()["can_apply"]
     finally:
         manager.close()
-
-
-@pytest.mark.parametrize("failure_at", [1, 2])
-def test_replace_failure_keeps_old_executable_and_cleans_stage(tmp_path, failure_at):
-    old, new = tmp_path/"current.exe", tmp_path/"download"
-    old.write_bytes(b"old")
-    new.write_bytes(b"new")
-    calls = 0
-    def replace(first, second):
-        nonlocal calls
-        calls += 1
-        if calls == failure_at:
-            raise PermissionError("synthetic sharing violation")
-        os.replace(first, second)
-    with pytest.raises(PermissionError):
-        replace_file(new, old, hashlib.sha256(b"new").hexdigest(), replace=replace)
-    assert old.read_bytes() == b"old"
-    assert not list(tmp_path.glob("*.ccwa-new-*"))
 
 
 def test_restart_with_invalid_manifest_does_not_break_application(tmp_path):
