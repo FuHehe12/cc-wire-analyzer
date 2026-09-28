@@ -9,6 +9,7 @@ from uuid import uuid4
 from ccwa.core.errors import AppError, bad_parameter
 from ccwa.core.ids import DayRef
 from ccwa.store.db import opened, transaction, canonical
+from ccwa.store.day_versions import versions
 
 
 class Retention:
@@ -37,6 +38,11 @@ class Retention:
                   "catalog_revision": self.catalog.revision, "count": len(refs), "bytes": sum(item["bytes"] for item in items),
                   "expires_at": self.bundles.clock_us()+60*1_000_000}
         with opened(self.catalog.path) as connection, transaction(connection):
+            report["revisions"] = versions(self.catalog, connection, refs)
+            for item in report["object_ids"]:
+                source = connection.execute("SELECT display_name FROM sources WHERE source_id=?", (item["source_id"],)).fetchone()
+                item["source_name"] = source[0] if source else item["source_id"]
+                item["storage_class"] = report["revisions"][item["source_id"]+":"+item["day"]]["storage_class"]
             connection.execute("INSERT INTO delete_previews VALUES(?,?,?,NULL)", (token, canonical(report), report["expires_at"]))
         return report
 
@@ -49,7 +55,8 @@ class Retention:
             raise AppError("revision_conflict", details={"reason": "delete_preview_expired_or_used"})
         report = json.loads(row["payload_json"])
         return Maintenance(self.bundles).delete([DayRef(item["source_id"], item["day"]) for item in report["object_ids"]],
-            expected_catalog_revision=report["catalog_revision"], reservation=reservation, job_id=job_id, preview_token=token, automatic=automatic)
+            expected_catalog_revision=report["catalog_revision"], expected_day_versions=report.get("revisions"),
+            reservation=reservation, job_id=job_id, preview_token=token, automatic=automatic)
 
     def expired_days(self, today, *, keep_days=30):
         if keep_days is None:

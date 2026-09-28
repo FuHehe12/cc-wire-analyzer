@@ -9,6 +9,16 @@ import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
 import {deferred} from './support.mjs';
 const token='11111111-1111-4111-8111-111111111111';
 const preview=()=>({preview_token:token,object_ids:['original'],count:1,bytes:42,expires_at:1000000,can_commit:true,validation:{state:'verified'},conflicts:[]});
+
+test('delete preview shows frozen source name and origin, safely in every language',()=>{
+  const data={...preview(),kind:'delete',domain:'storage',object_ids:[{source_id:token,day:'2026-09-28',source_name:'Lab <img>',storage_class:'imported'}]};
+  for(const language of ['zh','en','ja']){
+    const html=renderTransfers({language,management:{preview:data}},key=>ui(key,language));
+    assert.ok(html.includes('Lab &lt;img&gt;'));
+    assert.ok(!html.includes('source_id'));
+    assert.ok(html.includes('2026-09-28'));
+  }
+});
 test('pending picker cancellation is immediate, retry is independent, late destination is never opened for writing',async()=>{
   const choices=[deferred(),deferred()];let picked=0,created=0,reads=0;
   const host={showSaveFilePicker:()=>choices[picked++].promise};

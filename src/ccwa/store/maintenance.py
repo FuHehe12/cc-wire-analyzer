@@ -13,6 +13,7 @@ from ccwa.core.errors import AppError
 from ccwa.core.ids import DayRef, parse_uuid
 from ccwa.store.bundle import _read_json, file_hash, safe_child
 from ccwa.store.db import opened, transaction, canonical, now_us, backup
+from ccwa.store.day_versions import versions
 
 
 def move_directory(source, target):
@@ -95,7 +96,7 @@ class Maintenance:
             artifacts.update_job(job_id, state="running", phase="prepared", cancellable=False)
         return reservation, job_id
 
-    def delete(self, days, *, expected_catalog_revision, reservation=None, job_id=None, preview_token=None, automatic=False):
+    def delete(self, days, *, expected_catalog_revision, reservation=None, job_id=None, preview_token=None, automatic=False, expected_day_versions=None):
         refs = sorted(set(days), key=lambda ref: (str(ref.source_id), ref.day))
         if not refs:
             raise AppError("bad_parameter", details={"field": "days"})
@@ -110,7 +111,8 @@ class Maintenance:
                               f".tombstones/{intent_id}/{index}", file_hash(source/"raw.sqlite")))
             with opened(self.catalog.path) as connection, transaction(connection):
                 revision = connection.execute("SELECT revision FROM meta WHERE id=1").fetchone()[0]
-                if revision != expected_catalog_revision:
+                if ((expected_day_versions is None and revision != expected_catalog_revision) or
+                        (expected_day_versions is not None and versions(self.catalog, connection, refs) != expected_day_versions)):
                     raise AppError("revision_conflict")
                 if automatic and connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='query_snapshots'").fetchone():
                     wanted = {(str(ref.source_id), ref.day.isoformat()) for ref in refs}

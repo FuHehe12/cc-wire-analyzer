@@ -1,6 +1,7 @@
 # feature_ids: REC-07, REC-08, APP-02, NFR-07
 """Freeze the catalog directory; filesystem sizes are explicit observations."""
 from ccwa.store.db import opened
+from ccwa.store.storage_usage import usage
 
 
 def inventory(catalog, pages, options):
@@ -24,4 +25,5 @@ def inventory(catalog, pages, options):
                 yield {"source_id": source, "day": day, "storage_class": row["storage_class"],
                     "state": row["state"], "raw_schema": row["raw_schema"], "steps": row["steps"],
                     "bytes": size if available else None, "available": available}
-        return pages.create({"options": options, "catalog_revision": revision, "sources": sources}, rows())
+        return pages.create({"options": options, "catalog_revision": revision, "sources": sources,
+                             "usage": usage(catalog.root)}, rows())

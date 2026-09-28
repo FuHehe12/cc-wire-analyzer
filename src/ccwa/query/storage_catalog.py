@@ -60,7 +60,7 @@ class StorageCatalog:
             next_link = "/api/ui/storage/catalog?"+urlencode({"cursor": token})
         stats = coverage([]) | {"selected": value["row_count"], "scanned": value["row_count"]}
         return {"data": {"sources": meta["sources"], "days": rows, "catalog_revision": meta["catalog_revision"],
-                "size_basis": "observed_raw_database_and_sidecars"},
+                "size_basis": "observed_file_lengths_shared_artifacts_database", "usage": meta["usage"]},
             "snapshot_id": value["snapshot_id"], "as_of": datetime.fromtimestamp(value["created_at"]/1e6, timezone.utc).isoformat(),
             "coverage": stats, "truncated": next_offset is not None, "next": {"page": next_link, "parts": []}}
 
@@ -71,10 +71,12 @@ def register_storage_catalog(registry, handler):
     day = object_schema({"source_id": {"type": "string", "format": "uuid"}, "day": {"type": "string", "format": "date"},
         "storage_class": text, "state": text, "raw_schema": count, "steps": count,
         "bytes": {"type": ["integer", "null"], "minimum": 0}, "available": {"type": "boolean"}})
+    usage = object_schema({**{key: count for key in ("captures_bytes", "derived_bytes", "snapshots_and_jobs_bytes",
+        "logs_bytes", "other_bytes", "total_bytes", "unavailable_entries")}, "complete": {"type": "boolean"}})
     registry.register(OperationSpec("ui.storage.catalog", "GET", "/api/ui/storage/catalog",
         "Browse actual source/day storage entries. Frozen membership; file sizes are observations, not deletion promises.",
         ("REC-07", "REC-08", "APP-02"), (), object_schema({"cursor": text,
             "limit": {"type": "integer", "minimum": 1, "maximum": 500},
             "max_bytes": {"type": "integer", "minimum": 1024, "maximum": 1048576}}, []),
         page_schema(object_schema({"sources": {"type": "array", "items": source}, "days": {"type": "array", "items": day},
-            "catalog_revision": count, "size_basis": text})), audience="ui", capability="ui", formats=("json",)), handler)
+            "catalog_revision": count, "size_basis": text, "usage": usage})), audience="ui", capability="ui", formats=("json",)), handler)

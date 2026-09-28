@@ -25,3 +25,18 @@ def test_directory_real_storage_and_frozen_cursor(system):
     frozen = service.read({"cursor": parse_qs(urlsplit(link).query)["cursor"][0]})
     assert frozen["data"]["days"][0]["steps"] == 1
     assert service.read({})["data"]["days"][0]["steps"] == 2
+
+
+def test_directory_includes_shared_snapshot_database_logs_and_total(system):
+    raw, artifacts, *_ = system
+    record(raw)
+    log = raw.catalog.root/"logs"/"service.log"
+    log.parent.mkdir()
+    log.write_bytes(b"synthetic\n")
+    service = StorageCatalog(raw.catalog, artifacts).start()
+    sizes = service.read({})["data"]["usage"]
+    assert sizes["captures_bytes"] > 0
+    assert sizes["snapshots_and_jobs_bytes"] >= artifacts.path.stat().st_size
+    assert sizes["logs_bytes"] == 10
+    assert sizes["total_bytes"] == sum(sizes[key] for key in ("captures_bytes", "derived_bytes", "snapshots_and_jobs_bytes", "logs_bytes", "other_bytes"))
+    assert sizes["complete"]
