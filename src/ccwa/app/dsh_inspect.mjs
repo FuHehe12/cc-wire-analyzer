@@ -37,7 +37,21 @@ try {
     settings = yaml.load(source, {schema: yaml.JSON_SCHEMA}) ?? {};
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw Error();
-  process.stdout.write(JSON.stringify({config: {entries: rows, settings, profile}, environment: process.env}));
+  const names = new Set(Object.keys(settings['llm-pi-ai']?.providers ?? {}));
+  for (const row of rows) if (row.name === '@deepseek-ai/dsh-llm-pi-ai' && row.disabled !== true)
+    for (const name of Object.keys(row.config?.providers ?? {})) names.add(name);
+  const pi_catalog = {};
+  if (names.size) {
+    // pi-ai 0.85.1 exports this entry for ESM import only, not require.resolve.
+    // The containing dependency and version were verified before this helper.
+    const catalog = await import(pathToFileURL(join(dirname(anchor), 'node_modules/@earendil-works/pi-ai/dist/providers/all.js')).href);
+    const providers = new Map(catalog.builtinProviders().map(provider => [provider.id, provider]));
+    for (const name of names) if (providers.has(name)) pi_catalog[name] = {
+      baseURL: providers.get(name).baseUrl,
+      models: catalog.getBuiltinModels(name).map(model => ({id: model.id, api: model.api, baseURL: model.baseUrl}))
+    };
+  }
+  process.stdout.write(JSON.stringify({config: {entries: rows, settings, profile, pi_catalog}, environment: process.env}));
 } catch {
   // Never print config, secrets, package error text, or user paths.
   process.stderr.write('client_config_invalid\n');

@@ -4,6 +4,7 @@ import re
 
 from ccwa.core.errors import AppError
 from ccwa.launch.adapters.common import Target, Overlay, mapping, text, arguments, encoded, merge, check_route_keys
+from ccwa.launch.adapters.pi_defaults import resolve_defaults
 
 PLUGINS = {"@deepseek-ai/dsh-llm-deepseek": "llm-deepseek", "@deepseek-ai/dsh-llm-pi-ai": "llm-pi-ai",
            "@deepseek-ai/dsh-web-search-deepseek": "web-search-deepseek"}
@@ -32,6 +33,7 @@ def inspect(config, environment):
             continue
         effective = merge(row.get("config", {}), settings.get(namespace, {}))
         if namespace == "llm-pi-ai":
+            effective = resolve_defaults(effective, mapping(value.get("pi_catalog", {})))
             for provider, route in mapping(effective.get("providers", {})).items():
                 route = mapping(route)
                 if route.get("api") not in PROTOCOLS:
@@ -66,6 +68,7 @@ def build(config, environment, routes, argv, directory, profile_id=None):
             continue
         effective = merge(row.get("config", {}), settings.get(namespace, {}))
         if namespace == "llm-pi-ai":
+            effective = resolve_defaults(effective, mapping(value.get("pi_catalog", {})))
             for provider, route in effective.get("providers", {}).items():
                 route["baseURL"] = routes[f"{row['id']}:{provider}"]
         else:

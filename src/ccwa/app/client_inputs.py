@@ -78,6 +78,8 @@ class ClientInputs:
             if environment.get("OPENCODE_CONFIG_CONTENT"):
                 config = merge(config, document(environment["OPENCODE_CONFIG_CONTENT"].encode())[1])
             config = environment_refs(config, environment)
+            from ccwa.app.opencode_defaults import resolve_defaults
+            config = resolve_defaults(config, self.discovery)
         else:
             config, environment, dependencies = self.dsh(installed, cwd, spec, environment)
         binary_states = [(str(Path(name).resolve()), Path(name).stat().st_size, Path(name).stat().st_mtime_ns)
