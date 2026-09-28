@@ -144,7 +144,7 @@ def test_registered_launch_observation_and_exit_only_stop_its_own_recording(setu
             "_context": {"owner": "same-owner"}})
         assert record["state"] == "running_unobserved" and len(recording.active()) == 2
         assert spawned[0][1]["shell"] is False and spawned[0][1]["env"] == env
-        clients.observe(record["line_ids"][0])
+        clients.observe(record["line_ids"][0], user_agent="claude-cli/2.1.280", path="/v1/messages")
         assert clients.planner.plans[prepared["plan_id"]].state == "running_observed"
         await clients.maintain()
         assert clients.planner.plans[prepared["plan_id"]].state == "exited"

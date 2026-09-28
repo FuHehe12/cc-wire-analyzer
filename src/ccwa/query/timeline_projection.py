@@ -1,6 +1,6 @@
 # feature_ids: SEQ-01, SEQ-04, SEQ-05, TOOL-01
 """Adapters and small projections; no inference from ingestion adjacency."""
-import re
+from ccwa.core.client_identity import wire_client
 from ccwa.protocol.types import ContentRef, to_dict
 from ccwa.timeline.content import parameters, system_texts, read_text, parts_in
 from ccwa.timeline.types import Step, TimePoint, identity
@@ -19,12 +19,9 @@ def step_from_record(record, parsed):
     agents = [s.get("value", "") for s in parsed.client_signals if s.get("name") == "user-agent"]
     client, version = record.get("client_hint") or "unknown", None
     for agent in agents:
-        for name, pattern in (("claude_code", r"^claude-cli/([^\s]+)"),
-                              ("opencode", r"^opencode/(?:latest/)?([^\s/]+)(?:/cli)?(?:\s|$)"),
-                              ("dsh", r"^(?:dsh|deepseek-harness)/([^\s]+)")):
-            match = re.match(pattern, agent, re.I)
-            if match and client in ("unknown", name, "claude" if name == "claude_code" else name):
-                client, version = name, match[1]
+        name, observed_version = wire_client(agent)
+        if observed_version and client in ("unknown", name, "claude" if name == "claude_code" else name):
+            client, version = name, observed_version
     arrivals = tuple((a["arrival_seq"], TimePoint(run, a["observed_mono_ns"]))
                      for a in record.get("arrivals", ()) if a["direction"] == "response")
     return Step(parsed, client, version, None,

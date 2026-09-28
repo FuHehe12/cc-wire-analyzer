@@ -98,7 +98,7 @@ def test_start_preserves_environment_routes_and_global_configuration(factory, cl
     assert options["shell"] is False and options["env"]["HOME"] == selected["value"].environment["HOME"]
     assert seen["begin"][0][1] == "ui-owner"
     assert planner.observe("unknown") is None
-    assert planner.observe(record["line_ids"][0])["state"] == "running_observed"
+    assert planner.observe(record["line_ids"][0], user_agent={"claude":"claude-cli/2.1.280", "opencode":"opencode/2.0.15", "dsh":"dsh/0.1.5-rc.1"}[client], path="/v1/messages" if client=="claude" else "/v1/responses" if client=="opencode" else "/v1/chat/completions")["state"] == "running_observed"
     assert json.dumps(configs(client), sort_keys=True) == original
     assert all(line.origin_kind == "launch" for line in routes.lines.values())
     assert run(planner.poll(preview["plan_id"]))["state"] == "exited"
@@ -157,6 +157,45 @@ def test_unverified_version_and_platform_fail_before_any_route_or_write(factory,
     with error_code("client_version_unverified"):
         run(planner.prepare(spec))
     assert not routes.lines and not seen["spawn"]
+
+
+def test_unverified_version_can_be_explicitly_acknowledged_without_relaxing_config_guard(factory):
+    make, selected, seen, routes, _ = factory
+    planner, spec = make()
+    selected["value"] = replace(selected["value"], version="9.9.9")
+    preview = run(planner.prepare(spec | {"allow_unverified": True}))
+    assert "client_version_unverified" in preview["warnings"]
+    assert not routes.lines and not seen["spawn"]
+    selected["value"] = replace(selected["value"], config_revision="changed")
+    with error_code("config_changed"):
+        run(planner.start(preview["plan_id"], "owner"))
+    fresh = run(planner.prepare(spec | {"allow_unverified": True}))
+    assert run(planner.start(fresh["plan_id"], "owner"))["state"] == "running_unobserved"
+
+
+def test_unobserved_launch_times_out_honestly_and_late_traffic_can_still_verify(factory):
+    make, _, _, routes, now = factory
+    planner, spec = make(poll_process=lambda handle: {"pid": handle.pid, "process_started_at": handle.process_started_at, "exited": False, "reliable": True})
+    preview = run(planner.prepare(spec))
+    record = run(planner.start(preview["plan_id"], "owner"))
+    now[0] += 121
+    assert run(planner.poll(preview["plan_id"]))["state"] == "running_no_traffic"
+    assert all(line.state == "active" for line in routes.lines.values())
+    assert planner.observe(record["line_ids"][0], user_agent="claude-cli/2.1.280", path="/v1/messages")["state"] == "running_observed"
+
+
+def test_traffic_identity_and_protocol_mismatches_are_not_claimed_as_verified(factory):
+    make, _, _, _, _ = factory
+    planner, spec = make()
+    preview = run(planner.prepare(spec))
+    record = run(planner.start(preview["plan_id"], "owner"))
+    line_id = record["line_ids"][0]
+    assert planner.observe(line_id, user_agent="opencode/2.0.15", path="/v1/chat/completions")["state"] == "running_mismatch"
+    assert planner.observe(line_id, user_agent="unknown", path="/v1/messages")["state"] == "running_identity_unknown"
+    assert planner.observe(line_id, user_agent="claude-cli/9.9.9", path="/v1/messages")["state"] == "running_mismatch"
+    assert planner.observe(line_id, user_agent="claude-cli/2.1.280", path="/v1/messages")["state"] == "running_observed"
+    assert planner.observe(line_id, user_agent="", path="/auxiliary") is None
+    assert planner.plans[preview["plan_id"]].state == "running_observed"
 
 
 def test_plan_expiry_config_revision_and_self_target_are_rechecked(factory):

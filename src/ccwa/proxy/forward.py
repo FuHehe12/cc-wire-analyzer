@@ -41,7 +41,7 @@ class Forwarder:
             raise AppError("not_found")
         authority, raw_path = line.target(request.raw_path)
         if self.observed is not None:
-            self.observed(line.line_id)
+            self.observed(line.line_id, user_agent=request.headers.get("User-Agent", ""), path=raw_path.decode("ascii"))
         self.active += 1
         self.routes.connections[line.line_id] += 1
         self.changed()

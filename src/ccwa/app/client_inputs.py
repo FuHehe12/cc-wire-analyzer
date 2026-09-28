@@ -56,7 +56,7 @@ class ClientInputs:
 
     def inspect(self, spec):
         installed = self.discovery.resolve(spec["client"], spec["executable_id"])
-        if (installed.client, installed.version, installed.platform) not in VERIFIED:
+        if (installed.client, installed.version, installed.platform) not in VERIFIED and not spec.get("allow_unverified", False):
             raise AppError("client_version_unverified", details={"client": installed.client, "version": installed.version})
         cwd = self.directories.resolve(spec["cwd_token"])
         environment = dict(self.discovery.environment)
@@ -94,7 +94,7 @@ class ClientInputs:
             raise AppError("client_config_invalid")
         dependencies = {name: json_file(installed.package / "node_modules" / name / "package.json")["version"] for name in (
             "@deepseek-ai/dsh-llm-deepseek", "@deepseek-ai/dsh-llm-pi-ai", "@earendil-works/pi-ai")}
-        if dependencies != {"@deepseek-ai/dsh-llm-deepseek": "0.1.5-rc.2", "@deepseek-ai/dsh-llm-pi-ai": "0.1.5-rc.2",
+        if not spec.get("allow_unverified", False) and dependencies != {"@deepseek-ai/dsh-llm-deepseek": "0.1.5-rc.2", "@deepseek-ai/dsh-llm-pi-ai": "0.1.5-rc.2",
                 "@earendil-works/pi-ai": "0.85.1"}:
             raise AppError("client_version_unverified", details={"client": "dsh", "reason": "adapter_dependency_versions_unverified"})
         home = self.config.dsh_config.parent

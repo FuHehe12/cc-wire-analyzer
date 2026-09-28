@@ -1,5 +1,12 @@
 // feature_ids: APP-02, PRO-05, SEQ-03, SEQ-05, REC-09
 export const readingRows = {
+  client_compatibility_review:['此客户端版本、平台或适配依赖未经过兼容验证。仍按已知配置结构生成隔离计划，不能保证接入成功；原配置不会被改写。是否继续准备并核对下一页的上游？','This client version, platform, or adapter dependency has not been verified. Prepare an isolated plan using the known configuration format? Integration may fail; original settings stay intact. Review upstreams on the next page.','このバージョン・プラットフォーム・依存関係は未検証です。既知の設定形式で分離した計画を準備しますか。接続は保証されず、元の設定は維持されます。次の画面で接続先を確認してください。'],
+  client_client_version_unverified:['本次已确认使用未验证的客户端组合','Unverified client combination acknowledged for this launch','この起動では未検証の組み合わせを確認済み'],
+  client_running_no_traffic:['启动后两分钟未收到流量；请在客户端发起请求并核对接入地址。转发线路仍保留。','No traffic within two minutes. Send a client request and check its endpoint. Routes remain available.','起動後 2 分間通信がありません。クライアントでリクエストを送り、接続先を確認してください。経路は維持されます。'],
+  client_running_mismatch:['已收到流量，但客户端身份、版本或协议与计划不一致；请核对配置。','Traffic arrived, but client identity, version, or protocol differs from the plan. Check configuration.','通信は届きましたが、クライアント・バージョン・プロトコルが計画と異なります。設定を確認してください。'],
+  client_running_identity_unknown:['已收到流量，但缺少可核对的客户端身份或协议证据','Traffic arrived without enough evidence to verify client identity or protocol','通信は届きましたが、クライアントやプロトコルを確認できる証拠が不足しています'],
+  client_settings_changes_are_private_to_this_launch:['设置改动只作用于本次启动的私有副本','Settings changes affect this launch’s private copy only','設定変更は今回の起動専用コピーだけに適用されます'],
+
   suggest_unsupported_parameter:['出现未登记参数被拒绝；未知参数名不留存。请补充字段说明与纠错示例。','Unregistered parameters were rejected; their names are not retained. Improve field documentation and correction examples.','未登録パラメータが拒否されました。名前は保存しません。項目の説明と修正例を改善してください。'],
   suggest_unknown_operation:['调用了未登记的接口；原始路径不留存。请检查默认帮助和接口发现入口。','An unregistered endpoint was called; its raw path is not retained. Review default help and operation discovery.','未登録の API が呼ばれました。元のパスは保存しません。ヘルプと API の探し方を確認してください。'],
   suggest_truncated_then_content:['截断后短时间出现同类正文读取；不能证明同一对象或已取到全文。请检查内联预算与续读入口。','Content was read shortly after a truncated response in the same family. This does not prove the same object or a complete read. Review inline budgets and continuation links.','切り詰め後に同種の本文取得がありました。同一対象や全文取得の証拠ではありません。応答容量と続読リンクを確認してください。'],

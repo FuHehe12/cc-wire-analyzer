@@ -15,6 +15,7 @@ from typing import Mapping
 from uuid import uuid4
 
 from ccwa.core.errors import AppError, bad_parameter
+from ccwa.core.client_identity import wire_client, wire_protocol
 from ccwa.core.schema import freeze_json, json_value
 from ccwa.launch.adapters import claude, opencode, dsh
 from ccwa.launch.adapters.common import encoded, immutable_environment, text
@@ -77,6 +78,9 @@ class LaunchPlan:
     capture_token: object = field(default=None, repr=False)
     exit_code: int | None = None
     active_line_ids: list[str] = field(default_factory=list, repr=False)
+    expected_protocols: dict = field(default_factory=dict, repr=False)
+    observed: dict = field(default_factory=dict)
+    traffic_deadline: float | None = field(default=None, repr=False)
 
     def public(self):
         return {"plan_id": self.plan_id, "launch_id": self.launch_id, "client": self.inspected.client,
@@ -90,7 +94,7 @@ class LaunchPlan:
                 "client_version": self.inspected.version, "line_ids": [line.line_id for line in self.lines],
                 "pid": self.handle.pid if self.handle else None,
                 "process_started_at": self.handle.process_started_at if self.handle else None,
-                "state": self.state, "exit_code": self.exit_code}
+                "state": self.state, "exit_code": self.exit_code, "observation": dict(self.observed)}
 
 
 async def call(function, *args, **kwargs):
@@ -100,7 +104,7 @@ async def call(function, *args, **kwargs):
 
 def validate_spec(spec):
     data = json_value(spec)
-    allowed = {"client", "executable_id", "cwd_token", "profile_id", "client_profile", "argv", "capture", "upstreams"}
+    allowed = {"client", "executable_id", "cwd_token", "profile_id", "client_profile", "argv", "capture", "upstreams", "allow_unverified"}
     if not isinstance(data, dict) or set(data) - allowed or data.get("client") not in ADAPTERS:
         raise bad_parameter("launch", "invalid_registered_profile")
     for key in ("executable_id", "cwd_token"):
@@ -109,6 +113,8 @@ def validate_spec(spec):
     data.setdefault("argv", [])
     data.setdefault("capture", False)
     data.setdefault("upstreams", {})
+    if type(data.get("allow_unverified", False)) is not bool:
+        raise bad_parameter("allow_unverified", "boolean_required")
     if type(data["capture"]) is not bool or not isinstance(data["upstreams"], dict):
         raise bad_parameter("launch", "invalid_capture_or_routes")
     return freeze_json(data)
@@ -117,9 +123,9 @@ def validate_spec(spec):
 def validate_inspection(spec, item, verified):
     if not isinstance(item, ClientInspection) or item.client != spec["client"] or item.executable_id != spec["executable_id"] or item.cwd_token != spec["cwd_token"]:
         raise AppError("client_config_invalid")
-    if (item.client, item.version, item.platform) not in verified:
+    if (item.client, item.version, item.platform) not in verified and not spec.get("allow_unverified", False):
         raise AppError("client_version_unverified", details={"client": item.client, "version": item.version, "platform": item.platform})
-    if item.client == "dsh" and any(item.dependencies.get(name) != version for name, version in {
+    if item.client == "dsh" and not spec.get("allow_unverified", False) and any(item.dependencies.get(name) != version for name, version in {
             "@deepseek-ai/dsh-llm-deepseek": "0.1.5-rc.2", "@deepseek-ai/dsh-llm-pi-ai": "0.1.5-rc.2",
             "@earendil-works/pi-ai": "0.85.1"}.items()):
         raise AppError("client_version_unverified", details={"client": item.client, "reason": "adapter_dependency_versions_unverified"})
@@ -176,6 +182,8 @@ class LaunchPlanner:
         plan_id, launch_id = str(uuid4()), str(uuid4())
         directory = self.root / plan_id
         lines, routes, warnings = [], {}, []
+        if spec.get("allow_unverified"):
+            warnings.append("client_version_unverified")
         for target in targets:
             # Check both discovered and explicitly chosen targets. Neither may
             # smuggle a current CCWA address back in as an original upstream.
@@ -201,6 +209,7 @@ class LaunchPlanner:
                           immutable_environment(overlay.environment), dict(overlay.files), directory,
                           tuple(lines), tuple(dict.fromkeys([*warnings, *overlay.warnings])),
                           self.clock() + 300, self.monotonic() + 300)
+        plan.expected_protocols = {line.line_id: target.protocol for line, target in zip(lines, targets)}
         async with self._lock:
             for key, candidate in tuple(self.plans.items()):
                 if candidate.state == "prepared" and self.monotonic() >= candidate.deadline:
@@ -251,11 +260,13 @@ class LaunchPlanner:
                 plan.capture_token = await call(self.begin_capture, registered, control)
             environment = dict(plan.inspected.environment) | dict(plan.env_overlay)
             spawn_attempted = True
-            handle = await call(self.spawn, list(plan.argv), cwd=plan.inspected.cwd, env=environment, shell=False)
+            options = {"terminal_dir": plan.directory} if plan.inspected.platform == "darwin" else {}
+            handle = await call(self.spawn, list(plan.argv), cwd=plan.inspected.cwd, env=environment, shell=False, **options)
             if not isinstance(handle, ProcessHandle) or type(handle.pid) is not int or handle.pid <= 0 or not handle.process_started_at:
                 raise AppError("outcome_unknown")
             plan.handle = handle
             plan.state = "running_unobserved"
+            plan.traffic_deadline = self.monotonic()+120
             return plan.record()
         except BaseException as error:
             # A cancellation or arbitrary executor error after dispatch may have
@@ -269,10 +280,21 @@ class LaunchPlanner:
                 raise AppError("client_config_invalid", details={"reason": "launch_io_failed"}) from None
             raise
 
-    def observe(self, line_id):
+    def observe(self, line_id, *, user_agent="", path=""):
         for plan in self.plans.values():
-            if plan.state == "running_unobserved" and any(line.line_id == line_id for line in plan.lines):
-                plan.state = "running_observed"
+            if plan.state.startswith("running_") and line_id in plan.expected_protocols:
+                client, version = wire_client(user_agent)
+                expected = "claude_code" if plan.inspected.client == "claude" else plan.inspected.client
+                versions = {plan.inspected.version}
+                if expected == "dsh":
+                    versions.add(plan.inspected.dependencies.get("@deepseek-ai/dsh-llm-deepseek"))
+                protocol = wire_protocol(path)
+                mismatch = (client != "unknown" and (client != expected or version not in versions) or
+                            protocol is not None and protocol != plan.expected_protocols[line_id])
+                if not mismatch and (client == "unknown" or protocol is None) and plan.state == "running_observed":
+                    return None  # Missing evidence on a later auxiliary request does not undo a match.
+                plan.observed = {"client": client, "version": version, "protocol": protocol}
+                plan.state = "running_mismatch" if mismatch else "running_identity_unknown" if client == "unknown" or protocol is None else "running_observed"
                 return plan.record()
         return None
 
@@ -282,6 +304,8 @@ class LaunchPlanner:
             raise AppError("not_found")
         if plan.state == "exited":
             return plan.record()
+        if plan.state == "running_unobserved" and self.monotonic() >= plan.traffic_deadline:
+            plan.state = "running_no_traffic"
         state = await call(self.poll_process, plan.handle)
         if not plan.handle.reliable_identity or not state.get("reliable") or state.get("pid") != plan.handle.pid or state.get("process_started_at") != plan.handle.process_started_at:
             return plan.record()  # A terminal exiting is not proof its child exited.
@@ -322,5 +346,7 @@ class LaunchPlanner:
             raise AppError("client_config_invalid")
         for name in plan.files:
             (plan.directory / name).unlink(missing_ok=True)
+        if plan.inspected.platform == "darwin":
+            (plan.directory / "launch.command").unlink(missing_ok=True)
         if plan.directory.exists():
             plan.directory.rmdir()  # Do not recursively remove unrecognized data.

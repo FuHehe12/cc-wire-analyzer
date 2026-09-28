@@ -19,7 +19,7 @@ def test_client_reads_and_local_history_restore_do_not_expose_credentials(server
     assert health.status_code == 200, health.text
     report = health.json()["data"]
     assert report["coverage"]["authentication"] == "unknown"
-    assert report["scope"] == "configuration_file"
+    assert report["scope"] == "local_configuration"
     unsupported = server.request("GET", "/api/clients/dsh/health").json()["data"]
     assert unsupported["capability"] == "unsupported_checks"
     end = time.monotonic()+5

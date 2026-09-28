@@ -76,8 +76,8 @@ class Clients:
     def end(self, session_id):
         self.capture.recording.stop_session(session_id)
 
-    def observe(self, line_id):
-        if self.planner.observe(line_id):
+    def observe(self, line_id, **observation):
+        if self.planner.observe(line_id, **observation):
             self.runtime.changed()
 
     def profile(self, profile_id, client=None):
@@ -188,12 +188,12 @@ class Clients:
         if self.restoring:
             raise AppError("busy")
         if operation == "ui.clients.prepare":
-            return await self.planner.prepare(self.profile(body["profile_id"]))
+            return await self.planner.prepare(self.profile(body["profile_id"]) | {"allow_unverified": body.get("allow_unverified", False)})
         if operation in ("clients.launch", "ui.clients.start"):
             self.capture.recording.check_revision(body["expected_runtime_revision"])
             plan_id = body.get("plan_id")
             if operation == "clients.launch":
-                plan_id = (await self.planner.prepare(self.profile(body["profile_id"], client)))["plan_id"]
+                plan_id = (await self.planner.prepare(self.profile(body["profile_id"], client) | {"allow_unverified": body.get("allow_unverified", False)}))["plan_id"]
             plan = self.planner.plans.get(plan_id)
             if plan is None:
                 raise AppError("not_found")

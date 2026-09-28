@@ -13,7 +13,8 @@ def register_clients(registry, handler):
     empty = object_schema({}, [])
     record = object_schema({"launch_id": uuid, "client": text, "client_version": text,
         "line_ids": {"type": "array", "items": uuid}, "pid": {"type": ["integer", "null"]},
-        "process_started_at": nullable, "state": text, "exit_code": {"type": ["integer", "null"]}})
+        "process_started_at": nullable, "state": text, "exit_code": {"type": ["integer", "null"]},
+        "observation": object_schema({"client": text, "version": nullable, "protocol": nullable}, [])})
     installed = object_schema({"client": text, "version": nullable, "executable_id": nullable,
         "platform": text, "verified": flag, "installed": flag})
     profile = object_schema({"profile_id": uuid, "client": text, "executable_id": text,
@@ -35,9 +36,9 @@ def register_clients(registry, handler):
         ("clients.history", "GET", "/api/clients/{name}/upstream-history", object_schema({"items": {"type": "array", "items": history}}), None),
         ("ui.directories.list", "GET", "/api/ui/directories", object_schema({"items": {"type": "array", "items":
             object_schema({"cwd_token": text, "label": text})}}), None),
-        ("ui.clients.prepare", "POST", "/api/ui/clients/prepare", prepare, object_schema({"profile_id": uuid})),
+        ("ui.clients.prepare", "POST", "/api/ui/clients/prepare", prepare, object_schema({"profile_id": uuid, "allow_unverified": flag}, ["profile_id"])),
         ("ui.clients.start", "POST", "/api/ui/clients/start", record, object_schema({"plan_id": uuid, "expected_runtime_revision": count})),
-        ("clients.launch", "POST", "/api/clients/{name}/launch", record, object_schema({"profile_id": uuid, "expected_runtime_revision": count})),
+        ("clients.launch", "POST", "/api/clients/{name}/launch", record, object_schema({"profile_id": uuid, "expected_runtime_revision": count, "allow_unverified": flag}, ["profile_id", "expected_runtime_revision"])),
         ("clients.restore", "POST", "/api/clients/{name}/restore", object_schema({"status": text,
             "changed_fields": {"type": "array", "items": text}, "observed_config_revision": text, "requires_restart": flag}),
             object_schema({"history_id": uuid, "expected_revision": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}))]
