@@ -42,3 +42,35 @@ def test_permission_preservation_failure_keeps_original(tmp_path, monkeypatch):
         write_user_config(path, b"replacement", current_user_sid())
     assert path.read_bytes() == b"original"
     assert not list(tmp_path.glob(".ccwa-*.tmp"))
+def test_private_metadata_replacement_tolerates_a_brief_windows_reader(tmp_path):
+    import sys
+    if sys.platform != "win32":
+        pytest.skip("Windows file sharing semantics")
+    import threading
+    from ccwa.app.files import write_json, current_user_sid
+    path = tmp_path/"install-state.json"
+    sid = current_user_sid()
+    write_json(path, {"phase":"prepared"}, sid)
+    held = path.open("rb")
+    release = threading.Timer(.15, held.close)
+    release.start()
+    try:
+        write_json(path, {"phase":"starting_gui"}, sid)
+        assert json.loads(path.read_text())["phase"] == "starting_gui"
+    finally:
+        release.join()
+        held.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file sharing semantics")
+def test_private_metadata_permanent_share_conflict_keeps_old_bytes(tmp_path):
+    from ccwa.app.files import write_json
+    path = tmp_path/"install-state.json"
+    sid = current_user_sid()
+    write_json(path, {"phase":"prepared"}, sid)
+    original = path.read_bytes()
+    with path.open("rb"):
+        with pytest.raises(PermissionError):
+            write_json(path, {"phase":"starting_gui"}, sid)
+    assert path.read_bytes() == original
+    assert not list(tmp_path.glob(".ccwa-*.tmp"))

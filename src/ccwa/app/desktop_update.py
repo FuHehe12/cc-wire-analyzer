@@ -142,6 +142,17 @@ class NativeInstall:
         return acquire_service(self.config)
 
 
+def failure_context(error, phase):
+    """Keep code location and native error numbers, never arbitrary error text."""
+    trace = error.__traceback__
+    while trace and trace.tb_next:
+        trace = trace.tb_next
+    return {"phase": phase, "exception": type(error).__name__,
+        "function": trace.tb_frame.f_code.co_name if trace else None,
+        "line": trace.tb_lineno if trace else None,
+        "errno": getattr(error, "errno", None), "winerror": getattr(error, "winerror", None)}
+
+
 def perform_install(config, journal, gui, *, native=None, recovering=False, gui_timeout=30):
     """Restore bytes and restart old service/UI after a failed install or worker."""
     native = native or NativeInstall(config, journal)
@@ -177,7 +188,7 @@ def perform_install(config, journal, gui, *, native=None, recovering=False, gui_
             return
     except Exception as error:
         reason = error.details.get("reason", error.code) if isinstance(error, AppError) else "update_install_failed"
-        journal.mark(journal.state["phase"], error=reason)
+        journal.mark(journal.state["phase"], error=reason, failure_context=failure_context(error, journal.state["phase"]))
     finally:
         if lock:
             lock.close()
@@ -202,7 +213,7 @@ def perform_install(config, journal, gui, *, native=None, recovering=False, gui_
         journal.mark("rolled_back")
     except Exception as error:
         reason = error.details.get("reason", error.code) if isinstance(error, AppError) else "update_recovery_failed"
-        journal.mark("recovery_required", error=reason)
+        journal.mark("recovery_required", error=reason, recovery_failure_context=failure_context(error, journal.state["phase"]))
         raise
 
 

@@ -1,0 +1,148 @@
+"""Opt-in Windows EXE recovery chain, including a real loaded native window.
+
+CCWA_TEST_OLD_EXE/NEW_EXE are local acceptance builds 0.0.1/0.0.2.
+The checked download is staged locally; this does not test GitHub delivery,
+normal-window install clicks, or macOS. No process/readiness boundary is mocked.
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import time
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from ccwa.app.config import load_config
+from ccwa.app.desktop_session import DesktopSession
+from ccwa.app.desktop_update import NativeInstall
+from ccwa.app.files import HomeLock, current_user_sid, read_json, write_json
+from ccwa.app.update_cleanup import cleanup_terminal
+from ccwa.app.update_journal import InstallJournal
+from ccwa.app.updates import file_digest
+
+
+@pytest.mark.manual
+@pytest.mark.skipif(os.name != "nt", reason="Windows packaged process acceptance")
+def test_prepared_update_recovers_through_native_supervisor_worker_and_window(isolated_env):
+    values = [os.environ.get(name) for name in ("CCWA_TEST_OLD_EXE", "CCWA_TEST_NEW_EXE")]
+    if not all(values):
+        pytest.skip("Supply two explicitly built Windows acceptance executables")
+    old, new = (Path(value).resolve(strict=True) for value in values)
+    fixture = isolated_env
+    target = fixture.root/"application.exe"
+    shutil.copy2(old, target)
+    root = fixture.home/"updates"
+    root.mkdir()
+    identity = str(uuid4())
+    staged = root/(identity+".verified")
+    shutil.copy2(new, staged)
+    expected = file_digest(new)
+    write_json(root/"verified.json", {"download_id":identity, "version":"0.0.2", "platform":"win32",
+        "sha256":expected, "asset":{"name":"isolated-acceptance.exe", "size":new.stat().st_size}}, current_user_sid())
+    config = load_config(fixture.env, user_home=fixture.root/"user", temp_home=fixture.root.parent)
+    processes, session, journal = [], None, None
+    with (fixture.root/"native.stdout").open("wb") as out, (fixture.root/"native.stderr").open("wb") as err:
+        options = {"env":fixture.env, "cwd":fixture.root, "stdin":subprocess.DEVNULL,
+            "stdout":out, "stderr":err, "creationflags":subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
+        try:
+            process = subprocess.Popen([str(target), "serve"], **options)
+            processes.append(process)
+            deadline = time.monotonic()+40
+            with httpx.Client(trust_env=False, timeout=3) as client:
+                while time.monotonic() < deadline:
+                    runtime = read_json(fixture.home/"runtime.json")
+                    if runtime:
+                        break
+                    assert process.poll() is None, (fixture.root/"native.stderr").read_text(errors="replace")
+                    time.sleep(.1)
+                assert runtime and runtime["version"] == "0.0.1"
+                session = DesktopSession(config, runtime).start()
+                token = session.bootstrap(session.origin+"/v05/?desktop=1")["ui_token"]
+                for _ in range(40):
+                    state = client.get(session.origin+"/api/runtime").json()["data"]
+                    reply = client.post(session.origin+"/api/ui/update/prepare", json={"download_id":identity,
+                        "expected_runtime_revision":state["runtime_revision"]},
+                        headers={"X-CCWA-UI-Token":token, "Idempotency-Key":str(uuid4())})
+                    if reply.status_code == 200:
+                        break
+                    assert reply.json()["error"]["code"] == "busy", reply.text
+                    time.sleep(.2)
+                assert reply.status_code == 200, reply.text
+                ticket = reply.json()["data"]["ticket"]
+                journal = InstallJournal(fixture.home, ticket)
+                assert journal.plan["target"] == str(target)
+                assert process.wait(timeout=20) == 0
+                session.service_stopped()
+                session = None
+                # Real recovery entry creates the copied helper and native PID
+                # witness, launches supervisor/worker, then exits its old image.
+                started = time.monotonic()
+                recovery = subprocess.Popen([str(target)], **options)
+                processes.append(recovery)
+                observations = []
+                deadline = started+120
+                while time.monotonic() < deadline:
+                    state = journal.refresh()
+                    phase = state["phase"]
+                    if not observations or observations[-1]["phase"] != phase:
+                        observations.append({"phase":phase,"seconds":round(time.monotonic()-started,3)})
+                    if phase in {"completed", "rolled_back", "recovery_required"}:
+                        break
+                    time.sleep(.05)
+                print(json.dumps({"native_update_phases":observations, "failure_context":state.get("failure_context")}, ensure_ascii=False))
+                assert state["phase"] == "completed", state
+                assert file_digest(target) == expected
+                ready = read_json(root/("gui-ready-"+ticket+".json"))
+                assert ready and ready["process"] == state["gui_process"]
+                current = read_json(fixture.home/"runtime.json")
+                assert current["boot_id"] != runtime["boot_id"] and current["version"] == "0.0.2"
+                assert client.get(f"http://127.0.0.1:{current['port']}/api/runtime").status_code == 200
+                assert recovery.wait(timeout=20) == 0
+                deadline = time.monotonic()+20
+                while not cleanup_terminal(fixture.home) and time.monotonic() < deadline:
+                    time.sleep(.1)
+                assert journal.refresh().get("helper_cleaned")
+                assert not Path(state["helper"]["path"]).exists()
+                assert not journal.sibling("old").exists()
+                fixture.assert_untouched()
+        finally:
+            if session:
+                session.close()
+            if journal:
+                deadline = time.monotonic()+25
+                while time.monotonic() < deadline:
+                    supervisor = HomeLock(root/"install-supervisor.lock")
+                    worker = HomeLock(root/"install-worker.lock")
+                    try:
+                        if supervisor.acquire() and worker.acquire():
+                            break
+                    finally:
+                        worker.close()
+                        supervisor.close()
+                    time.sleep(.1)
+                journal.refresh()
+                NativeInstall(config, journal).stop_owned()
+            for child in processes:
+                if child.poll() is None:
+                    # Only this test's retained parent; includes onefile children.
+                    subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"],
+                        capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
+                child.wait(timeout=20)
+            # Onefile bootloaders can retain image mappings briefly after the
+            # worker releases its application lock. Wait before fixture removal.
+            paths = [target]
+            if journal and journal.state.get("helper"):
+                paths.append(Path(journal.state["helper"]["path"]))
+            for path in paths:
+                deadline = time.monotonic()+15
+                while path.exists():
+                    try:
+                        with path.open("r+b"):
+                            break
+                    except PermissionError:
+                        if time.monotonic() >= deadline:
+                            raise
+                        time.sleep(.1)

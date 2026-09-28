@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 from ccwa.core.errors import AppError
 
@@ -61,7 +62,17 @@ def _atomic_write(path, data, sid, *, preserve_permissions):
             from ccwa.app.file_permissions import replace_user_file
             replace_user_file(temporary, path)
         else:
-            temporary.replace(path)
+            deadline = time.monotonic()+1
+            while True:
+                try:
+                    temporary.replace(path)
+                    break
+                except OSError as error:
+                    # Ordinary Windows readers deny delete-sharing briefly.
+                    # Retry the same durable private file; never delete target.
+                    if sys.platform != "win32" or getattr(error, "winerror", None) not in {5, 32, 33} or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(.025)
     finally:
         temporary.unlink(missing_ok=True)
 

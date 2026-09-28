@@ -157,6 +157,21 @@ def test_live_original_gui_prevents_every_replacement(install_fixture):
     assert journal.state["error"] == "gui_shutdown_timeout"
 
 
+def test_unexpected_install_error_keeps_safe_diagnostic_without_exception_text(install_fixture):
+    config, journal, old, _ = install_fixture
+    native = Native(config, journal)
+    def start_gui():
+        native.guis += 1
+        if native.guis == 1:
+            raise KeyError("secret must never enter the diagnostic")
+    native.start_gui = start_gui
+    desktop_update.perform_install(config, journal, Gui(), native=native)
+    assert journal.target.read_bytes() == old
+    assert journal.state["failure_context"]["exception"] == "KeyError"
+    assert journal.state["failure_context"]["phase"] == "starting_gui"
+    assert "secret must never" not in str(journal.state)
+
+
 def test_failed_stop_keeps_backup_and_new_file_until_safe_retry(install_fixture):
     config, journal, old, new = install_fixture
     with pytest.raises(AppError) as failure:
