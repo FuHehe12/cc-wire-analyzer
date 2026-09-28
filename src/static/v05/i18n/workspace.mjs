@@ -136,7 +136,7 @@ const rows = {
   density: ['列表密度', 'List density', '一覧の密度'],
   body_size: ['正文字号', 'Body text size', '本文の文字サイズ'],
   compact: ['紧凑', 'Compact', 'コンパクト'], standard: ['标准', 'Standard', '標準'], comfortable: ['舒适', 'Comfortable', 'ゆったり'],
-  light: ['亮色', 'Light', 'ライト'], dark: ['暗色', 'Dark', 'ダーク'], system: ['跟随系统', 'System', 'システム'],
+  light: ['亮色', 'Light', 'ライト'], dark: ['暗色', 'Dark', 'ダーク'], theme_system: ['跟随系统', 'System', 'システム'],
   recording: ['正在录制', 'Recording', '記録中'], stopped: ['录制已停止', 'Recording stopped', '記録停止中'], offline: ['服务不可达', 'Service unavailable', 'サービスに接続できません'],
   manual: ['登记手动线路', 'Register a manual line', '手動接続を登録'], upstream: ['真正的上游地址', 'Actual upstream URL', '実際の上流 URL'],
   register: ['登记线路', 'Register line', '接続を登録'], start: ['开始录制此线路', 'Record this line', 'この接続の記録を開始'],

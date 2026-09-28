@@ -38,7 +38,7 @@ export function recordingOwners(state) {
 }
 export function coverage(page, t) { return page && (!page.coverage.complete || page.coverage.pending > 0) ? `<div class="coverage">${t(page.coverage.complete?'scan_complete':'scan_incomplete')}${page.coverage.pending?` · ${t('pending_records')} ${page.coverage.pending}`:''} · ${escapeText(coverageReasons(page.coverage.reasons,t))}</div>` : ''; }
 function preferences(state, t) {
-  return `<div class="preferences"><select id="ui-language" aria-label="${t('language')}">${[['zh', '中文'], ['en', 'English'], ['ja', '日本語']].map(([v,l]) => option(v,l,state.language)).join('')}</select><select id="ui-theme" aria-label="${t('theme')}">${['light','dark','system'].map(v=>option(v,t(v),state.appearance)).join('')}</select><select id="ui-scale" aria-label="${t('scale')}">${[80,90,100,110,125,150,175].map(v=>option(String(v),`${v}%`,String(state.scale))).join('')}</select></div>`;
+  return `<div class="preferences"><select id="ui-language" aria-label="${t('language')}">${[['zh', '中文'], ['en', 'English'], ['ja', '日本語']].map(([v,l]) => option(v,l,state.language)).join('')}</select><select id="ui-theme" aria-label="${t('theme')}">${['light','dark','system'].map(v=>option(v,t(v==='system'?'theme_system':v),state.appearance)).join('')}</select><select id="ui-scale" aria-label="${t('scale')}">${[80,90,100,110,125,150,175].map(v=>option(String(v),`${v}%`,String(state.scale))).join('')}</select></div>`;
 }
 
 function requests(state, t) {

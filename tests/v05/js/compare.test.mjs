@@ -25,3 +25,12 @@ test('snapshot original paging refuses skipped Unicode offsets and changed objec
     await controller.run({path:{id:'one',part:'0'}});await controller.more();assert.equal(controller.snapshot().status,mode==='good'?'ready':'error');assert.equal(controller.snapshot().pages.length,mode==='good'?2:1);
   }
 });
+
+
+test('comparison system content labels are distinct from operating-system appearance',()=>{
+  for(const [language,label] of [['zh','系统指令'],['en','System instructions'],['ja','システム指示']]){
+    const html=renderCompare({comparison:comparisonSelection(),analysis:{}},key=>ui(key,language));
+    assert.ok(html.includes(`<option value="system" selected>${label}</option>`));
+    assert.notEqual(ui('theme_system',language),label);
+  }
+});
