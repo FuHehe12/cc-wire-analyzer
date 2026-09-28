@@ -1,3 +1,4 @@
+import {errorSnapshot} from './errors.mjs';
 // feature_ids: REC-07, REC-08, TOOL-03, APP-06, NFR-07
 import {createUploadSession} from './upload.mjs';
 import {downloadTo,rawTo} from './download.mjs';
@@ -17,7 +18,7 @@ export function createManagementController({api,contracts,write,watchJob,onChang
   let disposed=false,upload=null,downloadAbort=null,pendingDownload=null,importEpoch=0,downloadEpoch=0;
   let state=freezeJson({upload:null,uploadDomain:null,phase:'idle',preview:null,previewJob:null,download:null,exportState:'idle',exportFile:null,error:null});
   const publish=patch=>{if(disposed)return;state=freezeJson({...state,...patch});onChange(state);};
-  const fail=error=>publish({phase:'error',error:{code:error.code||error.name,reason:error.reason||null}});
+  const fail=error=>publish({phase:'error',error:errorSnapshot(error)});
   const observe=(job,finished)=>watchJob(job,async result=>{if(!disposed)try{await finished(result);}catch(error){fail(error);throw error;}},()=>publish({phase:'error',error:{code:'preparation_failed'}}));
   async function preparePreview() {
     if(state.previewJob)return;

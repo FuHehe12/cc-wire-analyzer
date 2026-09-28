@@ -7,6 +7,15 @@ import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
 import {envelope,deferred} from './support.mjs';
 const data={phase:'ready',current_version:'0.5.0',latest_version:'0.5.1',notes:'Synthetic <script>not executed</script>',release_page:'https://example.invalid/release',apply_reason:'',has_update:true,sha256_verified:true,can_apply:true,total_bytes:100,downloaded_bytes:100,asset_name:'synthetic.exe',download_id:'11111111-1111-4111-8111-111111111111',job_id:null,last_error:null};
 const contracts={has:()=>true},idle={runtime_revision:8,recording_state:'idle',recording_sessions:[]};
+
+test('update failures show the specific cause in the selected language',()=>{
+  const expected={zh:'摘要不符',en:'checksum does not match',ja:'チェックサムが一致しません'};
+  for(const language of ['zh','en','ja']){
+    const html=renderUpdates({language,contracts,updates:{data:{...data,phase:'error',last_error:'integrity_failed',last_error_reason:'update_checksum_mismatch'},busy:false},jobs:[],authorized:true,runtime:idle,nativeUpdate:true},key=>ui(key,language));
+    const error=html.match(/<p class="error">([\s\S]*?)<\/p>/)?.[1]||'';
+    assert.ok(error.includes(expected[language]),error);
+  }
+});
 test('failed recovery requires explicit acknowledgment review and offers manual recovery guidance',async()=>{
   const failed={...data,recovery_required:true,install_phase:'recovery_required',install_error:'update_backup_invalid'};
   const s=setup({api:{async read(){return envelope(failed);}}});await s.controller.load();

@@ -81,6 +81,43 @@ def test_rejects_missing_checksums_at_metadata_stage():
     assert caught.value.details["reason"] == "update_asset_or_checksums_missing"
 
 
+@pytest.mark.parametrize("damage,reason", [("missing", "update_asset_or_checksums_missing"),
+    ("wrong", "update_checksum_mismatch"), ("offline", "update_source_unavailable")])
+def test_update_status_retains_the_specific_safe_failure(tmp_path, monkeypatch, damage, reason):
+    import urllib.error
+    monkeypatch.setattr(updates, "write_json", lambda path, value, sid: path.write_text(json.dumps(value)))
+    repository = ArtifactStore(tmp_path / "artifacts").start()
+    manager = JobManager(repository)
+    source = Source()
+    service = updates.Updates(tmp_path, None, "9.0.0", manager, source=ReleaseSource(opener=source), platform="win32").start()
+    manager.start()
+    def submit(operation):
+        reservation = repository.idem_begin("ui", operation, str(uuid4()), {})
+        result = service.submit(operation, {"_context": {"reservation": reservation, "owner": "ui"}})
+        assert manager.wait_idle()
+        return manager.get(result["job_id"])
+    try:
+        if damage == "wrong":
+            assert submit("ui.update.check")["state"] == "succeeded"
+            source.sums = source.sums.replace(source.sha.encode(), b"0" * 64)
+            result = submit("ui.update.download")
+        else:
+            if damage == "missing":
+                source.metadata["assets"].pop()
+            else:
+                def offline(*args, **kwargs):
+                    raise urllib.error.URLError("synthetic private diagnostic must not be copied")
+                source.open = offline
+            result = submit("ui.update.check")
+        assert result["state"] == "failed"
+        state = service.status()
+        assert not state["can_apply"] and not state["sha256_verified"]
+        assert state["last_error_reason"] == reason
+        assert "synthetic private diagnostic" not in json.dumps(state)
+    finally:
+        manager.close(); repository.close()
+
+
 def test_real_jobs_download_persist_rehash_and_native_target_cas(tmp_path, monkeypatch):
     # File permission enforcement is covered by service HTTP tests; no system paths here.
     monkeypatch.setattr(updates, "write_json", lambda path, value, sid: path.write_text(json.dumps(value), encoding="utf-8"))

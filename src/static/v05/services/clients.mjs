@@ -1,3 +1,4 @@
+import {errorSnapshot} from './errors.mjs';
 // feature_ids: CON-01, TOOL-06, APP-02, NFR-07
 import {createReadChannel} from './query.mjs';
 import {freezeJson,stableJson} from '../core/json.mjs';
@@ -6,7 +7,7 @@ export function createClientsController({api,contracts,write,getSettings,onSetti
   let state=freezeJson({status:'idle',items:[],profiles:[],launches:[],directories:[],draft:null,dirty:false,health:null,history:null,review:null,busy:false,error:null,result:null}),disposed=false,readEpoch=0;
   const channels={list:createReadChannel(),health:createReadChannel(),history:createReadChannel()};
   const publish=patch=>{if(!disposed){state=freezeJson({...state,...patch});onChange(state);}};
-  const fail=error=>{publish({error:{code:error.code||'client_operation_failed',reason:error.reason||error.message},busy:false});onError(error);};
+  const fail=error=>{publish({error:errorSnapshot(error),busy:false});onError(error);};
   const saved=()=>getSettings()?.client_profiles||[];
   async function load(){const ticket=channels.list.begin('clients');publish({status:'loading',error:null});await channels.list.settle(ticket,signal=>api.read('clients.list',{signal}),page=>{const observed=state.result?.kind==='launch'?page.data.launches.find(item=>item.launch_id===state.result.data.launch_id):null;publish({status:'ready',...page.data,...(observed?{result:{kind:'launch',data:observed}}:{})});},error=>{publish({status:'error'});fail(error);});if(contracts.has('ui.directories.list')&&getSettings()){const epoch=readEpoch;try{const page=await api.read('ui.directories.list');if(epoch===readEpoch)publish({directories:page.data.items});}catch(error){fail(error);}}}
   function edit(profile){const client=profile?.client||state.items.find(item=>item.installed)?.client||'claude',detected=state.items.find(item=>item.client===client);publish({draft:clientDraft(profile,{client,executable_id:detected?.executable_id||'',cwd_token:state.directories[0]?.cwd_token||''}),dirty:false,review:null,result:null});}

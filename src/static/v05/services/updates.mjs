@@ -1,3 +1,4 @@
+import {errorSnapshot} from './errors.mjs';
 // feature_ids: APP-01, APP-02, NFR-07
 import {freezeJson} from '../core/json.mjs';
 import {createReadChannel} from './query.mjs';
@@ -15,7 +16,7 @@ export function updateApplyGate(data,{native=false,runtime=null,dirty=false}={})
 export function createUpdatesController({api,contracts,write,watchJob,getRuntime,readRuntime,dirty=()=>false,native=()=>globalThis.pywebview?.api,onChange=()=>{},onError=()=>{}}){
   let state=freezeJson({status:'idle',data:null,job:null,busy:false,review:null,error:null,applying:false}),disposed=false,watched=null;
   const channel=createReadChannel(),publish=patch=>{if(!disposed){state=freezeJson({...state,...patch});onChange(state);}};
-  const fail=error=>{publish({error:{code:error.code||'connection_unavailable',reason:error.details?.reason||error.message},review:null});onError(error);};
+  const fail=error=>{publish({error:errorSnapshot(error),review:null});onError(error);};
   function watch(job){publish({job});if(!active(job)||watched===job.job_id)return;watched=job.job_id;const done=()=>{if(disposed)return;watched=null;load().catch(fail);};watchJob(job,done,done);}
   async function load(){
     if(disposed||!contracts.has('ui.update.status'))return null;

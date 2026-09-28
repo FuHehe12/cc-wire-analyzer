@@ -5,6 +5,9 @@ import {ContractError} from './schema.mjs';
 export class TransportError extends Error {
   constructor(code) { super(code); this.name = 'TransportError'; this.code = code; }
 }
+export function errorSnapshot(error){
+  return {code:error.code||error.name||'client_error',reason:error.envelope?.error?.details?.reason||error.details?.reason||error.reason||null};
+}
 export class ApiError extends Error {
   constructor(value, status) {
     const envelope = freezeJson(value);

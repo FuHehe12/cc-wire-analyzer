@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {ApiError,errorSnapshot} from '../../../src/static/v05/services/errors.mjs';
+import {panelError} from '../../../src/static/v05/views/panel-error.mjs';
+import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
+
+test('panel errors read the actual API envelope and translate again after a language switch',()=>{
+  const error=new ApiError({request_id:'fixture',error:{code:'integrity_failed',message:'旧语言消息',retryable:false,
+    details:{reason:'update_checksum_mismatch'},action:{kind:'none',params:{}}}},400);
+  const snapshot=errorSnapshot(error);
+  assert.equal(snapshot.reason,'update_checksum_mismatch');
+  for(const language of ['zh','en','ja']){
+    const html=panelError(snapshot,{language},key=>ui(key,language));
+    assert.ok(html.includes(ui('fault_update_checksum_mismatch',language)));
+    assert.ok(!html.includes('旧语言消息'));
+  }
+});
+
+test('unknown panel faults use localized catalog or fallback and escape diagnostic code',()=>{
+  const state={language:'en',contracts:{guide:{errors:[{code:'busy',messages:{en:'Try again later'}}]}}};
+  assert.ok(panelError({code:'busy'},state,key=>ui(key,'en')).includes('Try again later'));
+  const html=panelError({code:'<script>alert(1)</script>',reason:'private path'},state,key=>ui(key,'en'));
+  assert.ok(html.includes(ui('fault_unknown','en')));
+  assert.ok(!html.includes('<script>')&&!html.includes('private path'));
+});

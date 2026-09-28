@@ -32,6 +32,7 @@ class Updates:
         self.lock = threading.RLock()
         self.release, self.ready, self.job_id = None, None, None
         self.phase, self.downloaded, self.last_error = "idle", 0, None
+        self.last_error_reason = None
 
     def start(self):
         self.root.mkdir(parents=True, exist_ok=True)
@@ -57,6 +58,8 @@ class Updates:
                     self.last_error = "integrity_failed"
             except (KeyError, ValueError, OSError, TypeError):
                 self.last_error = "integrity_failed"
+        if self.last_error:
+            self.last_error_reason = "verified_update_changed"
         for operation in ("ui.update.check", "ui.update.download"):
             self.jobs.register(operation, self.run_job, phases=("validate", "process", "publish"), external=True)
         return self
@@ -74,7 +77,7 @@ class Updates:
                 "sha256_verified": self.ready is not None, "download_id": self.ready["download_id"] if self.ready else None,
                 "can_apply": bool(self.frozen and self.ready and newer(self.ready["version"], self.version) and not install["recovery_required"]),
                 "apply_reason": "source_run" if not self.frozen else "installation_pending" if install["recovery_required"] else "not_verified" if not self.ready else "",
-                "job_id": self.job_id, "last_error": self.last_error, **install}
+                "job_id": self.job_id, "last_error": self.last_error, "last_error_reason": self.last_error_reason, **install}
 
     def clear_downloads(self):
         """Only UUID-named files in this component's private directory are owned."""
@@ -118,6 +121,7 @@ class Updates:
             context.checkpoint("validate", 0)
             with self.lock:
                 self.phase, self.last_error = "checking" if context.operation_id.endswith("check") else "downloading", None
+                self.last_error_reason = None
                 self.downloaded = 0
             if context.operation_id == "ui.update.check":
                 release = self.source.latest(self.platform)
@@ -155,6 +159,13 @@ class Updates:
             with self.lock:
                 self.phase = "error"
                 self.last_error = error.code if isinstance(error, AppError) else "update_interrupted"
+                # Only application-defined reasons, never exception strings or URLs.
+                reason = error.details.get("reason") if isinstance(error, AppError) else None
+                self.last_error_reason = reason if reason in {
+                    "update_source_denied", "update_source_http_error", "update_source_unavailable",
+                    "update_asset_or_checksums_missing", "invalid_release_metadata",
+                    "update_checksum_missing_or_invalid", "update_download_timeout", "update_checksum_mismatch"
+                } else self.last_error
             raise
         finally:
             if temporary is not None:

@@ -1,5 +1,16 @@
 // feature_ids: APP-01, APP-02
 export const updateRows={
+  fault_update_asset_or_checksums_missing:['发布包或校验清单缺失，不能安装。','The release asset or checksum manifest is missing; installation is blocked.','配布ファイルまたは検証リストがありません。インストールできません。'],
+  fault_update_checksum_missing_or_invalid:['校验清单无效或缺少本更新包的记录，不能安装。','The checksum manifest is invalid or lacks this package; installation is blocked.','検証リストが無効、または対象パッケージの記録がありません。インストールできません。'],
+  fault_update_checksum_mismatch:['下载包与校验清单的摘要不符，不能安装。','The package checksum does not match the manifest; installation is blocked.','パッケージのチェックサムが一致しません。インストールできません。'],
+  fault_update_source_unavailable:['无法连接更新来源，请检查网络后重试。','The update source is unreachable. Check the network and retry.','更新元に接続できません。ネットワークを確認して再試行してください。'],
+  fault_update_source_http_error:['更新来源返回错误，请稍后重试。','The update source returned an error. Try again later.','更新元がエラーを返しました。後でもう一度お試しください。'],
+  fault_update_source_denied:['更新地址不属于允许的发布来源，已拒绝访问。','The update address is outside the permitted release source and was rejected.','許可された配布元以外のアドレスのため拒否しました。'],
+  fault_invalid_release_metadata:['发布信息无效，无法确定可安装的更新包。','Release metadata is invalid; an installable package cannot be identified.','リリース情報が無効で、インストール対象を特定できません。'],
+  fault_update_download_timeout:['更新下载超时，请重新下载并校验。','The update download timed out. Download and verify it again.','更新の取得がタイムアウトしました。再取得して検証してください。'],
+  fault_verified_update_changed:['已校验的更新包已变动或记录损坏，请重新下载并校验。','The verified package changed or its record is invalid. Download and verify it again.','検証済みパッケージが変更されたか記録が無効です。再取得して検証してください。'],
+  fault_update_interrupted:['更新任务被中断，请查看任务记录后重试。','The update was interrupted. Review its job record before retrying.','更新が中断されました。タスク記録を確認して再試行してください。'],
+  fault_update_backup_invalid:['旧版本备份无法通过校验，请通过固定发布页手动恢复。','The previous-version backup failed verification. Use the release page for manual recovery.','旧版バックアップの検証に失敗しました。配布ページから手動で復旧してください。'],
   update_recovery_required:['上次替换尚未完成，新的更新操作已暂停。','The previous replacement is unfinished; new updates are paused.','前回の置き換えが未完了のため、新しい更新を停止しています。'],
   update_manual_recovery:['自动恢复已停止，重启不会反复运行助手。可继续查看数据；请保留更新目录中的备份和故障记录，通过固定发布页重新下载安装包。','Automatic recovery has stopped and will not loop on restart. Data remains accessible. Preserve backups and failure records in the update directory; use the release page to reinstall.','自動復旧は停止し、再起動しても繰り返しません。データは閲覧できます。更新フォルダーのバックアップと記録を保持し、リリースページから再インストールしてください。'],
   update_recovery_review:['处理此次恢复失败','Review failed recovery','復旧失敗を確認'],

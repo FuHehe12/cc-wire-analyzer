@@ -9,7 +9,7 @@ def register_updates(registry, handler, prepare):
     empty = object_schema({}, [])
     text, nulltext = {"type": "string"}, {"type": ["string", "null"]}
     status = object_schema({**{name: text for name in ("phase", "current_version", "notes", "release_page", "apply_reason")},
-        **{name: nulltext for name in ("latest_version", "asset_name", "download_id", "job_id", "last_error", "install_phase", "install_error")},
+        **{name: nulltext for name in ("latest_version", "asset_name", "download_id", "job_id", "last_error", "last_error_reason", "install_phase", "install_error")},
         **{name: {"type": "boolean"} for name in ("has_update", "sha256_verified", "can_apply", "recovery_required")},
         **{name: {"type": "integer", "minimum": 0} for name in ("total_bytes", "downloaded_bytes")}})
     registry.register(OperationSpec("ui.update.status", "GET", "/api/ui/update", "Read update status; does not contact the network.",

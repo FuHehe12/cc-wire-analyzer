@@ -1,3 +1,4 @@
+import {panelError} from './panel-error.mjs';
 // feature_ids: CON-01, TOOL-06, APP-02, NFR-08
 import {escapeText as e,button} from './html.mjs';
 import {evidence} from './analysis.mjs';
@@ -7,7 +8,7 @@ const phrase=(value,t)=>{try{return t('client_'+value);}catch{return faultText(v
 const opt=(value,label,current)=>`<option value="${e(value)}" ${value===current?'selected':''}>${e(label)}</option>`;
 export function renderClients(state,t){
   const model=state.clients;if(!model)return `<div class="empty">${t('loading')}</div>`;const busy=model.busy,enabled=state.authorized;
-  return `<section class="client-panel"><header><h2>${t('client_profiles')}</h2>${b(t('client_detect'),'clients-refresh')}</header>${model.status==='loading'?`<p role="status">${t('loading')}</p>`:''}${model.error?`<p class="error">${e(model.error.code)} · ${e(model.error.reason||'')}</p>`:''}${!enabled?`<p>${t('read_only')}</p>`:''}
+  return `<section class="client-panel"><header><h2>${t('client_profiles')}</h2>${b(t('client_detect'),'clients-refresh')}</header>${model.status==='loading'?`<p role="status">${t('loading')}</p>`:''}${model.error?`<p class="error">${panelError(model.error,state,t)}</p>`:''}${!enabled?`<p>${t('read_only')}</p>`:''}
     <div class="client-detection">${model.items.map(item=>`<article class="analysis-row"><h3>${e(item.client)} · ${e(item.version||'—')}</h3><p>${t(!item.installed?'client_missing':item.verified?'client_verified':'client_unverified')}</p>${b(t('client_health'),'client-health',item.client,`${state.contracts.has('clients.health')?'':'disabled'}`)}</article>`).join('')}</div>
     ${enabled&&state.contracts.has('ui.config.save')?b(t('client_new'),'client-new','','aria-controls="client-profile-form"'):''}${model.profiles.map(profile=>`<article class="analysis-row"><strong>${e(profile.client)}</strong><p>${e(model.directories.find(item=>item.cwd_token===profile.cwd_token)?.label||profile.cwd_token)} · ${e(profile.client_profile||'')}</p><small class="mono">${e(profile.profile_id)}</small><div class="analysis-actions">${enabled?b(t('client_edit'),'client-edit',profile.profile_id)+b(t('client_remove'),'client-remove',profile.profile_id):''}${enabled&&state.contracts.has('ui.clients.prepare')?b(t('client_prepare'),'client-prepare',profile.profile_id,`${busy||model.dirty?'disabled':''}`):''}</div></article>`).join('')}
     ${model.draft?profileForm(state,t):''}${renderReview(state,t)}${health(state,t)}${model.result?`<section class="analysis-row" role="status"><h3>${e(phrase(model.result.data.state||model.result.data.status,t))}</h3>${model.result.data.requires_restart?`<p>${t('client_restart')}</p>`:''}${model.result.data.changed_fields?evidence(model.result.data.changed_fields,t):''}</section>`:''}
