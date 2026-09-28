@@ -213,7 +213,7 @@ class Capture:
                 "active_lines": sum(line.state == "active" for line in self.routes.lines.values()),
                 "catalog_revision": health.get("catalog_revision", 0),
                 "config_revision": self.settings.view()["revision"] if self.settings else 0,
-                "health": {"recording": "degraded" if health.get("failed_count") or health.get("dropped_count") else "healthy",
+                "health": {"recording": "degraded" if health.get("degraded") else "healthy",
                            "capture": health,
                            "derivation": dict(self.workers.health) if self.workers else {},
                            "clients": {"last_error": self.clients.last_error if self.clients else None},

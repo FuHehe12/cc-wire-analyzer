@@ -17,6 +17,7 @@ from ccwa.store.catalog import Catalog
 from ccwa.store.db import canonical, now_us
 from ccwa.store.raw import RawDay
 from ccwa.store.types import CaptureHandle, ExchangeStart, RecorderLimits, safe_headers
+from ccwa.store.capture_recovery import CaptureRecovery, failure_reason
 
 
 class CaptureStore:
@@ -44,6 +45,7 @@ class CaptureStore:
         self._days = {}
         self._blocked_days = set()
         self._read_leases = {}
+        self._recovery = CaptureRecovery(self.limits.active_exchanges, self.limits.control_bytes)
 
     def start(self):
         if self._running:
@@ -84,7 +86,7 @@ class CaptureStore:
 
     def _failure(self, error):
         self._failed_count += 1
-        self._last_error = error.code if isinstance(error, AppError) else type(error).__name__
+        self._last_error = failure_reason(error)
 
     def _enqueue_control(self, kind, handle, data):
         # Every accepted handle reserves its final summary independently of events.
@@ -216,6 +218,8 @@ class CaptureStore:
         with self._condition:
             return {"active": len(self._active), "queue_bytes": self._queued_bytes, "queue_segments": self._queued_segments,
                     "failed_count": self._failed_count, "dropped_count": self._dropped_count,
+                    "degraded": bool(self._last_error or any(h.abandoned for h in self._active.values())),
+                    "pending_recovery": len(self._recovery.pending), "recovery_dropped_count": self._recovery.dropped,
                     "last_error": self._last_error, "catalog_revision": self.catalog_revision}
 
     def flush(self, timeout=5):
@@ -244,6 +248,7 @@ class CaptureStore:
     def _worker(self):
         try:
             while True:
+                self._recover_failures()
                 with self._condition:
                     if not self._queue and not self._stopping:
                         self._condition.wait(self.limits.flush_seconds)
@@ -317,6 +322,7 @@ class CaptureStore:
             usable = []
             for kind, handle, data, _ in messages:
                 if handle.failed:
+                    self._recovery.remember([(kind, handle, data, 0)], handle.abandoned)
                     continue
                 if kind == "begin":
                     data["ingest_seq"] = self.catalog.reserve(handle.key, day)
@@ -324,22 +330,42 @@ class CaptureStore:
                 usable.append((kind, handle, data))
             if not usable:
                 return
-            if day not in self._days:
-                self._days[day] = RawDay(self.root/"local"/day/"raw.sqlite", source_id=self.source_id, day=day,
-                                         capture_timezone=self.capture_timezone, run_id=self._run_id, source_host=self.source_host)
+            raw = self._open_day(day)
             self._fault("before_raw_commit", usable)
-            self._days[day].commit(usable)
+            raw.commit(usable)
             self._fault("after_raw_commit", usable)
             for kind, handle, _ in usable:
                 if kind == "begin":
                     self.catalog.confirm(handle.key)
             self.catalog_revision = self.catalog.revision
+            if not self._recovery.pending:
+                self._last_error = None
         except Exception as error:
             with self._condition:
                 self._failure(error)
                 for _, handle, _, _ in messages:
                     handle.failed = True
-                    handle.abandoned = "storage_failure"
+                    handle.abandoned = self._last_error
+                self._recovery.remember(messages, self._last_error)
+
+    def _open_day(self, day):
+        if day not in self._days:
+            self._days[day] = RawDay(self.root/"local"/day/"raw.sqlite", source_id=self.source_id, day=day,
+                capture_timezone=self.capture_timezone, run_id=self._run_id, source_host=self.source_host)
+        return self._days[day]
+
+    def _recover_failures(self):
+        if not self._recovery.pending:
+            return
+        try:
+            self._recovery.retry(self.catalog, self._open_day, self._fault)
+            with self._condition:
+                self.catalog_revision = self.catalog.revision
+                if not self._recovery.pending:
+                    self._last_error = None
+        except Exception as error:
+            with self._condition:
+                self._failure(error)
 
     def _open_read(self, key):
         ref, _ = self.catalog.locate(key)

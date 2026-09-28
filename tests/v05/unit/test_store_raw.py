@@ -119,7 +119,7 @@ def test_storage_failure_does_not_escape_producer(tmp_path):
     instance.finish(handle)
     assert instance.flush()
     assert instance.health()["failed_count"] >= 1
-    assert instance.health()["last_error"] == "OSError"
+    assert instance.health()["last_error"] == "storage_unavailable"
     instance.close()
     recovered = CaptureStore(tmp_path).start()
     try:
