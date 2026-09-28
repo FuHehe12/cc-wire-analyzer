@@ -40,6 +40,15 @@ def write_json(path: Path, data: dict, sid: str | None) -> None:
 
 
 def write_bytes(path: Path, data: bytes, sid: str | None) -> None:
+    _atomic_write(path, data, sid, preserve_permissions=False)
+
+
+def write_user_config(path: Path, data: bytes, sid: str | None) -> None:
+    """Keep the user's access policy; backups and runtime files stay private."""
+    _atomic_write(path, data, sid, preserve_permissions=True)
+
+
+def _atomic_write(path, data, sid, *, preserve_permissions):
     fd, name = tempfile.mkstemp(prefix=".ccwa-", suffix=".tmp", dir=path.parent)
     temporary = Path(name)
     try:
@@ -48,7 +57,11 @@ def write_bytes(path: Path, data: bytes, sid: str | None) -> None:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        temporary.replace(path)
+        if preserve_permissions:
+            from ccwa.app.file_permissions import replace_user_file
+            replace_user_file(temporary, path)
+        else:
+            temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
 

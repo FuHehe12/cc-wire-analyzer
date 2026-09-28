@@ -100,7 +100,7 @@ class UpstreamHistory:
                 self.write(self.root / f"restore-{backup_id}.json", raw)
                 if self.guard._read() != raw:
                     raise AppError("config_changed")
-                self.write(self.guard.path, patched)
+                self.guard.replace_config(self.guard.path, patched)
                 if self.guard._read() != patched:
                     raise AppError("config_changed")
                 backups = sorted(self.root.glob("restore-*.json"), key=lambda path: path.stat().st_mtime_ns, reverse=True)

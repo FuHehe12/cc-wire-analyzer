@@ -4,7 +4,7 @@ import asyncio
 import json
 from uuid import UUID
 
-from ccwa.app.files import HomeLock, read_json, write_bytes, write_json
+from ccwa.app.files import HomeLock, read_json, write_bytes, write_json, write_user_config
 from ccwa.app.recording import Recording
 from ccwa.core.errors import AppError
 from ccwa.proxy.forward import Forwarder
@@ -126,6 +126,7 @@ class Capture:
             self.guard = Takeover(self.config.claude_settings, self.config.home / "takeover",
                 self.runtime.boot_id, self.config.legacy_homes, lock_factory=HomeLock,
                 private_write=lambda path, data: write_bytes(path, data, self.sid), target_check=target_check,
+                replace_config=lambda path, data: write_user_config(path, data, self.sid),
                 restore_check=lambda address: inspect_target(parse_line({"upstream_url": address}), self.listeners()))
             await asyncio.to_thread(self.guard.recover)
         state = await asyncio.to_thread(read_json, self.config.home / "lines.json") or {"lines": []}

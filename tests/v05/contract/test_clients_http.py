@@ -7,6 +7,8 @@ import time
 import httpx
 import pytest
 
+from support.permissions import permissions
+
 from test_capture_http import command, line, runtime
 from test_query_http import eventually
 
@@ -41,6 +43,7 @@ def test_client_reads_and_local_history_restore_do_not_expose_credentials(server
 def test_force_kill_interrupts_connection_then_restart_restores_owned_config(server, serve_factory, fake_upstream, isolated_env, occupied_previous_port):
     path = Path(isolated_env.env["CCWA_V05_CLAUDE_SETTINGS"])
     original = path.read_bytes()
+    original_permissions = permissions(path)
     token = server.exchange()["ui_token"]
     selected = command(server, "/api/ui/lines", {"upstream_url": fake_upstream.url,
         "origin_kind": "takeover", "client": "claude"}, token).json()["data"]
@@ -48,6 +51,7 @@ def test_force_kill_interrupts_connection_then_restart_restores_owned_config(ser
         "expected_runtime_revision": runtime(server)["runtime_revision"]}, token)
     assert began.status_code == 200, began.text
     assert json.loads(path.read_bytes())["env"]["ANTHROPIC_BASE_URL"] == selected["proxy_url"]
+    assert permissions(path) == original_permissions
     def request():
         with httpx.Client(trust_env=False, timeout=5) as client:
             return client.post(selected["proxy_url"]+"/v1/messages", json={"stream": True, "messages": []},
@@ -66,6 +70,7 @@ def test_force_kill_interrupts_connection_then_restart_restores_owned_config(ser
         assert other.ready["port"] == server.ready["port"]
     restarted = serve_factory(port=server.ready["port"])
     assert path.read_bytes() == original
+    assert permissions(path) == original_permissions
     assert runtime(restarted)["previous_exit"]["reason"] == "unclean"
     assert runtime(restarted)["recording_sessions"] == []
     page = eventually(restarted, "/api/steps?limit=5", lambda value: bool(value["data"]["items"]))

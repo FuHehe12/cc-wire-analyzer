@@ -14,11 +14,12 @@ FIELD = ("env", "ANTHROPIC_BASE_URL")
 
 class Takeover:
     def __init__(self, config_path: Path, root: Path, boot_id: str, legacy_homes,
-                 *, lock_factory, private_write, target_check, restore_check):
+                 *, lock_factory, private_write, target_check, restore_check, replace_config=None):
         self.path, self.root, self.boot_id = config_path, root, boot_id
         self.legacy_homes = tuple(legacy_homes)
         self.lock_factory, self.write, self.target_check = lock_factory, private_write, target_check
         self.restore_check = restore_check
+        self.replace_config = replace_config or private_write
         self.lease = None
         self.lock = None
         self.last_result = None
@@ -94,7 +95,7 @@ class Takeover:
                     if attempt == 0:
                         continue
                     raise AppError("config_changed")
-                self.write(self.path, patched_bytes)
+                self.replace_config(self.path, patched_bytes)
                 if field_value(self._read()) != patched:
                     raise AppError("config_changed")
                 self.lease["state"] = "active"
@@ -134,7 +135,7 @@ class Takeover:
                     updated = patch_field(updated, ("env",), {}, MISSING)
                 if self._read() != raw:
                     raise AppError("config_changed")
-                self.write(self.path, updated)
+                self.replace_config(self.path, updated)
                 if field_value(self._read()) != original:
                     raise AppError("config_changed")
                 result["status"] = "restored"
