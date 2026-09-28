@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timezone
 from urllib.parse import urlencode, quote
 
+from ccwa.core.text_boundary import page_text
 from ccwa.core.errors import AppError
 from ccwa.core.schema import object_schema
 from ccwa.query.cursors import Cursors, canonical
@@ -107,7 +108,11 @@ class SnapshotReads:
         if amount < 0:
             raise AppError("range_invalid")
         while True:
-            content = self.snapshots.read_part(path["id"], path["part"], offset_chars=offset, length_chars=max(1, amount))
+            content = self.snapshots.read_part(path["id"], path["part"], offset_chars=offset, length_chars=min(1048576, max(1, amount+1)))
+            content["text"] = page_text(content["text"], amount, complete=offset+len(content["text"]) == content["total_chars"])
+            end = offset+len(content["text"])
+            content.update(length_chars=len(content["text"]), truncated=end < content["total_chars"],
+                next_offset_chars=end if end < content["total_chars"] else None)
             result = self.response(operation, value, options, path, content, content["next_offset_chars"])
             if len(canonical(result)) <= options["max_bytes"]:
                 return result

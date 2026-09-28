@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 
+from ccwa.core.text_boundary import grapheme_end
 from ccwa.core.errors import AppError
 
 PROMPT_VERSION = "recorded-text-2"
@@ -18,12 +19,15 @@ def segments(blocks, limit):
         if not isinstance(block, str) or len(block) > 65536:
             raise AppError("input_too_large")
         pending += block
-        while len(pending) >= limit:
+        while len(pending) > limit:
             head = pending[:limit]
             # Prefer paragraph/sentence boundaries in the latter half. Preserve
             # every separator and combining scalar, including empty paragraphs.
             stops = list(re.finditer(r"\n\n|[。！？.!?](?:\s|$)", head))
             end = next((match.end() for match in reversed(stops) if match.end() >= limit//2), limit)
+            end = grapheme_end(pending, end, complete=False)
+            if not end:
+                raise AppError("input_too_large", details={"reason": "minimum_grapheme_budget"})
             yield {"start": position, "end": position+end, "text": pending[:end]}
             position += end
             pending = pending[end:]

@@ -87,11 +87,12 @@ def test_keyset_freezes_new_records_annotations_and_cursor_budget(system):
     query.cursors.secret = b"another-boot"
     with pytest.raises(AppError) as error:
         read(system, params={"cursor": cursor})
-    assert error.value.code == "cursor_expired"
+    assert error.value.code == "bad_parameter"
+    assert error.value.details["reason"] == "invalid_cursor"
 
 
 def test_content_is_reconstructed_on_unicode_boundaries_with_budget(system):
-    text = "中😀e\u0301<&>"*600
+    text = "中😀e\u0301<&>👨‍👩‍👧‍👦🇨🇳"*600
     step = record(system[0], text)
     replay(system)
     outline = read(system, "steps.get", path={"id": step})
@@ -99,12 +100,15 @@ def test_content_is_reconstructed_on_unicode_boundaries_with_budget(system):
     content = next(item for item in links if item["unicode_chars"] == len(text))
     target = {"id": step, "part": content["part_id"]}
     params = {"snapshot_id": outline["snapshot_id"], "field": content["field"], "max_bytes": 3500}
+    import regex
+    boundaries = {0, *(match.end() for match in regex.finditer(r"\X", text))}
     joined = ""
     while True:
         result = read(system, "steps.part", params, target)
         assert len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()) <= 3500
         assert result["data"]["offset_chars"] == len(joined)
         joined += result["data"]["text"]
+        assert len(joined) in boundaries
         if result["data"]["is_last"]:
             break
         params["offset_chars"] = len(joined)

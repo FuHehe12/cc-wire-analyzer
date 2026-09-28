@@ -3,6 +3,7 @@
 import hashlib
 import json
 
+from ccwa.core.text_boundary import page_text
 from ccwa.core.errors import AppError
 from ccwa.store.db import opened, transaction, canonical
 
@@ -129,7 +130,8 @@ class ModelResults:
         total = len(row[1])
         if not 0 <= offset <= total:
             raise AppError("range_invalid")
-        text = row[1][offset:offset+length]
+        text = row[1][offset:offset+length+1]
+        text = page_text(text, length, complete=offset+len(text) == total)
         end = offset+len(text)
         return {"text": text, "offset_chars": offset, "length_chars": len(text), "total_chars": total,
             "sha256": sha, "next_offset_chars": end if end < total else None}

@@ -24,6 +24,7 @@ dependencies = [
     # updater 显式用 certifi 的 bundle；Windows 走系统证书存储本来就通，不用它。
     "certifi>=2024.0",
     "tzdata>=2025.2",
+    "regex>=2025.7.34,<2027",
 ]
 
 [project.optional-dependencies]

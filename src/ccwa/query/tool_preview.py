@@ -1,5 +1,6 @@
 # feature_ids: TOOL-01, APP-04, NFR-11
 """Bounded inline tool evidence; complete contents retain frozen read links."""
+from ccwa.core.text_boundary import grapheme_end
 from ccwa.core.ids import decode_step_id, DayRef
 from ccwa.query.cursors import canonical
 
@@ -13,16 +14,16 @@ def preview(service, context, step_id, ref, *, budget):
     length = min(size, max(0, budget)) if size is not None else 0
     # Every Unicode scalar takes at least one serialized byte. Read only that
     # bounded candidate, then account for UTF-8 and JSON escaping exactly.
-    value = service.derived.read_content(DayRef(day.source_id, day.day), ref["read_ref"], root, 0, length)
+    value = service.derived.read_content(DayRef(day.source_id, day.day), ref["read_ref"], root, 0, length+1)
     text = value["text"]
-    low, high = 0, len(text)
+    low, high = 0, min(length, len(text))
     while low < high:
         middle = (low+high+1)//2
         if len(canonical(text[:middle]))-2 <= budget:
             low = middle
         else:
             high = middle-1
-    text = text[:low]
+    text = text[:grapheme_end(text, low, complete=len(text) == value["total_chars"])]
     return {"text": text, "total_chars": value["total_chars"],
             "is_last": len(text) == value["total_chars"],
             "content_hash": value["content_hash"],

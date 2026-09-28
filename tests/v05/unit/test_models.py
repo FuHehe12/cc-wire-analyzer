@@ -216,3 +216,12 @@ def test_model_http_cancel_interrupts_blocked_read():
     with pytest.raises(JobCancelled):
         asyncio.run(client.send(profile, "system", "data", context, lambda: None))
     assert time.monotonic()-started < 2
+
+
+def test_model_segments_do_not_bisect_graphemes_across_input_blocks():
+    import regex
+    text = "x"*499 + "👨‍👩‍👧‍👦" + "e\u0301"*600 + "🇨🇳"*80
+    rows = list(segments((text[n:n+500] for n in range(0, len(text), 500)), 500))
+    ends = {match.end() for match in regex.finditer(r"\X", text)}
+    assert all(row["end"] in ends for row in rows)
+    assert "".join(row["text"] for row in rows) == text

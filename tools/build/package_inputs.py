@@ -4,7 +4,7 @@ from pathlib import Path
 DATA_FILES = [("src/templates/v05", "templates/v05"), ("src/static/v05", "static/v05"),
     ("src/static/fonts", "static/fonts"), ("src/static/icons", "static/icons"),
     ("src/ccwa/app/dsh_inspect.mjs", "ccwa/app")]
-HIDDEN_IMPORTS = ["brotli", "zstandard", "sqlite3"]
+HIDDEN_IMPORTS = ["brotli", "zstandard", "sqlite3", "regex", "regex._regex"]
 
 
 def payload(root):
@@ -15,7 +15,7 @@ def payload(root):
     # without this file identify themselves as dev, never a released version.
     if (root/"src/_version.py").is_file():
         data.append((str(root/"src/_version.py"), "."))
-    for package in ("aiohttp", "httpx", "jsonschema", "referencing", "pywebview", "zstandard", "brotli", "certifi", "tzdata"):
+    for package in ("aiohttp", "httpx", "jsonschema", "referencing", "pywebview", "zstandard", "brotli", "certifi", "tzdata", "regex"):
         data.extend(copy_metadata(package))
     data.extend(collect_data_files("tzdata"))
     data.extend(collect_data_files("certifi"))

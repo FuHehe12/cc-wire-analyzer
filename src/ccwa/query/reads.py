@@ -6,6 +6,7 @@ from datetime import datetime, timezone, timedelta
 import time
 from urllib.parse import quote, urlencode
 
+from ccwa.core.text_boundary import page_text
 from ccwa.core.errors import AppError
 from ccwa.core.ids import DayRef, decode_step_id
 from ccwa.core.scope import Scope, PageRequest, parse_scope_page, parse_timestamp
@@ -287,7 +288,8 @@ class ReadService:
         if offset > total:
             raise AppError("range_invalid")
         while True:
-            content = self.derived.read_content(DayRef(record["source_id"], record["day"]), item["ref"]["read_ref"], generation, offset, length)
+            content = self.derived.read_content(DayRef(record["source_id"], record["day"]), item["ref"]["read_ref"], generation, offset, min(total-offset, length+1))
+            content["text"] = page_text(content["text"], length, complete=offset+len(content["text"]) == total)
             next_offset = offset+len(content["text"])
             link = f"/api/steps/{path['id']}/parts/{quote(path['part'], safe='')}?"+urlencode({"field": item["ref"]["field"],
                 "snapshot_id": context["snapshot_id"], "offset_chars": next_offset, "max_bytes": page.max_bytes}) if next_offset < total else None
