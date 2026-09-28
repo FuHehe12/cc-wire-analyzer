@@ -2,6 +2,7 @@
 """Read normalized content through an injected reader, never from raw files."""
 import hashlib
 import json
+import re
 
 from ccwa.protocol.types import ContentRef, to_dict
 
@@ -96,8 +97,33 @@ def sequence(parsed, direction, reader, *, content=True, candidate=0):
         if box.container_id != previous:
             grouped.append({"role": box.role, "raw_type": box.raw_type, "parts": []})
             previous = box.container_id
-        grouped[-1]["parts"].append(normalized_part(part, reader, content=content))
+        if parsed.protocol == "chat" and empty_chat_scalar(part):
+            continue
+        value = normalized_part(part, reader, content=content)
+        grouped[-1]["parts"].append((chat_order(part), value) if parsed.protocol == "chat" else value)
+    if parsed.protocol == "chat":
+        # content, reasoning_content and tool_calls are independent JSON fields.
+        # Arrival order is retained in raw evidence, not treated as object order.
+        for group in grouped:
+            group["parts"] = [value for _, value in sorted(group["parts"], key=lambda pair: pair[0])]
     return grouped
+
+
+def empty_chat_scalar(part):
+    ref = part.payload.get("content")
+    return (part.kind in {"text", "reasoning"} and isinstance(ref, ContentRef) and ref.unicode_chars == 0
+        and any(re.search(r"/(?:content|reasoning_content|reasoning)$", source.json_pointer or "") for source in part.source_refs))
+
+
+def chat_order(part):
+    for source in part.source_refs:
+        pointer = source.json_pointer or ""
+        call = re.search(r"/tool_calls/(\d+)(?:/|$)", pointer)
+        if call:
+            return 2, int(call[1])
+        if re.search(r"/(?:reasoning_content|reasoning)$", pointer):
+            return 1, 0
+    return 0, 0  # Preserve order within the content array, including media.
 
 
 def fingerprint(value):

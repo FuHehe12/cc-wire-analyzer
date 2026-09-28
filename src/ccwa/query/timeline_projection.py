@@ -20,7 +20,8 @@ def step_from_record(record, parsed):
     client, version = record.get("client_hint") or "unknown", None
     for agent in agents:
         for name, pattern in (("claude_code", r"^claude-cli/([^\s]+)"),
-                              ("opencode", r"^opencode/([^\s]+)"), ("dsh", r"^dsh/([^\s]+)")):
+                              ("opencode", r"^opencode/(?:latest/)?([^\s/]+)(?:/cli)?(?:\s|$)"),
+                              ("dsh", r"^(?:dsh|deepseek-harness)/([^\s]+)")):
             match = re.match(pattern, agent, re.I)
             if match and client in ("unknown", name, "claude" if name == "claude_code" else name):
                 client, version = name, match[1]

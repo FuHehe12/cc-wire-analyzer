@@ -20,6 +20,48 @@ from test_protocol import exchange
 from test_timeline import make_step, reply, cc_headers
 
 
+@pytest.mark.parametrize("client,agent,version,title", [
+    ("opencode","opencode/latest/2.0.15/cli","2.0.15","You are a title generator. You output ONLY a thread title. Nothing else."),
+    ("dsh","deepseek-harness/0.1.5-rc.2 (+https://github.com/deepseek-ai/deepseek-harness)","0.1.5-rc.2","Create a concise title for an AI coding-assistant session from the supplied human messages."),
+])
+def test_recorded_client_version_and_explicit_title_shape(run, client, agent, version, title):
+    from ccwa.query.timeline_projection import step_from_record
+    step = make_step(300,protocol='chat',client=client,headers=[('User-Agent',agent)],messages=[{'role':'system','content':title},{'role':'user','content':'fixture task'}])
+    record = {'run_id':'run','events':[],'client_hint':client,'source_id':step.source_id,'line_id':'line',
+        'upstream_safe':'https://synthetic.invalid','request_target_safe':step.path,'day':step.day,
+        'started_mono_ns':0,'started_utc_us':1,'capture_state':'complete','transport_end':'normal','status_code':200}
+    restored = step_from_record(record,step.parsed)
+    assert restored.client_version == version
+    item = run([restored])[0]
+    assert item['classification']['kind'] == 'title' and item['turn'] is None
+    unknown = run([replace(restored,client_version='unverified')])[0]
+    assert unknown['classification']['kind'] == 'other'
+
+
+@pytest.mark.parametrize("blank_reasoning", [False, True])
+def test_real_chat_scalar_field_order_and_empty_deltas_preserve_tool_loop(run, blank_reasoning):
+    messages, steps = [{"role":"user","content":"inspect fixtures"}], []
+    for index in range(9):
+        thinking = "" if blank_reasoning else f"reasoning {index}"
+        text = "" if index%2 == 0 else f"reading item {index}"
+        call = {"id":f"call-{index}","type":"function","function":{"name":"read","arguments":json.dumps({"path":f"fixture-{index}"})}}
+        frames = [event({"id":"reply", "choices":[{"index":0,"delta":value,"finish_reason":None}]}) for value in (
+            {"role":"assistant","reasoning_content":thinking}, {"tool_calls":[{"index":0,**call}]}, {"content":text})]
+        frames += [event({"id":"reply","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}), b"data: [DONE]\n\n"]
+        step = make_step(100+index,protocol="chat",client="opencode",version="2.0.15",messages=list(messages))
+        wire = exchange("chat",request={"model":"m","messages":list(messages),"stream":True},response=b"".join(frames),stream=True)
+        step = replace(step,parsed=parse_exchange(replace(wire,exchange_key=step.parsed.exchange_key)))
+        steps.append(step)
+        assistant = {"role":"assistant","tool_calls":[call]}
+        if text: assistant['content'] = text
+        if thinking: assistant['reasoning_content'] = thinking
+        messages.extend([assistant,{"role":"tool","tool_call_id":call['id'],"content":f"result {index}"}])
+    values = run(steps)
+    assert len({v['turn']['turn_id'] for v in values if v['turn']}) == 1
+    assert all(v['turn'] is not None for v in values)
+    assert all(v['context']['reason'] is None for v in values[1:])
+
+
 @pytest.fixture(params=("pure", "indexed"))
 def run(request, tmp_path):
     def execute(steps):

@@ -15,6 +15,10 @@ TITLE = ("5-10 word title", "write a short title", "generate a concise title", "
 COMPACT = ("detailed summary of the conversation", "summary of our conversation so far", "create a summary of the conversation")
 SELF_PROMPTS = ("[SUGGESTION MODE: Suggest what the user might naturally type next", "The user stepped away", "Perform a web search for the query:")
 MACHINE_NOTIFICATIONS = ("[SYSTEM NOTIFICATION", "Another Claude session sent a message:")
+CLIENT_TITLES = {
+    ("opencode", "2.0.15"): "You are a title generator. You output ONLY a thread title. Nothing else.",
+    ("dsh", "0.1.5-rc.2"): "Create a concise title for an AI coding-assistant session from the supplied human messages.",
+}
 
 
 def classify(step, signals, context, reader):
@@ -43,6 +47,12 @@ def classify(step, signals, context, reader):
         if parents:
             evidence.extend(Evidence("reported_parent", (s.source_ref,)) for s in parents)
             return result("subagent", "reported_parent", "reported")
+        title = CLIENT_TITLES.get((step.client, step.client_version))
+        if title and not parsed.request.tools:
+            for text, refs in system_texts(parsed, reader):
+                if text == title or text.startswith(title+"\n"):
+                    evidence.append(Evidence("verified_title_declaration", refs))
+                    return result("title", "verified_title_declaration")
         return result("other", "unverified_client_rules", "unresolved", "client_rules_unverified")
     texts = system_texts(parsed, reader)
     system = "\n".join(text for text, _ in texts).lower()
