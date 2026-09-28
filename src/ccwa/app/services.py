@@ -263,6 +263,7 @@ class Services:
                 except Exception:
                     failures.append("capture")
             if failures:
+                print(json.dumps({"event": "shutdown_incomplete", "components": failures}), file=sys.stderr, flush=True)
                 raise AppError("internal", message="Shutdown incomplete; runtime ownership retained",
                                details={"components": failures})
             if self.runtime is not None:
@@ -280,6 +281,9 @@ class Services:
         else:
             self.lock.close()
             self.owns_home = False
+            if self.runtime is not None:
+                print(json.dumps({"event": "exit", "reason": reason, "at": utc_now(),
+                                  **self.runtime.record()}), flush=True)
 
 
 def build_services(config: Config, resources: Resources) -> Services:

@@ -13,6 +13,9 @@ def render(data: Any, format_name: str = "json", *, html_context=None) -> str:
         return dumps(data)
     plain = dumps(data, pretty=True)
     if format_name == "markdown":
+        if isinstance(data, dict) and set(data) == {"schema_version", "operations", "errors", "actions", "usage"} and not data["errors"] and not data["actions"]:
+            from ccwa.query.guide import markdown
+            return markdown(data)
         # Indented code cannot be closed by text that happens to contain ```.
         return "\n".join("    " + line for line in plain.splitlines()) + "\n"
     if format_name == "html":

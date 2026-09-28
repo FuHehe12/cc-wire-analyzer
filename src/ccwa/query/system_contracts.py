@@ -8,6 +8,9 @@ def register_system(registry, handler, stop):
     text, nulltext = {"type": "string"}, {"type": ["string", "null"]}
     instance = object_schema({"instance_id": text, "boot_id": text, "pid": {"type": "integer"},
         "port": {"type": "integer"}, "version": nulltext, "started_at": nulltext,
+        "recording_state": {"enum": [None, "stopped", "starting", "recording", "stopping", "faulted"]},
+        "active_connections": {"type": ["integer", "null"], "minimum": 0},
+        "active_lines": {"type": ["integer", "null"], "minimum": 0},
         "status": {"enum": ["online", "unreachable", "unchecked"]}, "current": {"type": "boolean"}})
     result = object_schema({"home": text, "logs": text, "discovery_home": text,
         "platform": text, "python_version": text, "sqlite_version": text,

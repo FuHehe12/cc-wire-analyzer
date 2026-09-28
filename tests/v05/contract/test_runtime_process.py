@@ -84,6 +84,10 @@ def test_owned_lock_without_ready_times_out_and_is_not_stolen(isolated_env, serv
 def test_normal_shutdown_removes_control_and_restarts(server, serve_factory, isolated_env):
     identity = server.ready.copy()
     assert server.finish(graceful=True) == 0
+    endings = [json.loads(line) for line in server.stdout_lines if json.loads(line).get("event") == "exit"]
+    assert len(endings) == 1
+    assert endings[0]["reason"] == "clean"
+    assert endings[0]["boot_id"] == identity["boot_id"]
     assert not (isolated_env.home / "control.json").exists()
     assert not list(isolated_env.discovery.glob("*.json"))
     restarted = serve_factory(port=identity["port"])
@@ -97,6 +101,7 @@ def test_strong_kill_releases_os_lock_and_rotates_credentials(server, serve_fact
     old_credential = server.credentials()["credential"]
     session = server.exchange()
     server.finish()
+    assert not any(json.loads(line).get("event") == "exit" for line in server.stdout_lines)
     restarted = serve_factory(port=old_identity["port"])
     assert restarted.ready["instance_id"] == old_identity["instance_id"]
     assert restarted.ready["boot_id"] != old_identity["boot_id"]
@@ -134,7 +139,8 @@ def test_all_candidates_busy_exits_without_ready(serve_factory, isolated_env):
         process = serve_factory(wait=False, port=5150)
         assert process.process.wait(timeout=10) != 0
         process.finish()
-        assert not process.stdout_lines
+        assert [json.loads(line)["event"] for line in process.stdout_lines] == ["exit"]
+        assert json.loads(process.stdout_lines[0])["reason"] == "startup_failed"
         assert not (isolated_env.home / "runtime.json").exists()
         assert not list(isolated_env.discovery.glob("*.json"))
     finally:

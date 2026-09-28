@@ -227,11 +227,8 @@ class Registry:
 
     def help(self, topic: str | None = None) -> dict[str, Any]:
         if topic is None:
-            return {"schema_version": 1, "operations": [
-                {"operation_id": spec.operation_id, "method": spec.method, "path": spec.path,
-                 "question_ids": list(spec.question_ids), "summary": spec.summary}
-                for spec in self.specs() if spec.audience == "shared"], "errors": [], "actions": [],
-                "usage": "Read the index first; GET /api/ai-guide?topic=<operation_id> for exact parameters, result schema and errors. CLI: help <operation_id> --json; query <operation_id> --param KEY=VALUE. Reads default to recent data; use explicit source/since/until for history. Follow next.page and next.parts unchanged; coverage and null values report missing evidence. Long queries return a job: poll jobs.get, then follow result_ref. Writes require a UUID Idempotency-Key. UI operations require the desktop capability and are omitted from this index."}
+            from ccwa.query.guide import index
+            return index(self.specs, lambda: tuple(self._specs.values()))
         # UI bootstrap explicitly asks for the full catalog. This exposes only
         # schemas, never control tokens; ordinary Agent help stays bounded.
         selected = self.specs() if topic == "contracts" else (self.get(topic),)

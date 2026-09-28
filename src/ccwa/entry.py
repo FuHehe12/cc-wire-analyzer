@@ -114,14 +114,18 @@ async def _serve(config, resources) -> int:
         value = getattr(signal, name, None)
         if value is not None:
             previous[value] = signal.signal(value, stopped)
+    reason = "clean"
     try:
         result = await services.start()
         print(json.dumps(result), flush=True)
         if result["event"] == "ready":
             await stop.wait()
         return 0
+    except BaseException:
+        reason = "unclean"
+        raise
     finally:
-        await services.close()
+        await services.close(reason=reason)
         for value, handler in previous.items():
             signal.signal(value, handler)
 
@@ -207,14 +211,27 @@ def main(argv: list[str] | None = None) -> int:
         if stream is not None and hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
+        arguments = list(sys.argv[1:] if argv is None else argv)
+        if arguments in (["--help"], ["-h"]) or arguments[:1] == ["help"]:
+            from ccwa.query.guide import static_guide
+            from ccwa.query.render import render
+            parser = argparse.ArgumentParser(prog="ccwa help")
+            parser.add_argument("topic", nargs="?")
+            parser.add_argument("--json", action="store_true")
+            help_args = parser.parse_args([] if arguments[0] != "help" else arguments[1:])
+            if help_args.topic is not None:
+                data = _registry().help(help_args.topic)
+            else:
+                try:
+                    data = _registry().help()
+                except Exception:
+                    data = static_guide()
+            print(render(data, "json" if help_args.json else "markdown"), end="\n")
+            return 0
         args = _parser().parse_args(argv)
         if (args.worker and not args.ccwa_update_helper) or (args.ccwa_update_helper and args.command is not None):
             raise AppError("bad_parameter", details={"reason": "invalid_update_helper_invocation"})
         registry = _registry()
-        if args.command == "help":
-            data = registry.help(args.topic)
-            print(json.dumps(data, ensure_ascii=False) if args.json else registry.render(data, "markdown"))
-            return 0
         if args.command == "schema":
             print(json.dumps(registry.export_schema(), ensure_ascii=False) if args.format == "json" else registry.export_jsdoc())
             return 0

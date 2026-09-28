@@ -39,9 +39,11 @@ async def inspect(config, runtime):
             _, pending = await asyncio.wait(tasks, timeout=2)
         result = []
         for value, task in zip(values, tasks):
-            status = "unchecked" if task in pending else "online" if task.result() else "unreachable"
+            live = None if task in pending else task.result()
+            status = "unchecked" if task in pending else "online" if live else "unreachable"
             result.append({**{key: value[key] for key in ("instance_id", "boot_id", "pid", "port")},
                 **{key: value.get(key) if isinstance(value.get(key), str) else None for key in ("version", "started_at")},
+                **{key: live.get(key) if live else None for key in ("recording_state", "active_connections", "active_lines")},
                 "status": status, "current": value["instance_id"] == runtime.instance_id})
         return {"home": str(config.home), "logs": str(config.home/"logs"), "discovery_home": str(config.discovery_home),
             "platform": sys.platform, "python_version": runtime.resources.python_version,
