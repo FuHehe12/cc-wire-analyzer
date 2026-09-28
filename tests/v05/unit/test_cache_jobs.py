@@ -171,3 +171,65 @@ def test_raw_deletion_invalidates_dependent_timeline_without_blocking_next_repla
     worker.publish_available([staged])
     assert store.cache.timeline_ready({str(raw.source_id)})
     assert all(v["day"] == kept.day.isoformat() for v in store.get_generation(kept)["raw_watermarks"])
+
+
+def test_eviction_and_demand_rebuild_preserve_every_part_and_conversation(system):
+    import hashlib
+    raw, artifacts, store = system[:3]
+    first = {"role":"user", "content":"检查起点 😀 e\u0301"}
+    call = {"type":"tool_use", "id":"read-one", "name":"Read", "input":{"path":"synthetic.txt"}}
+    result = {"role":"user", "content":[{"type":"tool_result", "tool_use_id":"read-one", "content":"中间工具结果 👨‍👩‍👧‍👦"}]}
+    history = [first, {"role":"assistant", "content":[call]}, result]
+    final_history = history + [{"role":"assistant", "content":"已核对"}, {"role":"user", "content":"再检查尾部"}]
+    handles = [record(system, request={"model":"synthetic", "messages":[first]},
+        response={"type":"message", "role":"assistant", "content":[call], "stop_reason":"tool_use"}),
+        record(system, stamp=1780185600000001, request={"model":"synthetic", "messages":history}),
+        record(system, stamp=1780185600000002, request={"model":"synthetic", "messages":final_history})]
+    publish(system)
+    query = ReadService(raw, store, artifacts)
+    leases = set()
+    def read(operation, params):
+        value = query.read(operation, params)
+        if value.get("snapshot_id"):
+            leases.add(value["snapshot_id"])
+        return value
+    def inspect():
+        values = []
+        for handle in handles:
+            outline = read("steps.get", {"_context":{"path":{"id":handle.step_id}}})
+            assert not outline["data"]["pending"]
+            parts = []
+            for part in outline["data"]["parts"]:
+                page = read("steps.part", {"snapshot_id":outline["snapshot_id"], "field":part["field"],
+                    "_context":{"path":{"id":handle.step_id, "part":part["part_id"]}}})
+                assert not page["truncated"]
+                parts.append(({key:part.get(key) for key in ("direction","role","kind","field","visibility","unicode_chars")},page["data"]["text"]))
+            wire = {direction:hashlib.sha256(raw.read_raw(handle.step_id,direction).bytes).hexdigest() for direction in ("request","response")}
+            values.append((outline["data"]["step"]["session_id"],parts,wire))
+        sessions = read("sessions.list", {"client_session_id":"s"})["data"]["items"]
+        assert len(sessions) == 1 and sessions[0]["step_count"] == 3
+        assert sessions[0]["turn_count"] == 2
+        return values, [{key:item.get(key) for key in ("session_id","step_count","turn_count","client_session_id")} for item in sessions]
+    before = inspect()
+    for lease in leases:
+        store.release_snapshot(lease)
+    leases.clear()
+    days = {DayRef(raw.source_id, handle.day) for handle in handles}
+    for day in days:
+        assert store.cache.evict(raw,day)
+        assert store.get_generation(day) is None
+    jobs = JobManager(artifacts)
+    worker = ReplayWorkers(raw,store,lambda:None,jobs=jobs,cache_days=lambda:0)
+    jobs.start()
+    try:
+        with pytest.raises(AppError) as caught:
+            read("sessions.list", {"client_session_id":"s"})
+        assert caught.value.details["reason"] == "cache_rebuilding"
+        assert jobs.wait_idle(30)
+        assert jobs.get(caught.value.details["job_id"])["state"] == "succeeded"
+        assert inspect() == before
+        assert all(store.get_generation(day) is not None for day in days)
+    finally:
+        for lease in leases:
+            store.release_snapshot(lease)
+        jobs.close()
