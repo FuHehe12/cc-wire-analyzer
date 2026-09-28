@@ -1,10 +1,11 @@
 // feature_ids: APP-02, PRO-05, SEQ-05, CON-02, NFR-07, NFR-08
+import {applyDisplay,displayMirror,createPreferenceSaver,observeSystemAppearance} from './services/preferences.mjs';
 import {shouldFollow} from './core/follow.mjs';
 import {createUiNavigation,navigationAction} from './services/ui-navigation.mjs';
 import {workspaceKey} from './render/keyboard.mjs';
 import {stopService} from './services/service-stop.mjs';
 import {completeAnalysisText} from './services/analysis-copy.mjs';
-import {currentDisplay,editDisplay,preferenceChanges,restoreWorkspace} from './core/display.mjs';
+import {currentDisplay,editDisplay,restoreWorkspace} from './core/display.mjs';
 import {readPrepared} from './services/prepared-query.mjs';
 import {locateStep} from './services/session-location.mjs';
 import {createAnnotationsController} from './services/annotations.mjs';
@@ -42,7 +43,7 @@ import {createClientsController} from './services/clients.mjs';
 import {comparisonSelection,comparisonCandidate,comparisonReplace,comparisonParams} from './core/compare.mjs';
 import {createAnalysisController,analysisOperations,analysisItems} from './services/analysis.mjs';
 const root=document.getElementById('app');
-let disposeEditing=null,navigation=null;
+let disposeEditing=null,navigation=null,preferenceSaver=null,disposeSystemAppearance=null;
 let disposed=false, api, polling, jobWatcher, copyAbort=null, renderBusy=false, selectionEpoch=0;
 const actionsInFlight=new Map(), uncertainWrites=new Map();
 const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -220,7 +221,7 @@ async function openToolResult(occurrence) {
 async function loadSystem(){if(!state.authorized||!available('ui.system.info'))return;state.systemStatus='loading';render();try{state.system=await api.read('ui.system.info');state.systemStatus='ready';}catch(error){state.systemStatus='error';throw error;}finally{scheduleRender();}}
 async function refreshRuntime(){const page=await api.read('runtime.get');state.runtime=page.data;scheduleRender();return page.data;}
 async function navigate(view) {
-  if(view==='capture')view='requests';copyAbort?.abort();state.full=false;state.view=view;state.error=null;render();
+  if(view==='capture')view='requests';copyAbort?.abort();state.full=false;state.view=view;state.error=null;if(['requests','sessions'].includes(view))preferenceSaver?.save();render();
   if(view==='settings'){state.retentionController.sync(state.settings);state.connectionsController.sync();state.connectionsController.load().catch(fail);if(state.authorized)await Promise.all([state.updatesController.load(),loadSystem()]);}
   if(view==='connect'){await Promise.all([state.contracts.has('clients.list')?state.clientsController.load():null,state.connectionsController.load()]);}
   if(view==='requests'&&!state.list.pages.length)await loadList();
@@ -273,7 +274,9 @@ async function action(name,value,element) {
   if(name==='follow-new'){state.followNew=!state.followNew;render();if(shouldFollow(state,{selection:globalThis.getSelection()?.toString()}))return loadList();return;}
   if(name==='history-back'||name==='history-forward')return navigation?.[name==='history-back'?'back':'forward']();
   if(name==='service-stop'){const page=await stopService({readRuntime:refreshRuntime,review:runtime=>askReview(ui('service_stop_confirm',state.language)+'\n\n'+runtime.instance_id),write});if(page){state.serviceDraining=true;polling.dispose();announce(ui('service_draining',state.language));}return;}
-  if(name==='column-move'){editDisplay(state,'move',Number(element.dataset.offset),value);render();return;}
+  if(name==='preferences-retry')return preferenceSaver?.save();
+  if(name==='preferences-restore'){if(preferenceSaver?.restore())loadList(state.view==='sessions'?'sessions':'list').catch(fail);return;}
+  if(name==='column-move'){editDisplay(state,'move',Number(element.dataset.offset),value);preferenceSaver?.save();render();return;}
   if(name==='view')return navigate(value);
   if(name==='recover'&&state.recovery){const kind=state.recovery.kind,view={open_settings:'settings',open_client_setup:'connect',open_storage:'data',inspect_job:'jobs',review_outcome:'jobs'}[kind];state.recovery=null;if(view)return navigate(view);if(kind==='refresh_state')return refreshRuntime();if(['restart_query','retry_later'].includes(kind))return action('refresh','',element);if(kind==='adjust_range'){document.getElementById('since')?.focus();return;}if(kind==='split_input')return navigate('settings');}
   if(name==='annotation-open')return state.annotationController.open(state.selected.id);
@@ -415,11 +418,7 @@ async function action(name,value,element) {
   if(name==='start-line'){
     const result=await write('recording.start',{mode:'manual',line_ids:[value],expected_runtime_revision:state.runtime.runtime_revision});if(result){state.runtime=result.data.runtime;await refreshRuntime();}return;
   }
-  if(name==='save-settings'){
-    if(!state.settings||!state.authorized){announce(ui('desktop_needed',state.language));return;}
-    const submitted=stableJson(preferenceChanges(state,timezone));const page=await write('ui.config.save',{expected_revision:state.settings.revision,changes:JSON.parse(submitted)});
-    if(page){state.settings=page.data;state.preferenceDirty=stableJson(preferenceChanges(state,timezone))!==submitted;state.settingsSaved=!state.preferenceDirty;render();}return;
-  }
+
   if(name==='raw'){
     const pane=value==='preview'?'request':value;const ref=state.controllers[value].snapshot().ref;
     const outline=state.cache.get(state.controllers[value].snapshot().outlineKey);
@@ -432,7 +431,7 @@ root.addEventListener('click',event=>{
   Promise.resolve(navigation&&navigationAction(target)?navigation.perform(run):run()).catch(error=>{if(error.name!=='AbortError')fail(error);});
 });
 root.addEventListener('input',event=>{const {id,value}=event.target;if(event.target.dataset.displayField){const field=event.target.dataset.displayField;editDisplay(state,field,field==='visible'?event.target.checked:field==='list_fraction'?Number(value)/100:Number(value),event.target.dataset.column);return;}if(event.target.dataset.modelField&&state.modelDraft){const key=event.target.dataset.modelField;state.modelDraft[key]=key==='chunk_chars'?Number(value):value;state.modelDirty=true;return;}if(state.modelReview&&id==='review-language'){state.modelReview.target_language=value;return;}if(state.modelReview&&id==='review-chunk'){state.modelReview.chunk_chars=Number(value);return;}if(id==='action-review-value'){reviewController.edit(value);return;}if(id==='graph-search'&&state.graph){state.graph.search=value;scheduleRender();}else if(id==='session-search')state.sessionSearch=value;else if(id==='snapshot-search')state.snapshotQuery=value;else if(['snapshot-name','snapshot-note','snapshot-tags'].includes(id)&&state.snapshotDraft)state.snapshotDraft[id.slice(9)]=value;else if(id.startsWith('part-search-')){state.partSearch[id.slice(12)]=value;scheduleRender();}else if(Object.hasOwn(state.filters,id))state.filters[id]=value;else if(id==='upstream-url')state.upstreamDraft=value;});
-root.addEventListener('change',event=>{const {id,value}=event.target;if(event.target.dataset.displayField){const field=event.target.dataset.displayField;editDisplay(state,field,field==='visible'?event.target.checked:field==='list_fraction'?Number(value)/100:Number(value),event.target.dataset.column);render();return;}if(event.target.dataset.modelField&&state.modelDraft){const key=event.target.dataset.modelField;state.modelDraft[key]=key==='chunk_chars'?Number(value):value;state.modelDirty=true;render();return;}if(state.modelReview&&id==='review-profile'){state.modelReview.profile_id=value;state.modelReview.chunk_chars=state.settings.model_profiles.find(profile=>profile.profile_id===value)?.chunk_chars||4000;render();return;}if(state.modelReview&&id==='review-prompt'){state.modelReview.prompt_profile=value;return;}if(event.target.dataset.importDomain){const file=event.target.files?.[0];if(file)state.managementController.importFile(event.target.dataset.importDomain,file).catch(fail);return;}if(id==='storage-source'){state.storageSource=value;state.storageDates=[];render();return;}if(event.target.dataset.storageDay){const day=event.target.dataset.storageDay;state.storageDates=event.target.checked?[...new Set([...state.storageDates,day])]:state.storageDates.filter(item=>item!==day);render();return;}if(id==='ui-language')state.language=value;else if(id==='ui-theme')state.appearance=value;else if(id==='ui-scale')state.scale=Number(value);else if(id==='ui-density')state.density=value;else if(id==='ui-body-size')state.bodySize=Number(value);else return;state.preferenceDirty=true;render();});
+root.addEventListener('change',event=>{const {id,value}=event.target;if(event.target.dataset.displayField){const field=event.target.dataset.displayField;editDisplay(state,field,field==='visible'?event.target.checked:field==='list_fraction'?Number(value)/100:Number(value),event.target.dataset.column);preferenceSaver?.save();render();return;}if(event.target.dataset.modelField&&state.modelDraft){const key=event.target.dataset.modelField;state.modelDraft[key]=key==='chunk_chars'?Number(value):value;state.modelDirty=true;render();return;}if(state.modelReview&&id==='review-profile'){state.modelReview.profile_id=value;state.modelReview.chunk_chars=state.settings.model_profiles.find(profile=>profile.profile_id===value)?.chunk_chars||4000;render();return;}if(state.modelReview&&id==='review-prompt'){state.modelReview.prompt_profile=value;return;}if(event.target.dataset.importDomain){const file=event.target.files?.[0];if(file)state.managementController.importFile(event.target.dataset.importDomain,file).catch(fail);return;}if(id==='storage-source'){state.storageSource=value;state.storageDates=[];render();return;}if(event.target.dataset.storageDay){const day=event.target.dataset.storageDay;state.storageDates=event.target.checked?[...new Set([...state.storageDates,day])]:state.storageDates.filter(item=>item!==day);render();return;}if(id==='ui-language')state.language=value;else if(id==='ui-theme')state.appearance=value;else if(id==='ui-scale')state.scale=Number(value);else if(id==='ui-density')state.density=value;else if(id==='ui-body-size')state.bodySize=Number(value);else return;preferenceSaver?.save();render();});
 root.addEventListener('toggle',event=>{if(!renderBusy&&event.target.isConnected&&event.target.matches('details[data-filter-details]'))state.filterPanelOpen=event.target.open;},true);
 root.addEventListener('toggle',event=>{if(!renderBusy&&event.target.isConnected&&event.target.matches('details[data-turn]')){const id=event.target.dataset.turn;state.openTurns=event.target.open?[...new Set([...state.openTurns,id])]:state.openTurns.filter(v=>v!==id);}},true);
 root.addEventListener('input',event=>{const {id,value}=event.target;if(id==='analysis-query')state.analysisDrafts.search.q=value;else if(id==='analysis-tool-name')state.analysisDrafts.tools.tool=value;});
@@ -453,7 +452,7 @@ root.addEventListener('submit',event=>{
   if(event.target.id==='model-review-form'){event.preventDefault();submitModelReview().catch(fail);return;}
   if(event.target.id==='snapshot-search-form'){event.preventDefault();state.snapshotController.list({q:state.snapshotQuery}).catch(fail);return;}
   if(event.target.id==='snapshot-metadata-form'){event.preventDefault();saveSnapshot().catch(fail);return;}
-  event.preventDefault();const task=event.target.id==='scope-form'?(async()=>{const scope=scopeFromInputs();Object.values(channels).forEach(channel=>channel.cancel());state.scope=scope;state.discoveryController.baseline(null);state.discoveryController.facets(scope).catch(fail);state.graph=null;state.openTurns=[];state.conversationStatus='idle';state.conversationTarget=null;state.list=list();state.sessions=list();state.conversation=null;for(const controller of Object.values(state.analysisControllers))controller.clear();state.analysisBranch=null;if(Object.hasOwn(analysisOperations,state.view))await runAnalysis(state.view);else await loadList(state.view==='sessions'?'sessions':'list');})():event.target.id==='session-search-form'?(async()=>{state.sessionQuery=state.sessionSearch.trim();state.sessions.status='idle';await loadList('sessions');})():event.target.id==='line-form'?(async()=>{const page=await write('ui.lines.save',{upstream_url:state.upstreamDraft,origin_kind:'manual'});if(page){if(!state.lines.some(line=>line.line_id===page.data.line_id))state.lines.push(page.data);state.upstreamDraft='';await refreshRuntime();}})():null;
+  event.preventDefault();const task=event.target.id==='scope-form'?(async()=>{const scope=scopeFromInputs();Object.values(channels).forEach(channel=>channel.cancel());state.scope=scope;preferenceSaver?.save();state.discoveryController.baseline(null);state.discoveryController.facets(scope).catch(fail);state.graph=null;state.openTurns=[];state.conversationStatus='idle';state.conversationTarget=null;state.list=list();state.sessions=list();state.conversation=null;for(const controller of Object.values(state.analysisControllers))controller.clear();state.analysisBranch=null;if(Object.hasOwn(analysisOperations,state.view))await runAnalysis(state.view);else await loadList(state.view==='sessions'?'sessions':'list');})():event.target.id==='session-search-form'?(async()=>{state.sessionQuery=state.sessionSearch.trim();state.sessions.status='idle';await loadList('sessions');})():event.target.id==='line-form'?(async()=>{const page=await write('ui.lines.save',{upstream_url:state.upstreamDraft,origin_kind:'manual'});if(page){if(!state.lines.some(line=>line.line_id===page.data.line_id))state.lines.push(page.data);state.upstreamDraft='';await refreshRuntime();}})():null;
   Promise.resolve(task).catch(fail);
 });
 document.addEventListener('keydown',event=>{
@@ -467,6 +466,7 @@ async function start() {
   const abort=new AbortController();const timer=setTimeout(()=>abort.abort(),10000);
   let bootstrap;
   try{[state.contracts,bootstrap]=await Promise.all([loadContracts({signal:abort.signal}),loadUiBootstrap()]);}finally{clearTimeout(timer);}
+  const mirror=displayMirror(state.contracts,globalThis.localStorage);applyDisplay(state,mirror.load().value);disposeSystemAppearance=observeSystemAppearance(globalThis,state,applyAppearance);
   api=createApiClient({origin:location.origin,contracts:state.contracts});disposeEditing=installEditing({root,t:key=>ui(key,state.language),onError:announce});
   if(bootstrap?.ui_token){api.setUiToken(bootstrap.ui_token);state.authorized=true;state.controllerId=bootstrap.control_session_id||null;}
   bootstrap=null;polling=createPoller();jobWatcher=createJobWatcher({poller:polling,read:(id,signal)=>api.read('jobs.get',{path:{id},signal}),onJob:job=>{state.jobs=[...state.jobs.filter(item=>item.job_id!==job.job_id),job];scheduleRender();},onError:fail,onTerminalFailure:()=>announce(ui('job_unfinished',state.language))});
@@ -482,7 +482,8 @@ async function start() {
   for(const pane of ['preview','request','response'])state.controllers[pane]=createDetailsController({api,contracts:state.contracts,cache:state.cache,origin:location.origin,onChange:reader=>{state.readers[pane]=reader;scheduleRender();}});
   state.scope=scopeFromInputs();render();
   await refreshRuntime();
-  if(state.authorized&&state.contracts.has('ui.config.get')){try{const page=await api.read('ui.config.get');state.settings=page.data;state.language=page.data.language;state.appearance=page.data.appearance;state.scale=page.data.scale;state.density=page.data.display.density;state.bodySize=page.data.display.text_size;state.display=structuredClone(page.data.display);}catch(error){fail(error);}}
+  if(state.authorized&&state.contracts.has('ui.config.get')){try{const page=await api.read('ui.config.get');state.settings=page.data;state.language=page.data.language;state.appearance=page.data.appearance;state.scale=page.data.scale;state.density=page.data.display.density;state.bodySize=page.data.display.text_size;state.display=structuredClone(page.data.display);mirror.saveConfirmed(page.data);}catch(error){fail(error);}}
+  preferenceSaver=createPreferenceSaver({state,timezone,write,read:()=>api.read('ui.config.get'),mirror,onChange:scheduleRender,onError:fail,restoreWorkspace:()=>restoreWorkspace(state,localDate)});
   const route=parseHash(location.hash,{timezone});if(route.kind==='restore-workspace')restoreWorkspace(state,localDate);
   if(route.params?.since){state.filters.since=localDate(new Date(route.params.since));state.filters.until=localDate(new Date(route.params.until));state.scope={...state.scope,since:route.params.since,until:route.params.until};}
   if(route.params?.source){state.scope.source=route.params.source;state.filters.source=route.params.source;}
@@ -496,5 +497,5 @@ async function start() {
   polling.subscribe('new-records',{read:()=>state.view==='requests'?state.discoveryController.count({catalogRevision:state.runtime?.catalog_revision??null}):null,interval:4000},{received:()=>{},failed:fail});
   document.addEventListener('visibilitychange',()=>polling.setVisible(!document.hidden));
 }
-window.addEventListener('pagehide',()=>{disposed=true;navigation?.dispose();disposeEditing?.();reviewController.dispose();copyAbort?.abort();Object.values(channels).forEach(channel=>channel.dispose());Object.values(state.controllers).forEach(controller=>controller.dispose());state.snapshotController?.dispose();state.managementController?.dispose();state.modelResultsController?.dispose();state.clientsController?.dispose();state.discoveryController?.dispose();state.retentionController?.dispose();state.connectionsController?.dispose();state.annotationController?.dispose();state.updatesController?.dispose();Object.values(state.analysisControllers).forEach(controller=>controller.dispose());polling?.dispose();api?.dispose();state.cache.clear();});
+window.addEventListener('pagehide',()=>{disposed=true;preferenceSaver?.dispose();disposeSystemAppearance?.();navigation?.dispose();disposeEditing?.();reviewController.dispose();copyAbort?.abort();Object.values(channels).forEach(channel=>channel.dispose());Object.values(state.controllers).forEach(controller=>controller.dispose());state.snapshotController?.dispose();state.managementController?.dispose();state.modelResultsController?.dispose();state.clientsController?.dispose();state.discoveryController?.dispose();state.retentionController?.dispose();state.connectionsController?.dispose();state.annotationController?.dispose();state.updatesController?.dispose();Object.values(state.analysisControllers).forEach(controller=>controller.dispose());polling?.dispose();api?.dispose();state.cache.clear();});
 start().catch(error=>{root.setAttribute('aria-busy','false');root.innerHTML=`<main class="boot" role="alert"><h1>CC Wire Analyzer</h1><p>${escapeText(error.message)}</p><button type="button" id="reload">重新连接 / Reconnect</button></main>`;document.getElementById('reload').addEventListener('click',()=>location.reload());});
