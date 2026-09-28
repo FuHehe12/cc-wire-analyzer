@@ -6,6 +6,7 @@ from ccwa.core.schema import dumps
 USAGE = ("Usage: ccwa serve starts the local service; no arguments opens the desktop. "
          "Read the index first; GET /api/ai-guide?topic=<operation_id> for exact parameters, result schema and errors. "
          "CLI: help <operation_id> --json; query <operation_id> --param KEY=VALUE. "
+         "HTTP query values must be UTF-8 percent-encoded; Windows shell code pages can corrupt non-ASCII input. "
          "Reads default to recent data; use explicit source/since/until for history. "
          "Follow next.page and next.parts unchanged; coverage and null values report missing evidence. "
          "Long queries return a job: poll jobs.get, then follow result_ref. "

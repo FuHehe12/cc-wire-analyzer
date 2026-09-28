@@ -59,6 +59,18 @@ class SearchIndex:
             connection.execute("INSERT INTO search_occurrences VALUES(?,?,?,?,?,?,?,?,NULL)",
                 (generation, step_id, ref["part_id"], ref["field"], ref["read_ref"], ref["content_hash"], zone, revision))
 
+    def indexed_parts(self, day, generation_ref, *, step_id, zones=()):
+        """Count indexed occurrences in the frozen scope, independent of hits."""
+        self.derived.require_capability(day, "search", generation_ref)
+        generation, revision = generation_ref["generation_id"], generation_ref["cache_revision"]
+        with self.derived._read_connection(day) as connection:
+            rows = connection.execute("""SELECT zone,count(*) FROM search_occurrences
+                WHERE generation_id=? AND step_id=? AND valid_from_revision<=?
+                AND (valid_to_revision IS NULL OR valid_to_revision>?) GROUP BY zone""",
+                (generation, step_id, revision, revision))
+            return sum(count for zone, count in rows if not zones or any(
+                zone == wanted or zone.startswith(wanted+".") for wanted in zones))
+
     def candidates(self, day, generation_ref, needles, *, step_id, zones=()):
         self.derived.require_capability(day, "search", generation_ref)
         generation, revision = generation_ref["generation_id"], generation_ref["cache_revision"]

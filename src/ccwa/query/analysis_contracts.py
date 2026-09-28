@@ -73,7 +73,8 @@ def register_analysis(registry, handler):
     rows = [
         ("search.list", ("Q-11", "Q-16"), "TOOL-07", {"q": {"type": "string", "minLength": 1, "maxLength": 1024},
             "match": {"enum": ["literal", "fts"]}, "zone": {"type": "array", "items": TEXT, "minItems": 1}},
-            object_schema({"items": {"type": "array", "items": search_hit()}, "index_coverage": OBJ})),
+            object_schema({"items": {"type": "array", "items": search_hit()}, "index_coverage": OBJ | {
+                "description": "indexed_parts counts indexed text occurrences in the frozen scope and zones, independent of matching candidates; excluded_parts reports non-searchable parts"}})),
         ("stats.get", ("Q-03", "Q-07"), "TOOL-07", {"group_by": {"type": "array", "items": {"enum": list(DIMENSIONS)},
             "minItems": 1, "maxItems": 3, "uniqueItems": True}}, stats),
         ("errors.list", ("Q-13",), "TOOL-05", {}, listing(error_group())),

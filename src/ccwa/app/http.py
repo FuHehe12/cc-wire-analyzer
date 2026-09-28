@@ -4,6 +4,7 @@ import json
 import time
 from pathlib import Path
 from uuid import uuid4
+from urllib.parse import unquote_to_bytes
 
 from ccwa.core.errors import AppError
 from ccwa.core.schema import dumps
@@ -80,6 +81,10 @@ def make_application(services):
         request["usage_operation"] = spec.operation_id
         request["usage_audience"] = spec.audience
         request["usage_fields"] = set(spec.params_schema.get("properties", {})) | set((spec.input_schema or {}).get("properties", {}))
+        try:
+            unquote_to_bytes(request.rel_url.raw_query_string).decode("utf-8")
+        except UnicodeDecodeError:
+            raise AppError("bad_parameter", details={"field": "query", "reason": "utf8_required"}) from None
         tokens = request.headers.getall("X-CCWA-UI-Token", [])
         if len(tokens) > 1:
             raise AppError("capability_required")

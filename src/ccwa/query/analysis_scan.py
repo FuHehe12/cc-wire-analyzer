@@ -115,6 +115,7 @@ def scan(service, job, run, context):
 def search(service, batch, state, row, parsed, day, root, options, context, check, index):
     summary = state["summary"]
     summary.setdefault("indexed_parts", 0)
+    summary["indexed_parts"] += index.indexed_parts(day, root, step_id=row["step_id"], zones=options["zone"])
     summary.setdefault("excluded_parts", {"media": 0, "encrypted": 0, "redacted": 0, "signature": 0})
     if "_search_excluded" in parsed:
         for reason, count in parsed["_search_excluded"].items():
@@ -135,7 +136,6 @@ def search(service, batch, state, row, parsed, day, root, options, context, chec
         ref = item["ref"]
         reader = Reader(lambda offset, length: service.derived.read_content(day, ref["read_ref"], root,
             offset, length)["text"], ref["unicode_chars"], check)
-        summary["indexed_parts"] += 1
         chunks = lambda: index.chunks(day, root, candidate["read_ref"])
         for start, end in streaming_matches(chunks, options["q"], options["match"], checkpoint=check):
             check()

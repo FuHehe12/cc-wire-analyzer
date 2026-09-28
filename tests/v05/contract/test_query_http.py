@@ -3,8 +3,21 @@ import time
 from urllib.parse import urlsplit
 
 import httpx
+import pytest
 
 from test_capture_http import line, start
+
+
+@pytest.mark.parametrize("operation", ["search", "sessions"])
+def test_non_utf8_query_is_rejected_instead_of_becoming_a_false_miss(server, operation):
+    # Windows Git Bash/curl can percent-encode GBK command-line arguments.
+    response = server.request("GET", f"/api/{operation}?q=%d5%fb%c0%ed%b7%a2%b2%bc%ce%c4%b5%b5")
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["code"] == "bad_parameter"
+    assert response.json()["error"]["details"] == {"field": "query", "reason": "utf8_required"}
+    for query in ("%E6%95%B4%E7%90%86", "%25d5%25fb"):
+        valid = server.request("GET", f"/api/{operation}?q={query}")
+        assert valid.status_code == 200, valid.text
 
 
 def eventually(server, path, predicate, timeout=15):

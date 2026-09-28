@@ -98,6 +98,16 @@ def test_statistics_count_scope_before_pagination_and_missing_usage(system, anal
         analysis.read("stats.get", {"group_by": ["model", "model"]})
 
 
+def test_search_index_coverage_does_not_mean_only_matching_candidates(system, analysis):
+    record(system, request=request("整理发布文档"))
+    publish(system)
+    found = completed(analysis, "search.list", {"q": "整理发布文档", "zone": ["request.text"]})
+    missing = completed(analysis, "search.list", {"q": "not present", "zone": ["request.text"]})
+    assert found["data"]["items"] and not missing["data"]["items"]
+    assert found["data"]["index_coverage"]["indexed_parts"] == 1
+    assert missing["data"]["index_coverage"]["indexed_parts"] == 1
+
+
 def test_error_exact_groups_full_samples_parameter_missing_and_unknown_evidence(system, analysis):
     for index in range(7):
         record(system, request=request(**({"temperature": 1} if index < 6 else {}), extra_shape={"unknown": True}),
