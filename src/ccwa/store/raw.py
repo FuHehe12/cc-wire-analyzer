@@ -22,6 +22,28 @@ def fact_digest(connection, seq):
     return digest(facts)
 
 
+class FactStream:
+    """Verify old read-only files in one ordered pass per factual table."""
+    def __init__(self, connection):
+        self.streams = [iter(connection.execute(f"SELECT * FROM {table} ORDER BY commit_seq,rowid"))
+                        for table in FACT_TABLES]
+        self.heads = [next(stream, None) for stream in self.streams]
+
+    def digest(self, seq):
+        facts = []
+        for index, (table, stream) in enumerate(zip(FACT_TABLES, self.streams)):
+            rows = []
+            row = self.heads[index]
+            if row is not None and row["commit_seq"] < seq:
+                raise AppError("integrity_failed", details={"reason": "commit_chain", "commit_seq": seq})
+            while row is not None and row["commit_seq"] == seq:
+                rows.append([value.hex() if isinstance(value, bytes) else value for value in row])
+                row = next(stream, None)
+            self.heads[index] = row
+            facts.append([table, rows])
+        return digest(facts)
+
+
 class RawDay:
     def __init__(self, path: Path, *, source_id: str, day: str, capture_timezone="UTC",
                  run_id=None, producer_version="0.5.0", source_kind="local", source_host=None, readonly=False):
@@ -41,6 +63,11 @@ class RawDay:
             meta = self.connection.execute("SELECT * FROM raw_meta WHERE id=1").fetchone()
             if meta is None or meta["source_id"] != source_id or meta["day"] != day or meta["schema_version"] != 1:
                 raise AppError("integrity_failed", details={"reason": "day_identity"})
+            if not readonly:
+                # Additive access paths; factual schema and commit hashes stay
+                # unchanged. Imported/immutable readers never modify the file.
+                for table in FACT_TABLES:
+                    self.connection.execute(f"CREATE INDEX IF NOT EXISTS facts_commit_{table} ON {table}(commit_seq)")
         except BaseException:
             self.connection.close()
             raise
@@ -56,11 +83,14 @@ class RawDay:
         integrity(self.connection)
         previous = b""
         expected = 1
+        facts = FactStream(self.connection)
         for row in self.connection.execute("SELECT * FROM commits ORDER BY commit_seq"):
-            if row["commit_seq"] != expected or row["previous_digest"] != previous or row["batch_digest"] != fact_digest(self.connection, expected):
+            if row["commit_seq"] != expected or row["previous_digest"] != previous or row["batch_digest"] != facts.digest(expected):
                 raise AppError("integrity_failed", details={"reason": "commit_chain", "commit_seq": expected})
             previous = digest([row["commit_seq"], row["committed_utc_us"], previous.hex(), row["batch_digest"].hex()])
             expected += 1
+        if any(row is not None for row in facts.heads):
+            raise AppError("integrity_failed", details={"reason": "commit_chain", "commit_seq": expected})
         if blocks:
             for row in self.connection.execute("SELECT chunk_id FROM body_chunks ORDER BY chunk_id"):
                 self.codec.decode(row[0])
