@@ -10,6 +10,7 @@ from uuid import uuid4
 from ccwa.core.errors import AppError, bad_parameter
 from ccwa.core.ids import DayRef
 from ccwa.store.db import opened, transaction, canonical, now_us, schema_version
+from ccwa.store import entity_codec
 
 DERIVED_SCHEMA = """
 CREATE TABLE generations(generation_id TEXT PRIMARY KEY,versions_json TEXT NOT NULL,capabilities_json TEXT NOT NULL,
@@ -17,14 +18,15 @@ CREATE TABLE generations(generation_id TEXT PRIMARY KEY,versions_json TEXT NOT N
 CREATE TABLE revisions(generation_id TEXT REFERENCES generations,cache_revision INTEGER,raw_watermarks_json TEXT NOT NULL,
  created_at INTEGER NOT NULL,PRIMARY KEY(generation_id,cache_revision));
 CREATE TABLE entities(generation_id TEXT REFERENCES generations,kind TEXT,entity_id TEXT,valid_from_revision INTEGER,
- valid_to_revision INTEGER,payload_json TEXT NOT NULL,PRIMARY KEY(generation_id,kind,entity_id,valid_from_revision));
+ valid_to_revision INTEGER,payload_json BLOB NOT NULL,payload_codec TEXT NOT NULL DEFAULT 'json',compact_json TEXT,
+ PRIMARY KEY(generation_id,kind,entity_id,valid_from_revision));
 CREATE UNIQUE INDEX current_entity ON entities(generation_id,kind,entity_id) WHERE valid_to_revision IS NULL;
 CREATE TABLE contents(generation_id TEXT REFERENCES generations,read_ref TEXT,metadata_json TEXT NOT NULL,
  published_revision INTEGER,PRIMARY KEY(generation_id,read_ref));
 CREATE TABLE content_chunks(generation_id TEXT,read_ref TEXT,chunk_no INTEGER,char_offset INTEGER NOT NULL,
  char_length INTEGER NOT NULL,byte_offset INTEGER NOT NULL,data BLOB NOT NULL,sha256 TEXT NOT NULL,
  PRIMARY KEY(generation_id,read_ref,chunk_no),FOREIGN KEY(generation_id,read_ref) REFERENCES contents);
-PRAGMA user_version=1;
+PRAGMA user_version=2;
 """
 
 PUBLICATION_SCHEMA = """
@@ -78,7 +80,7 @@ class DerivedStore:
         with opened(path) as connection:
             if not exists:
                 connection.executescript(DERIVED_SCHEMA)
-            schema_version(connection)
+            entity_codec.schema(connection, upgrade=True)
             with transaction(connection):
                 states = {name: {"enabled": name in capabilities, "state": "building" if name in capabilities else "not_enabled",
                                  "version": versions.get("parser" if name == "protocol" else name)} for name in ("protocol", "timeline", "search")}
@@ -108,13 +110,18 @@ class DerivedStore:
         vector = self._validate_vector(raw_watermarks)
         if not any(item["source_id"] == str(day.source_id) and item["day"] == day.day.isoformat() for item in vector):
             raise bad_parameter("raw_watermarks", "own_day_required")
-        prepared, seen = [], set()
+        prepared, payloads, seen = [], [], set()
         for item in entities:
             kind, entity_id = item["kind"], item["id"]
             if any(not isinstance(value, str) or not value or len(value) > 512 for value in (kind, entity_id)) or (kind, entity_id) in seen:
                 raise bad_parameter("entities", "duplicate_or_invalid_entity")
             seen.add((kind, entity_id))
-            prepared.append((kind, entity_id, canonical(item["data"])))
+            payload, codec = entity_codec.encode(item["data"])
+            compact = canonical(entity_codec.protocol_summary(item["data"])) if kind == "protocol" else None
+            prepared.append((kind, entity_id, payload, codec, compact))
+            payloads.append(item["data"])
+        with opened(self._path(day)) as connection:
+            entity_codec.schema(connection, upgrade=True)
         with opened(self._path(day)) as connection, transaction(connection):
             row = connection.execute("SELECT * FROM generations WHERE generation_id=?", (generation_id,)).fetchone()
             if row is None or row["state"] in ("failed", "retired"):
@@ -127,11 +134,11 @@ class DerivedStore:
                 raise bad_parameter("raw_watermarks", "watermark_regression")
             revision = row["cache_revision"]+1
             from ccwa.store.content import publish_content_refs
-            publish_content_refs(connection, generation_id, revision, [json.loads(payload) for _, _, payload in prepared])
-            for kind, entity_id, payload in prepared:
+            publish_content_refs(connection, generation_id, revision, payloads)
+            for kind, entity_id, payload, codec, compact in prepared:
                 connection.execute("UPDATE entities SET valid_to_revision=? WHERE generation_id=? AND kind=? AND entity_id=? AND valid_to_revision IS NULL",
                                    (revision, generation_id, kind, entity_id))
-                connection.execute("INSERT INTO entities VALUES(?,?,?,?,NULL,?)", (generation_id, kind, entity_id, revision, payload))
+                connection.execute("INSERT INTO entities VALUES(?,?,?,?,NULL,?,?,?)", (generation_id, kind, entity_id, revision, payload, codec, compact))
             connection.execute("INSERT INTO revisions VALUES(?,?,?,?)", (generation_id, revision, canonical(vector), self.clock_us()))
             states = json.loads(row["capabilities_json"])
             for value in states.values():
@@ -162,7 +169,7 @@ class DerivedStore:
         if session is not None and key in session.validated:
             return generation_ref
         with self._read_connection(day) as connection:
-            schema_version(connection)
+            entity_codec.schema(connection)
             row = connection.execute("SELECT raw_watermarks_json FROM revisions WHERE generation_id=? AND cache_revision=?",
                                      (generation_ref["generation_id"], generation_ref["cache_revision"])).fetchone()
             if row is None or json.loads(row[0]) != generation_ref["raw_watermarks"]:
@@ -210,21 +217,23 @@ class DerivedStore:
         self.validate_ref(day, generation_ref)
         revision = generation_ref["cache_revision"]
         with self._read_connection(day) as connection:
-            row = connection.execute("""SELECT payload_json FROM entities WHERE generation_id=? AND kind=? AND entity_id=?
+            codec = "payload_codec" if entity_codec.schema(connection) == 2 else "'json'"
+            row = connection.execute(f"""SELECT payload_json,{codec} FROM entities WHERE generation_id=? AND kind=? AND entity_id=?
               AND valid_from_revision<=? AND (valid_to_revision IS NULL OR valid_to_revision>?)""",
               (generation_ref["generation_id"], kind, entity_id, revision, revision)).fetchone()
         if row is None:
             raise AppError("not_found")
-        return json.loads(row[0])
+        return entity_codec.decode(row[0], row[1])
 
     def list_entities(self, day, kind, generation_ref, *, after_id=None, limit=100):
         self.validate_ref(day, generation_ref)
         revision = generation_ref["cache_revision"]
         with self._read_connection(day) as connection:
-            rows = connection.execute("""SELECT entity_id,payload_json FROM entities WHERE generation_id=? AND kind=?
+            codec = "payload_codec" if entity_codec.schema(connection) == 2 else "'json'"
+            rows = connection.execute(f"""SELECT entity_id,payload_json,{codec} FROM entities WHERE generation_id=? AND kind=?
               AND entity_id>? AND valid_from_revision<=? AND (valid_to_revision IS NULL OR valid_to_revision>?)
               ORDER BY entity_id LIMIT ?""", (generation_ref["generation_id"], kind, after_id or "", revision, revision, limit)).fetchall()
-        return [{"id": row[0], "data": json.loads(row[1])} for row in rows]
+        return [{"id": row[0], "data": entity_codec.decode(row[1], row[2])} for row in rows]
 
     def freeze(self, scope, operation, ordering, resolved_days, **options):
         from ccwa.store.snapshots import freeze

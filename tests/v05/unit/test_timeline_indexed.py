@@ -62,6 +62,37 @@ def test_indexed_preserves_tool_pairing_and_retry(tmp_path):
     compare(tmp_path, [first, second, third, fourth])
 
 
+def test_tool_pairing_does_not_reload_whole_histories_per_occurrence(tmp_path, monkeypatch):
+    """M-20: order checks on repeated history use the existing order index."""
+    from ccwa.timeline import indexed_tools
+    messages, steps = [{"role":"user", "content":"hello"}], []
+    for number in range(18):
+        call = {"type":"tool_use", "id":f"c{number}", "name":"Read", "input":{"path":f"f{number}"}}
+        response = reply("unused") | {"content":[call], "stop_reason":"tool_use"}
+        steps.append(make_step(number+1, messages=list(messages), response=response, headers=cc_headers("s")))
+        messages.extend([{"role":"assistant", "content":[call]},
+            {"role":"user", "content":[{"type":"tool_result", "tool_use_id":call['id'], "content":str(number)}]}])
+    original, full_reads, metadata_reads = indexed_tools.pair, [], []
+    def measured(work, reader):
+        lookup = work.step
+        get = work.get
+        def watched(sid):
+            full_reads.append(sid)
+            return lookup(sid)
+        def counted(bucket, name, default=None):
+            if bucket in {'calls','members','ancestry','contexts','order'}:
+                metadata_reads.append(bucket)
+            return get(bucket,name,default)
+        with monkeypatch.context() as patch:
+            patch.setattr(work, "step", watched)
+            patch.setattr(work, "get", counted)
+            return original(work, reader)
+    monkeypatch.setattr(indexed_tools, "pair", measured)
+    compare(tmp_path, steps)
+    assert len(full_reads) <= len(steps), "Pairing reloaded cumulative protocol DTOs for every old result"
+    assert len(metadata_reads) < 500, "Pairing repeatedly decoded unchanged membership/ancestry/call metadata"
+
+
 @pytest.mark.parametrize("case", ["cycle", "duplicate_response", "actors", "late_results", "server", "trigger", "missing"])
 def test_disk_rules_preserve_edge_and_tool_evidence_cases(tmp_path, case):
     options = {"client":"claude", "version":"2.1.280", "headers":cc_headers("s", "a")}

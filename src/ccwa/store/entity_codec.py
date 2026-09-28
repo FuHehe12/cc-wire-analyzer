@@ -1,0 +1,54 @@
+# feature_ids: REC-04, REC-06, APP-04
+"""Versioned cache entity encoding and bounded list metadata, independent of facts."""
+import json
+import zlib
+from collections import Counter
+
+from ccwa.core.errors import AppError
+from ccwa.store.db import canonical, transaction
+
+
+def schema(connection, *, upgrade=False):
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if version not in (1, 2):
+        raise AppError("source_unavailable", details={"reason":"unsupported_schema", "version":version})
+    if version == 1 and upgrade:
+        with transaction(connection):
+            connection.execute("ALTER TABLE entities ADD COLUMN payload_codec TEXT NOT NULL DEFAULT 'json'")
+            connection.execute("ALTER TABLE entities ADD COLUMN compact_json TEXT")
+            connection.execute("PRAGMA user_version=2")
+        version = 2
+    return version
+
+
+def encode(value):
+    text = canonical(value)
+    raw = text.encode("utf-8")
+    packed = zlib.compress(raw, 3) if len(raw) >= 1024 else raw
+    return (packed, "zlib-json-v1") if len(packed) < len(raw) else (text, "json")
+
+
+def decode(value, codec):
+    try:
+        if codec == "json":
+            return json.loads(value)
+        if codec == "zlib-json-v1":
+            return json.loads(zlib.decompress(value))
+    except (ValueError, TypeError, zlib.error):
+        raise AppError("integrity_failed", details={"reason":"cache_entity_encoding"}) from None
+    raise AppError("source_unavailable", details={"reason":"unsupported_entity_encoding"})
+
+
+def protocol_summary(value):
+    parsed = value["normalized"]
+    parts = parsed["parts"]
+    excluded = Counter()
+    for part in parts:
+        reason = "media" if part["kind"] == "media" else part.get("payload", {}).get("visibility")
+        if reason in {"media", "encrypted", "redacted", "signature"}:
+            excluded[reason] += 1
+    return parsed | {
+        "request":{k:v for k,v in parsed["request"].items() if k != "containers"},
+        "response":{k:v for k,v in parsed["response"].items() if k != "candidates"},
+        "parts":[{"kind":"tool_call", "payload":{"name":p.get("payload", {}).get("name")}}
+                 for p in parts if p["kind"] == "tool_call"], "_search_excluded":dict(excluded)}

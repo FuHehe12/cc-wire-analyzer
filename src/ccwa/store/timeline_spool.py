@@ -10,6 +10,7 @@ import sqlite3
 import threading
 import hashlib
 import re
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -38,7 +39,7 @@ class TimelineSpool:
         self.connection.execute("PRAGMA journal_mode=WAL")
         self.connection.execute("PRAGMA synchronous=NORMAL")
         version = self.connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1):
+        if version not in (0, 1, 2):
             self.connection.close()
             raise ValueError("unknown timeline work schema")
         self.connection.executescript("""
@@ -51,7 +52,7 @@ class TimelineSpool:
           CREATE TABLE IF NOT EXISTS steps(id TEXT PRIMARY KEY,wall INTEGER,run TEXT,mono INTEGER,value TEXT);
           CREATE INDEX IF NOT EXISTS ordered_steps ON steps(wall,run,mono,id);
           CREATE TABLE IF NOT EXISTS stack(bucket TEXT,seq INTEGER PRIMARY KEY AUTOINCREMENT,value TEXT);
-          PRAGMA user_version=1;
+          PRAGMA user_version=2;
         """)
         return self
 
@@ -94,9 +95,18 @@ class TimelineSpool:
             self.checkpoint()
 
     def pack(self, value):
-        return key(self.encode(value))
+        text = key(self.encode(value))
+        if len(text) < 1024:
+            return text
+        raw = text.encode("utf-8")
+        packed = b"CCWAZ1"+zlib.compress(raw, 3)
+        return packed if len(packed) < len(raw) else text
 
     def unpack(self, value):
+        if isinstance(value, bytes):
+            if not value.startswith(b"CCWAZ1"):
+                raise ValueError("unknown timeline work encoding")
+            value = zlib.decompress(value[6:])
         return self.decode(json.loads(value))
 
     def put(self, bucket, name, value):

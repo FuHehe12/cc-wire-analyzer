@@ -1,11 +1,12 @@
 # feature_ids: SEQ-01, SEQ-02, TOOL-01
 """Scoped call pairing with disk indexes for calls, occurrences and ancestry."""
 from dataclasses import replace
+from collections import OrderedDict
 import json
 
 from ccwa.protocol.types import ContentRef
+from ccwa.protocol.types import to_dict
 from ccwa.timeline.content import parts_in
-from ccwa.timeline.indexed_turns import ancestor
 from ccwa.timeline.timing import ready_at
 from ccwa.timeline.types import ToolCall, ResultOccurrence, Evidence, ObjectRef, Relation, identity
 from ccwa.timeline.signals.opencode import VERIFIED
@@ -13,6 +14,33 @@ from ccwa.timeline.signals.opencode import VERIFIED
 
 def call_scope(step, call_id):
     return (step.source_id, step.identity_scope, call_id)
+
+
+class PairIndex:
+    """Immutable pairing metadata; at most 1 MiB serialized, no history DTOs."""
+    def __init__(self, work):
+        self.work, self.cache, self.bytes = work, OrderedDict(), 0
+
+    def get(self, bucket, sid):
+        key = (bucket, sid)
+        if key in self.cache:
+            self.cache.move_to_end(key)
+            return self.cache[key][0]
+        value = self.work.get(bucket, sid)
+        if bucket == "contexts":
+            value = value.reason
+        size = len(json.dumps(to_dict(value), ensure_ascii=False).encode())+len(sid)+64
+        if size <= 16384:
+            while self.cache and self.bytes+size > 1048576:
+                _, (_, old_size) = self.cache.popitem(last=False)
+                self.bytes -= old_size
+            self.cache[key] = value, size
+            self.bytes += size
+        return value
+
+    def ancestor(self, parent, child):
+        a, b = self.get("ancestry", parent), self.get("ancestry", child)
+        return parent != child and a is not None and b is not None and a[0] <= b[0] < a[1]
 
 
 def collect(work):
@@ -44,44 +72,45 @@ def collect(work):
                 work.link("step_results", step.step_id, occurrence.occurrence_id, (occurrence, direction), position)
 
 
-def eligible(work, step, member, call, direction):
-    source, owner = work.step(call.step_id), work.get("members", call.step_id)
+def eligible(index, step, member, call, direction):
+    owner = index.get("members", call.step_id)
     if not call.call_id:
         return False
     if call.execution == "server":
         return direction == "response" and call.step_id == step.step_id
-    if direction != "request" or source.order() >= step.order():
+    if direction != "request" or index.get("order", call.step_id) >= index.get("order", step.step_id):
         return False
     if member.actor_id and owner.actor_id and member.actor_id != owner.actor_id:
         return False
-    return bool(member.actor_id and member.actor_id == owner.actor_id or ancestor(work, call.step_id, step.step_id)
+    return bool(member.actor_id and member.actor_id == owner.actor_id or index.ancestor(call.step_id, step.step_id)
         or member.session_id and member.session_id == owner.session_id)
 
 
 def pair(work, reader):
     collect(work)
+    index = PairIndex(work)
     for step in work.steps():
-        sid, member = step.step_id, work.get("members", step.step_id)
+        sid, member = step.step_id, index.get("members", step.step_id)
         for position, (result, direction) in enumerate(work.linked("step_results", sid)):
             candidates = []
             if result.call_id:
                 for cid in work.linked("calls_scope", call_scope(step, result.call_id)):
-                    call = work.get("calls", cid)
-                    if eligible(work, step, member, call, direction):
+                    call = index.get("calls", cid)
+                    if eligible(index, step, member, call, direction):
                         candidates.append(cid)
-            branch = [cid for cid in candidates if ancestor(work, work.get("calls", cid).step_id, sid)]
+            branch = [cid for cid in candidates if index.ancestor(index.get("calls", cid).step_id, sid)]
             ids = tuple(branch or candidates)
             state = "paired" if len(ids) == 1 else "ambiguous" if ids else "unmatched"
             if not ids and result.call_id and any(p.payload.get("call_id") == result.call_id for p in work.linked("history", sid)):
                 state = "history_only"
             if len(ids) == 1:
-                call = work.get("calls", ids[0])
+                call = index.get("calls", ids[0])
                 if call.execution != "server":
-                    owner = work.get("members", call.step_id)
-                    prior = ancestor(work, call.step_id, sid)
+                    owner = index.get("members", call.step_id)
+                    prior = index.ancestor(call.step_id, sid)
                     if not member.actor_id and work.count("actors", member.session_id) > 1 and not prior:
                         state = "ambiguous"
-                    if work.get("contexts", sid).reason in {"ambiguous_history", "candidate_budget_exceeded"} and not prior and not (member.actor_id and member.actor_id == owner.actor_id):
+                    if index.get("contexts", sid) in {"ambiguous_history", "candidate_budget_exceeded"} and not prior and not (member.actor_id and member.actor_id == owner.actor_id):
                         state = "ambiguous"
             updated = replace(result, paired_tool_call_ids=ids if state == "paired" else (), pairing_state=state,
                 candidate_tool_call_ids=ids if state == "ambiguous" else ())
@@ -98,9 +127,9 @@ def pair(work, reader):
             possible = False
             if part.payload.get("call_id"):
                 for cid in work.linked("calls_scope", call_scope(step, part.payload["call_id"])):
-                    call = work.get("calls", cid)
-                    source, owner = work.step(call.step_id), work.get("members", call.step_id)
-                    if source.order() < step.order() and (member.actor_id and owner.actor_id == member.actor_id or ancestor(work, call.step_id, sid)
+                    call = index.get("calls", cid)
+                    owner = index.get("members", call.step_id)
+                    if index.get("order", call.step_id) < index.get("order", sid) and (member.actor_id and owner.actor_id == member.actor_id or index.ancestor(call.step_id, sid)
                         or member.session_id and owner.session_id == member.session_id and not (member.actor_id and owner.actor_id and member.actor_id != owner.actor_id)):
                         possible = True
                         break
