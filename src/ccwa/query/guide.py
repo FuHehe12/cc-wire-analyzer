@@ -3,14 +3,15 @@
 from ccwa.core.schema import dumps
 
 
-USAGE = ("Usage: ccwa serve starts the local service; no arguments opens the desktop. "
-         "Read the index first; GET /api/ai-guide?topic=<operation_id> for exact parameters, result schema and errors. "
+USAGE = ("Usage: ccwa serve starts service; no arguments opens desktop. "
+         "GET /api/ai-guide?topic=<operation_id> gives parameters, schemas and errors. "
          "CLI: help <operation_id> --json; query <operation_id> --param KEY=VALUE. "
-         "HTTP query values must be UTF-8 percent-encoded; Windows shell code pages can corrupt non-ASCII input. "
-         "Reads default to recent data; use explicit source/since/until for history. "
-         "Follow next.page and next.parts unchanged; coverage counts steps, not sessions or text parts. null values report missing evidence. "
-         "Long queries return a job: save next.page and poll jobs.get only while queued/running/cancelling; on succeeded follow saved next.page when present (result_ref may be an internal reference). failed/cancelled/interrupted are terminal: report error, do not keep polling. Q-06: discover chronological tool_call_ids in sessions.get or sessions.turns. tools.get defaults to distinct results; occurrences=all pages repeated history. Q-10: sessions.timeline fields=relations reads subagent evidence without graph nodes. "
-         "Writes require a UUID Idempotency-Key. UI operations require the desktop capability and are omitted from this index.")
+         "UTF-8 percent-encode HTTP values; Windows code pages may corrupt them. "
+         "Reads default to recent data; set source/since/until for history and max_bytes for your budget (Q-05 steps.get: 16384). "
+         "Follow next.page/next.parts unchanged. coverage counts steps, not sessions/parts; null means missing evidence. "
+         "For jobs save next.page; poll jobs.get only in queued/running/cancelling. On succeeded follow saved next.page; result_ref may be internal. failed/cancelled/interrupted are terminal. "
+         "Q-06: chronological tool_call_ids in sessions.get/sessions.turns; tools.get defaults distinct, occurrences=all includes history. Q-10: sessions.timeline fields=relations reads subagent evidence. "
+         "Writes need UUID Idempotency-Key; UI operations require desktop capability and are omitted.")
 
 
 def document(operations, usage):

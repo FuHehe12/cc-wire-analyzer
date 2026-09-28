@@ -27,6 +27,8 @@ def test_ready_runtime_and_discovery_agree(server, isolated_env):
     guide_response = server.request("GET", "/api/ai-guide")
     guide = guide_response.json()["data"]
     assert len(guide_response.content) <= 8192
+    assert "fallback" not in guide["usage"]
+    assert all(item.get("summary") and "question_ids" in item for item in guide["operations"])
     assert {item["operation_id"] for item in guide["operations"]} <= set(data["capabilities"])
     assert not any(item["operation_id"].startswith("ui.") for item in guide["operations"])
     assert {"guide.read", "runtime.get", "recording.start", "recording.stop"} <= set(data["capabilities"])

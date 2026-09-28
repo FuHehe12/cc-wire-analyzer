@@ -5,6 +5,7 @@ import json
 import pytest
 
 from ccwa import entry
+from ccwa.core.schema import dumps
 from ccwa.query.registry import Registry
 
 pytestmark = pytest.mark.unit
@@ -26,6 +27,14 @@ def test_top_level_help_is_the_shared_bounded_guide(capsys):
 def test_guide_markdown_fits_first_call_budget():
     registry = entry._registry()
     assert len(registry.render(registry.help(), "markdown").encode()) <= 8192
+
+
+def test_complete_index_keeps_question_ids_and_summaries_inside_budget():
+    data = entry._registry().help()
+    assert "fallback" not in data["usage"]
+    assert all(row.get("summary") and "question_ids" in row for row in data["operations"])
+    assert len(dumps(data).encode()) <= 7500
+    assert "max_bytes" in data["usage"] and "16384" in data["usage"]
 
 
 def test_metadata_failure_falls_back_to_registered_routes(monkeypatch):
