@@ -53,7 +53,11 @@ class TimelineService:
     def context(self, operation, arguments):
         args = dict(arguments)
         path = args.pop("_context", {}).get("path", {})
-        extras = {k: args.pop(k) for k in ("group_by", "fields", "q", "order", "turn_id") if k in args}
+        extras = {k: args.pop(k) for k in ("group_by", "fields", "q", "order", "turn_id", "occurrences") if k in args}
+        if operation == "tools.get":
+            extras["_call"] = path["id"]
+        if "occurrences" in extras and (operation != "tools.get" or extras["occurrences"] not in {"all", "distinct"}):
+            raise AppError("bad_parameter", details={"field":"occurrences"})
         if "turn_id" in extras and (operation != "sessions.timeline" or not isinstance(extras["turn_id"], str) or not extras["turn_id"]):
             raise AppError("bad_parameter", details={"field": "turn_id"})
         if operation == "sessions.timeline" and extras.get("fields", "graph") not in {"graph", "relations"}:
@@ -163,6 +167,13 @@ class TimelineService:
                         entry["timeline"] = {key: item[key] for key in
                             ("turn", "turn_ordinal", "input_preview", "preview_basis")}
                         entry["timeline"]["calls"] = [{"tool_call_id": c["tool_call_id"]} for c in item["calls"]]
+                    elif operation == "tools.get":
+                        target = extras["_call"]
+                        calls = [c for c in item["calls"] if c["tool_call_id"] == target]
+                        results = [r for r in item["results"] if target in r["paired_tool_call_ids"]]
+                        if not calls and not results:
+                            continue
+                        entry["timeline"] = {"calls": calls, "results": results, "history_only": []}
                     elif operation == "sessions.timeline" and (extras or {}).get("fields") == "relations":
                         entry["timeline"] = {key: item[key] for key in ("step_id", "edges", "classification", "membership")}
                     elif operation == "steps.list" and (extras or {}).get("fields") == "changes":
@@ -250,13 +261,18 @@ class TimelineService:
                 calls = [c for c in calls if c["name"] == scope.tool]
             if operation == "tools.list":
                 items = self.aggregates(calls, results, entries, stats) if extras.get("group_by", "none") == "tool" else calls
-                project = lambda selected: {"items": selected}
+                from ccwa.query.tool_preview import call_page
+                by_id = {r["occurrence_id"]: r for r in results}
+                project = lambda selected: {"items": selected} if extras.get("group_by") == "tool" else {
+                    "items": [call_page(c, [by_id[rid] for rid in c["result_occurrences"] if rid in by_id][:1]) for c in selected]}
             else:
                 call = next((c for c in calls if c["tool_call_id"] == path.get("id")), None)
                 if call is None:
                     raise AppError("not_found")
                 items = [r for r in results if r["occurrence_id"] in call["result_occurrences"]]
-                from ccwa.query.tool_preview import detail
+                from ccwa.query.tool_preview import detail, distinct_results
+                if extras.get("occurrences", "distinct") == "distinct":
+                    items = distinct_results(items)
                 def project(selected, budget=0):
                     return detail(self, context, call, selected, self.gap, budget)
         elif operation == "steps.list" and extras.get("fields") in {"timing", "changes"}:

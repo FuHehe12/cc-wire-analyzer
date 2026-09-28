@@ -36,6 +36,26 @@ def detail(service, context, call, selected, gap, budget=0):
         value = preview(service, context, step_id, ref, budget=budget)
         budget = max(0, budget-(len(canonical(value["text"]))-2))
         return value
-    return {"call": call, "input": inline(call["step_id"], call["input_ref"]),
+    return {"call": call_page(call, selected), "input": inline(call["step_id"], call["input_ref"]),
         "results": [r | {"content": inline(r["step_id"], r["content_ref"])} for r in selected],
         "result_return_gaps": [gap(call, r) for r in selected], "observed_only": True}
+
+
+
+def call_page(call, occurrences):
+    """Occurrence IDs/evidence describe this page; count retains the whole scope."""
+    part_ids = {result["part_id"] for result in occurrences}
+    return call | {"result_occurrences": [result["occurrence_id"] for result in occurrences],
+        "pairing_evidence": [e for e in call["pairing_evidence"]
+            if any(ref.get("type") == "part" and ref["id"] in part_ids for ref in e["compared_refs"])],
+        "result_occurrences_complete": len(occurrences) == call["visible_result_count"]}
+
+
+def distinct_results(results):
+    seen, selected = set(), []
+    for result in results:
+        key = result["duplicate_of"] or result["occurrence_id"]
+        if key not in seen:
+            seen.add(key)
+            selected.append(result)
+    return selected

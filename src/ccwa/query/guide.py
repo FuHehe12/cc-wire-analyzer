@@ -9,7 +9,7 @@ USAGE = ("Usage: ccwa serve starts the local service; no arguments opens the des
          "HTTP query values must be UTF-8 percent-encoded; Windows shell code pages can corrupt non-ASCII input. "
          "Reads default to recent data; use explicit source/since/until for history. "
          "Follow next.page and next.parts unchanged; coverage and null values report missing evidence. "
-         "Long queries return a job: poll jobs.get only while queued/running/cancelling; succeeded follows result_ref. failed/cancelled/interrupted are terminal: report error, do not keep polling. Q-10: sessions.timeline fields=relations reads subagent evidence without graph nodes. "
+         "Long queries return a job: poll jobs.get only while queued/running/cancelling; succeeded follows result_ref. failed/cancelled/interrupted are terminal: report error, do not keep polling. Q-06: tools.get defaults to distinct results; occurrences=all pages repeated history. Q-10: sessions.timeline fields=relations reads subagent evidence without graph nodes. "
          "Writes require a UUID Idempotency-Key. UI operations require the desktop capability and are omitted from this index.")
 
 

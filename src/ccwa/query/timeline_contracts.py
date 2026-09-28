@@ -33,7 +33,7 @@ def call_schema():
         "candidate_index": COUNT, "ordinal": COUNT, "call_id": NULLTEXT, "name": NULLTEXT, "namespace": NULLTEXT,
         "execution": TEXT, "input_ref": OBJ, "parameters_ready_at": {"type": ["object", "null"]},
         "state": TEXT, "result_occurrences": TEXTS, "pairing_evidence": OBJECTS, "reasons": TEXTS,
-        "input_link": TEXT, "visible_result_count": COUNT})
+        "input_link": TEXT, "visible_result_count": COUNT, "result_occurrences_complete": {"type":"boolean"}})
 
 
 def aggregate_schema():
@@ -84,7 +84,8 @@ def register_timeline(registry, handler):
             {"oneOf": [graph, relations]}, 50),
         ("tools.list", "/api/tool-calls", ("Q-06", "Q-07"), {"group_by": {"enum": ["tool", "none"]}},
             listing({"oneOf": [call_schema(), aggregate_schema()]}), 50),
-        ("tools.get", "/api/tool-calls/{id}", ("Q-06",), {}, object_schema({"call": call_schema(),
+        ("tools.get", "/api/tool-calls/{id}", ("Q-06",),
+            {"occurrences":{"enum":["distinct","all"], "description":"Q-06 defaults to distinct results; all paginates every history occurrence. call.result_occurrences and pairing_evidence describe the returned page; visible_result_count counts the full scope."}}, object_schema({"call": call_schema(),
             "input": object_schema({"text": TEXT, "total_chars": COUNT, "is_last": {"type": "boolean"},
                 "content_hash": TEXT, "read_link": TEXT}),
             "results": OBJECTS, "result_return_gaps": OBJECTS, "observed_only": {"const": True}}), 50)]
