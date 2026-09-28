@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import time
@@ -173,7 +174,7 @@ def main() -> int:
         label = _label(cmd)
         print(f"\n===== [{i}/{len(STEPS)}] {stage}：{label}", flush=True)
         t = time.monotonic()
-        code = subprocess.call(cmd, cwd=ROOT)
+        code = subprocess.call(cmd, cwd=ROOT, env={**os.environ, "CCWA_TEST_PYTHON": sys.executable})
         took = time.monotonic() - t
         if code != 0:
             print(f"----- 失败（退出码 {code}，{took:.0f} 秒）：{label}", flush=True)

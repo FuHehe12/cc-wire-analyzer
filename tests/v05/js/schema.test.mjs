@@ -17,7 +17,7 @@ test('schema adapter accepts actual generated Python contracts, not a copied rou
   try {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CCWA_')));
     Object.assign(env, {PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8', HOME: isolated, USERPROFILE: isolated, CCWA_V05_HOME: join(isolated, 'v05'), CCWA_HOME: join(isolated, 'old'), CCWA_CLAUDE_SETTINGS: join(isolated, 'client.json')});
-    const python = process.platform === 'win32' ? join(root, 'build/venv-v05/Scripts/python.exe') : process.env.CCWA_TEST_PYTHON || 'python';
+    const python = process.env.CCWA_TEST_PYTHON || (process.platform === 'win32' ? join(root, '.venv/Scripts/python.exe') : 'python');
     const run = args => {
       const result = spawnSync(python, ['-B', join(root, 'src/main.py'), ...args], {cwd: root, env, encoding: 'utf8', timeout: 15000, maxBuffer: 4194304});
       assert.equal(result.status, 0, result.stderr || String(result.error));
@@ -93,7 +93,7 @@ test('registered Node glob actually collects nested tests and the gate rejects f
     const childEnv = {...process.env}; delete childEnv.NODE_TEST_CONTEXT;
     const node = spawnSync(process.execPath, ['--test', 'tests/v05/js/**/*.test.mjs'], {cwd: isolated, env: childEnv, encoding: 'utf8', timeout: 10000});
     assert.equal(node.status, 1, node.stdout + node.stderr); assert.match(node.stdout, /nested failure must run/); assert.match(node.stdout, /tests 2/);
-    const python = process.platform === 'win32' ? join(root, 'build/venv-v05/Scripts/python.exe') : process.env.CCWA_TEST_PYTHON || 'python';
+    const python = process.env.CCWA_TEST_PYTHON || (process.platform === 'win32' ? join(root, '.venv/Scripts/python.exe') : 'python');
     const script = "import json,runpy,sys; from pathlib import Path; ns=runpy.run_path(sys.argv[1],run_name='collection_probe'); check=ns['unregistered_v05_tests']; check.__globals__['ROOT']=Path(sys.argv[2]); print(json.dumps(check()))";
     const gate = spawnSync(python, ['-B', '-c', script, join(root, 'tools/checks/verify_all.py'), isolated], {cwd: isolated, encoding: 'utf8', timeout: 10000});
     assert.equal(gate.status, 0, gate.stderr);
