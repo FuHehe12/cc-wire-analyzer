@@ -11,14 +11,14 @@ def trimmed(a, b, a0, a1, b0, b1):
     while a0 < a1 and b0 < b1:
         n = min(4096, a1-a0, b1-b0)
         first, second = a.peek(a0, n), b.peek(b0, n)
-        shared = next((i for i, pair in enumerate(zip(first, second)) if pair[0] != pair[1]), n)
+        shared = n if first == second else next(i for i, pair in enumerate(zip(first, second)) if pair[0] != pair[1])
         a0 += shared; b0 += shared
         if shared < n:
             break
     while a0 < a1 and b0 < b1:
         n = min(4096, a1-a0, b1-b0)
         first, second = a.peek(a1-n, n), b.peek(b1-n, n)
-        shared = next((i for i, pair in enumerate(zip(reversed(first), reversed(second))) if pair[0] != pair[1]), n)
+        shared = n if first == second else next(i for i, pair in enumerate(zip(reversed(first), reversed(second))) if pair[0] != pair[1])
         a1 -= shared; b1 -= shared
         if shared < n:
             break

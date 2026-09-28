@@ -16,25 +16,26 @@ def word(char):
 
 
 class Reader:
-    def __init__(self, read, length, checkpoint=None):
+    def __init__(self, read, length, checkpoint=None, *, block_size=4096):
         self.read, self.length, self.checkpoint = read, length, checkpoint
+        self.block_size = block_size
         self.block = lru_cache(maxsize=4)(self._block)
 
     def _block(self, number):
         if self.checkpoint:
             self.checkpoint()
-        offset = number*4096
-        return self.read(offset, min(4096, self.length-offset)) if offset < self.length else ""
+        offset = number*self.block_size
+        return self.read(offset, min(self.block_size, self.length-offset)) if offset < self.length else ""
 
     def char(self, offset):
         if not 0 <= offset < self.length:
             return ""
-        return self.block(offset//4096)[offset % 4096]
+        return self.block(offset//self.block_size)[offset % self.block_size]
 
     def span(self, start, end):
         while start < end:
-            block = self.block(start//4096)
-            value = block[start % 4096:min(len(block), start % 4096+end-start)]
+            block = self.block(start//self.block_size)
+            value = block[start % self.block_size:min(len(block), start % self.block_size+end-start)]
             yield value
             start += len(value)
 

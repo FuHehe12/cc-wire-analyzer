@@ -127,7 +127,7 @@ def result_part(service, operation, context, scope, page, options, path, positio
         raise AppError("range_invalid")
     length = min(requested, total-offset, 65536)
     while True:
-        text = service.cache.texts(run["id"], "result", offset=offset, length=min(total-offset, length+1))
+        text = service.cache.texts(run["id"], "result", offset=offset, length=min(total-offset, length+1, 65536))
         text = page_text(text, length, complete=offset+len(text) == total)
         if length and not text:
             raise AppError("integrity_failed", details={"reason": "analysis_result_gap"})

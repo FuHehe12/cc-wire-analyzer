@@ -129,14 +129,16 @@ def normalized_equal(service, run, state, check, enabled):
         same_type = (first["kind"], first["field"], first["role"]) == (second["kind"], second["field"], second["role"])
         same_shape &= same_type and first["length"] == second["length"]
         equal &= same_type
-        if enabled:
+        if enabled and equal:
             readers = {}
             for side, section in (("a", first), ("b", second)):
                 readers[side] = Reader(lambda start, size, side=side, section=section: service.cache.texts(run["id"], side,
-                    offset=section["start_char"]+start, length=size), section["end_char"]-section["start_char"], check)
+                    offset=section["start_char"]+start, length=size), section["end_char"]-section["start_char"], check, block_size=65536)
             for a, b in zip_longest(normalized_chunks(readers["a"]), normalized_chunks(readers["b"]), fillvalue=""):
                 check()
-                equal &= a == b
+                if a != b:
+                    equal = False
+                    break
     return same_shape, equal if enabled else state["raw_equal"] and same_shape
 
 
@@ -165,9 +167,9 @@ def _comparison(service, job, run, context, writer):
                 for number, change in enumerate(section_changes(service, run, check)):
                     batch.put('items', f'change/{number:020}', {'kind':'change', **change})
             for side in ('a','b'):
-                for offset in range(0,state['inputs'][side]['length'],4096):
+                for offset in range(0,state['inputs'][side]['length'],65536):
                     check()
-                    for item in special_characters(service.cache.texts(run['id'],side,offset=offset,length=4096),side):
+                    for item in special_characters(service.cache.texts(run['id'],side,offset=offset,length=min(65536,state['inputs'][side]['length']-offset)),side):
                         item['offset_chars'] += offset
                         batch.put('items',f"special/{side}/{item['offset_chars']:020}",{'kind':'special_character',**item})
             state['aligned_done'] = True
@@ -200,7 +202,7 @@ def section_changes(service, run, check):
                 start = section['start_char'] if section else anchor
                 length = section['end_char']-start if section else 0
                 starts[side] = start
-                readers[side] = Reader(lambda offset,n,side=side,start=start: service.cache.texts(run['id'],side,offset=start+offset,length=n),length,check)
+                readers[side] = Reader(lambda offset,n,side=side,start=start: service.cache.texts(run['id'],side,offset=start+offset,length=n),length,check,block_size=65536)
             for change in aligned(readers['a'],readers['b']):
                 for side in ('a','b'):
                     change[side+'_start'] += starts[side]

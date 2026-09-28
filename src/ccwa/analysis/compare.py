@@ -18,8 +18,12 @@ def normalize(text):
     return HEX.sub("<hex>", text)
 
 
+SPECIAL_CANDIDATES = re.compile(r"[^\x20-\x7e\n\t]")
+
+
 def special_characters(text, side):
-    for offset, char in enumerate(text):
+    for match in SPECIAL_CANDIDATES.finditer(text):
+        offset, char = match.start(), match.group()
         category = unicodedata.category(char)
         if category in ("Cf", "Cc", "Zl", "Zp") and char not in "\n\t" or char in CONFUSABLES or (char.isspace() and char not in " \n\t"):
             yield {"side": side, "offset_chars": offset, "character": char, "code_point": f"U+{ord(char):04X}",

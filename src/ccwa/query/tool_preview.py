@@ -14,7 +14,7 @@ def preview(service, context, step_id, ref, *, budget):
     length = min(size, max(0, budget)) if size is not None else 0
     # Every Unicode scalar takes at least one serialized byte. Read only that
     # bounded candidate, then account for UTF-8 and JSON escaping exactly.
-    value = service.derived.read_content(DayRef(day.source_id, day.day), ref["read_ref"], root, 0, length+1)
+    value = service.derived.read_content(DayRef(day.source_id, day.day), ref["read_ref"], root, 0, min(size, length+1) if size is not None else 0)
     text = value["text"]
     low, high = 0, min(length, len(text))
     while low < high:
