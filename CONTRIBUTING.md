@@ -2,9 +2,8 @@
 
 当前分支按 `.python-version` 固定解释器，0.5 的运行与打包版本门槛见[工程与实施](docs/设计/工程与实施.md)。安装依赖：`uv sync --locked --managed-python`；macOS 加 `--extra mac`。验证和打包均先跑 `uv run python tools/checks/runtime_audit.py`，不满足 SQLite 门槛就失败；旧产品入口保持到 D3。
 
-- 启动桌面：`uv run python src/desktop.py`。
-- 浏览器调试：`uv run python src/app.py`，使用启动日志或数据目录 `port.txt` 的实际端口；模板改后重启服务。
-- 测试数据入口：`tests/dev_seed.py`；采集或修改配置的测试先按开发约定双隔离，不能操作真实设置。
+- 启动桌面：`uv run python src/main.py`；只启动后台服务：`uv run python src/main.py serve`，浏览器打开服务地址下的 `/v05/`，端口看启动输出；模板改后重启服务。0.4 的 `src/desktop.py`、`src/app.py` 保留到旧入口下线，只用于对照旧版。
+- 隔离试用：启动前把 `CCWA_V05_HOME` 和 `CCWA_V05_DISCOVERY_HOME` 设成两个不同的绝对路径；采集或修改配置的测试先按开发约定双隔离，不能操作真实设置。0.5 的合成样本在 `tests/v05/support/`，`tests/dev_seed.py` 只给 0.4 用。
 - 软件构建入口：`tools/build/build.py`；本地文档：`uv run python tools/build/build_docs.py`，产物位于 `build/docs/`。
 - 图标原图：`src/static/icons/app.png`；更换原图后运行 `uv run tools/build/export_icons.py`，统一导出桌面与网页直接使用的图标资源。
 - 改完代码跑全部检查：`uv run python tools/checks/verify_all.py`（语法、说明书构建、文档与目录检查、全部自测；CI 跑同一个脚本）。需要浏览器的手动检查见[开发约定](docs/开发/界面.md)「改完界面跑两个手动探针」。改了哪些文件该守哪些规矩：`uv run python tools/checks/rules_for.py`。

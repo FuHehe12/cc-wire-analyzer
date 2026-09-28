@@ -109,9 +109,7 @@ DRAFT_05 = {"docs/设计/Agent接口梳理.md", "docs/设计/公共接口.md", "
 
 # 迁移期间明确规划、尚未创建的新入口。只免指定文档中的反引号路径声明，
 # 不免 Markdown 链接，也不免该文档里的其他缺失文件；A0 创建文件后撤下相应声明。
-PLANNED_PATHS = {
-    "docs/设计/前端实现.md": {"src/templates/v05/view.html"},
-}
+PLANNED_PATHS: dict[str, set[str]] = {}  # 260928：view.html 改由 query/html_*.py 生成，声明撤下
 
 # 文档仍引用的外部工具端点才可逐条豁免，并注明所属工具；不能整篇免查。
 # 260927：旧 zcode 端点已无引用，删除其豁免。目前没有现行例外。
