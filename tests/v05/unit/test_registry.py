@@ -47,9 +47,11 @@ def test_help_and_metadata_never_invoke_handler_and_http_guide_has_same_data(reg
     assert len(isolated.help()["operations"]) == 2
     assert registry.execute("guide.read") == registry.help()
     assert registry.execute("guide.read", [("topic", "runtime.get")]) == registry.help("runtime.get")
-    assert len(registry.help()["actions"]) == 11
-    assert set(registry.help()["actions"][0]["labels"]) == {"zh", "en", "ja"}
+    assert len(registry.help("runtime.get")["actions"]) == 11
+    assert set(registry.help("runtime.get")["actions"][0]["labels"]) == {"zh", "en", "ja"}
     assert "--param KEY=VALUE" in registry.help()["usage"]
+    assert len(registry.help("contracts")["operations"]) == len(registry.specs())
+    assert all("output_schema" in value for value in registry.help("contracts")["operations"])
 
 
 @pytest.mark.parametrize("pairs", [
@@ -87,7 +89,7 @@ def test_schemas_are_defensively_frozen_and_export_mutation_cannot_change_valida
     spec = registry.get("runtime.get")
     with pytest.raises(TypeError):
         spec.output_schema["properties"]["ok"]["type"] = "integer"
-    exported = registry.help()
+    exported = registry.help("runtime.get")
     exported["operations"][0]["output_schema"]["properties"]["ok"]["type"] = "string"
     assert registry.execute("runtime.get") == {"ok": True}
 
@@ -113,7 +115,8 @@ def test_read_formats_preserve_same_data_and_escape_script_fence_payload(registr
 
 
 def test_help_examples_use_actual_generic_cli_parameter_syntax(registry):
-    for operation in registry.help()["operations"]:
+    for spec in registry.specs():
+        operation = registry.help(spec.operation_id)["operations"][0]
         example = operation["examples"][0]
         argv = shlex.split(example["cli"])
         assert argv[:3] == ["python", "src/main.py", "query"]

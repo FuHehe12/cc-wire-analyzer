@@ -533,6 +533,16 @@ def _spec_facts() -> dict:
         datas = re.findall(r"\(\s*'([^']+)'\s*,", m.group(1)) if m else []
         h = re.search(r"hiddenimports\s*=[^\n]*?\+\s*\[([^\]]*)\]", t)
         hidden = re.findall(r"'([A-Za-z_][A-Za-z_0-9]*)'", h.group(1)) if h else []
+        if "from package_inputs import payload" in t and "datas, hiddenimports = payload(SPECPATH)" in t:
+            # The 0.5 specs share a declarative payload. Read its constants by
+            # AST, without executing PyInstaller hooks during document checks.
+            payload = ast.parse(_read(ROOT / "tools/build/package_inputs.py"))
+            constants = {node.targets[0].id: ast.literal_eval(node.value) for node in payload.body
+                         if isinstance(node, ast.Assign) and len(node.targets) == 1
+                         and isinstance(node.targets[0], ast.Name)
+                         and node.targets[0].id in {"DATA_FILES", "HIDDEN_IMPORTS"}}
+            datas = [source for source, _ in constants["DATA_FILES"]]
+            hidden = constants["HIDDEN_IMPORTS"]
         # 3. **两份 spec 都必须刻版本资源**（260808）。产物在程序外能不能看出版本，
         #    全靠 `tools/build/version_res.py`；哪份 spec 掉了这行，那个平台的产物就退回
         #    "属性页一片空白"。两个平台各取一半（Windows 的 VERSIONINFO / macOS 的
@@ -1261,7 +1271,9 @@ def _selftest() -> int:
          all((ROOT / d).exists() for f in sf.values() for d in f["datas"])),
         ("两份 spec 的 datas 一致", a.get("datas") == b.get("datas")),
         ("两份 spec 的显式 hiddenimports 一致", a.get("hidden") == b.get("hidden")),
-        ("说明书确实在打包清单里", any("AI_USAGE" in d for d in a.get("datas", []))),
+        ("新界面资源在打包清单里且使用登记生成的帮助", "src/templates/v05" in a.get("datas", [])
+         and "src/static/v05" in a.get("datas", [])
+         and "collect_submodules(\"ccwa\")" in _read(ROOT / "tools/build/package_inputs.py")),
         ("两份 spec 都刻了版本资源", a.get("version_res") and b.get("version_res")),
         # 反向断言：掉了版本资源必须被判成硬差异。检查本身不被验证，就是下一个
         # 「守卫函数存在但调用点缺失」。

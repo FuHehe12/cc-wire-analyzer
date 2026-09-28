@@ -40,6 +40,8 @@ def summary(record, normalized, annotation, membership=None):
     return {"fields": "summary", "step_id": record["step_id"], "ingest_seq": record["ingest_seq"],
         "source_id": record["source_id"], "started_at": timestamp(record["started_utc_us"]),
         "capture_state": record["capture_state"], "parse_state": parsed.get("coverage", {}).get("state", "pending"),
+        "fidelity": "reconstructed" if record.get("legacy") else "exact",
+        "limitations": ["from_0.4", "http_bytes_not_recorded", "arrival_times_not_recorded"] if record.get("legacy") else [],
         "status": status(record, normalized), "client_session_id": None,
         "session_id": relation.get("session_id"), "turn_id": relation.get("turn_id"), "actor_id": relation.get("actor_id"),
         "membership": relation["state"], "client": record["client_hint"],
@@ -88,6 +90,7 @@ def descriptors(step_id, normalized, snapshot_id, *, direction=None, preview_rea
     instructions = set(normalized["request"]["instructions"])
     tools = normalized["request"]["tools"]
     tool_refs = {ref["read_ref"]: tool for tool in tools for ref in (tool["description_ref"], tool["schema_ref"]) if ref}
+    parameters = {item["path"]: item for item in normalized["request"]["parameters"]}
     for item in part_index(normalized):
         part, ref = item["part"], item["ref"]
         origins, payload = part["source_refs"], part.get("payload", {})
@@ -117,6 +120,10 @@ def descriptors(step_id, normalized, snapshot_id, *, direction=None, preview_rea
             "direction": actual, "container_id": part.get("container_id"), "role": where.get("role"),
             "message_index": where.get("message_index"), "candidate_index": where.get("candidate_index"),
             "ordinal": part.get("ordinal"), "parameter_path": parameter, "name": name, "group": group,
+            "visibility": payload.get("visibility", "plain" if readable else None),
+            "parameter_known": parameters[parameter]["known"] if parameter in parameters else None,
+            "explanation_key": parameters[parameter]["explanation_key"] if parameter in parameters else None,
+            "source_refs": origins[:16], "source_refs_total": len(origins), "source_refs_truncated": len(origins)>16,
             "preview": preview, "is_new_input": part["part_id"] in new_input_ids,
             "read_link": f"/api/steps/{step_id}/parts/{quote(ref['part_id'], safe='')}?{urlencode(params)}"})
     return result

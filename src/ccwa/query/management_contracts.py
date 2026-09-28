@@ -40,6 +40,10 @@ def register_management(registry, handler, *, rebuild_enabled=False):
     empty = object_schema({}, [])
     annotation = object_schema({"annotation_id": UUID, "target_step_id": TEXT, "star": {"type": "boolean"},
         "note": TEXT, "revision": COUNT, "updated_at": {"type": ["integer", "null"]}})
+    registry.register(OperationSpec("ui.annotation.get", "GET", "/api/ui/steps/{id}/annotation",
+        "Read the current annotation before a revision-bound edit.", ("TOOL-03", "APP-02"), (),
+        empty, annotation, audience="ui", capability="ui", formats=("json",)),
+        lambda arguments: handler("ui.annotation.get", arguments))
     selection = {"source_id": UUID, "dates": {"type": "array", "items": {"type": "string", "format": "date"},
         "minItems": 1, "maxItems": 1000, "uniqueItems": True}}
     token = {"preview_token": UUID}

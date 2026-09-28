@@ -43,8 +43,12 @@ def load_config(environ: Mapping[str, str], *, user_home: Path,
     for name, candidate in (("CCWA_V05_HOME", home), ("CCWA_V05_DISCOVERY_HOME", discovery)):
         if any(candidate == old or candidate.is_relative_to(old) for old in legacy):
             raise AppError("bad_parameter", details={"field": name, "reason": "legacy_directory"})
-    client_paths = tuple(path(environ[key]) if environ.get(key) else None for key in (
-        "CCWA_V05_CLAUDE_SETTINGS", "CCWA_V05_OPENCODE_CONFIG", "CCWA_V05_DSH_CONFIG"))
+    defaults = (
+        str(path(environ.get("CLAUDE_CONFIG_DIR", str(user_home / ".claude"))) / "settings.json"),
+        environ.get("OPENCODE_CONFIG", str(path(environ.get("XDG_CONFIG_HOME", str(user_home / ".config"))) / "opencode" / "opencode.json")),
+        str(path(environ.get("DSH_HOME", str(user_home / ".dsh"))) / "settings.yaml"))
+    client_paths = tuple(path(environ[key]) if environ.get(key) else None if test_mode else path(default)
+        for key, default in zip(("CCWA_V05_CLAUDE_SETTINGS", "CCWA_V05_OPENCODE_CONFIG", "CCWA_V05_DSH_CONFIG"), defaults))
     if port is not None and (isinstance(port, bool) or not 1024 <= port <= 65535):
         raise AppError("bad_parameter", details={"field": "port", "reason": "range_1024_65535"})
     root = path(test_root) if test_root else None

@@ -33,6 +33,13 @@ class Settings:
     def start(self):
         with self.lock:
             self.value = read_json(self.path) or defaults()
+            # Preserve the existing column choices; expose the two previously
+            # fixed columns when reading the earlier 0.5 settings shape.
+            columns = self.value.get("display", {}).get("columns", {}).get("requests", {})
+            old_order = columns.get("order", [])
+            if len(old_order) == len(COLUMNS)-2 and set(old_order) == set(COLUMNS[:-2]):
+                columns["order"] = old_order + list(COLUMNS[-2:])
+                columns["visible"] = columns.get("visible", []) + list(COLUMNS[-2:])
             self.validate(self.view())
         return self
 
@@ -72,7 +79,7 @@ class Settings:
             except (ZoneInfoNotFoundError, ValueError):
                 raise bad_parameter("timezone", "invalid_timezone") from None
 
-    def save(self, expected_revision, changes):
+    def save(self, expected_revision, changes, retention_preview_token=None):
         with self.lock:
             if expected_revision != self.value["revision"]:
                 raise AppError("revision_conflict", details={"current": self.view()})
@@ -101,9 +108,7 @@ class Settings:
             self.validate(public)
             old_days, new_days = self.value["retention"]["retention_days"], candidate["retention"]["retention_days"]
             if new_days and (old_days == 0 or new_days < old_days) and self.retention_preview:
-                affected = self.retention_preview(new_days)
-                if affected:
-                    raise AppError("revision_conflict", details={"reason": "retention_preview_required", "affected_days": affected})
+                self.retention_preview(new_days, expected_revision, retention_preview_token)
             candidate["revision"] += 1
             self.writer(self.path, candidate, self.sid)
             self.value = candidate
@@ -141,4 +146,4 @@ class Settings:
         if operation == "ui.config.get":
             return self.view()
         body = arguments["_body"]
-        return await asyncio.to_thread(self.save, body["expected_revision"], body["changes"])
+        return await asyncio.to_thread(self.save, body["expected_revision"], body["changes"], body.get("retention_preview_token"))

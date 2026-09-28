@@ -104,6 +104,8 @@ class Routes:
     def register(self, line: Line) -> Line:
         if line.line_id in self.lines:
             return self.lines[line.line_id]
+        if sum(item.state == "active" for item in self.lines.values()) >= 64:
+            raise AppError("busy", details={"reason": "active_line_limit", "maximum": 64})
         self.lines[line.line_id] = line
         self.connections[line.line_id] = 0
         return line

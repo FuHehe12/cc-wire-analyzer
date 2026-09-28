@@ -1,7 +1,15 @@
 // APP-02 / NFR-07/08: bounded state, exact routing and safe continuation.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseHash, serializeRoute, createNavigation} from '../../../src/static/v05/core/router.mjs';
+import {parseHash, serializeRoute, createNavigation,workspacePaths,workspaceRouteView} from '../../../src/static/v05/core/router.mjs';
+
+test('each workspace tab has a reloadable route without persisting private search terms',()=>{
+  for(const [view,path] of Object.entries(workspacePaths)){
+    const route=parseHash('#'+path,{timezone:'UTC'});
+    assert.equal(workspaceRouteView(route.path),view);
+    assert.throws(()=>parseHash('#'+path+'?q=private',{timezone:'UTC'}));
+  }
+});
 import {createCache, cacheKey} from '../../../src/static/v05/services/cache.mjs';
 import {continuation} from '../../../src/static/v05/services/query.mjs';
 import {contracts} from './support.mjs';

@@ -41,6 +41,7 @@ def summary_schema():
     return object_schema({"fields": {"const": "summary"}, "step_id": public_definitions()["StepId"],
         "ingest_seq": COUNT, "source_id": {"type": "string", "format": "uuid"},
         "started_at": {"type": "string", "format": "date-time"},
+        "fidelity": {"enum": ["exact", "reconstructed"]}, "limitations": {"type": "array", "items": TEXT},
         **{name: TEXT for name in ("capture_state", "parse_state", "status", "membership", "kind", "upstream")},
         **{name: NULLTEXT for name in ("client_session_id", "session_id", "turn_id", "actor_id", "client", "protocol", "provider", "model", "preview")},
         "duration": NULLNUMBER, "usage": object_schema({name: {"type": ["integer", "null"], "minimum": 0}
@@ -56,14 +57,20 @@ def descriptor_schema():
         "direction": {"enum": ["request", "response", None]},
         **{name: {"type": ["integer", "null"], "minimum": 0} for name in ("message_index", "candidate_index", "ordinal")},
         "group": {"enum": ["instructions", "request", "response", "parameters", "tools", "metadata"]},
-        "is_new_input": {"type": "boolean"}})
+        "is_new_input": {"type": "boolean"},
+        "visibility": {"enum": ["plain", "summary", "encrypted", "redacted", "signature", None]},
+        "parameter_known": {"type": ["boolean", "null"]}, "explanation_key": NULLTEXT,
+        "source_refs": {"type": "array", "items": {"type": "object"}},
+        "source_refs_total": COUNT, "source_refs_truncated": {"type": "boolean"}})
 
 
 def register_reads(registry, handler):
+    from ccwa.query.special_projection import special_schema
     from ccwa.query.timeline_contracts import timing_schema, changes_schema
     from ccwa.query.job_contracts import job_schema
     parts = {"type": "array", "items": descriptor_schema()}
     outline = object_schema({"step": summary_schema(), "parts": parts,
+        "special": special_schema(),
         "pending": {"type": "boolean"}, "raw_links": object_schema({"request": TEXT, "response": TEXT})})
     rows = [
         ("steps.list", "/api/steps", "List captured steps in frozen ingestion order.", ("Q-02", "Q-08", "Q-09"),

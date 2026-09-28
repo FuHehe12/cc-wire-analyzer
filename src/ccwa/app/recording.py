@@ -58,6 +58,13 @@ class Recording:
         if changed:
             self.runtime.changed()
 
+    def stop_session(self, session_id):
+        session = self.sessions.get(session_id)
+        if session is not None and session["state"] in ("recording", "starting", "stopping"):
+            self.routes.capture(session["line_ids"], None, None)
+            session["state"] = "stopped"
+            self.runtime.changed()
+
     def active(self) -> list[dict]:
         return [dict(item) for item in self.sessions.values() if item["state"] in ("recording", "starting", "stopping", "faulted")]
 

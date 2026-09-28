@@ -5,7 +5,7 @@ import {freezeJson} from '../core/json.mjs';
 import {ContractError} from './schema.mjs';
 export function createSnapshotsController({api,contracts,cache,origin,onChange=()=>{},checkBudget=()=>{}}) {
   const channels={list:createReadChannel(),detail:createReadChannel(),part:createReadChannel()};
-  let state=freezeJson({items:[],next:null,status:'idle',detail:null,part:null,pageKeys:[],chars:0,total:null,partNext:null,partSnapshot:null,partAsOf:null,complete:false,error:null});
+  let state=freezeJson({items:[],next:null,listSnapshot:null,listAsOf:null,status:'idle',detail:null,part:null,pageKeys:[],chars:0,total:null,partNext:null,partSnapshot:null,partAsOf:null,complete:false,error:null});
   let releases=[];
   const publish=patch=>{const next={...state,...patch};checkBudget(next);state=freezeJson(next);onChange(state);};
   const fail=error=>publish({status:'error',error:{code:error.code||'connection_unavailable',reason:error.reason||null}});
@@ -23,10 +23,11 @@ export function createSnapshotsController({api,contracts,cache,origin,onChange=(
   }
   return Object.freeze({
     snapshot:()=>state,
+    invalidateList(){channels.list.cancel();publish({items:[],next:null,listSnapshot:null,listAsOf:null,status:'idle'});},
     async list({q='',append=false}={}) {
       const options=append?continuation(contracts,'snapshots.list',state.next,origin):{params:{limit:50,max_bytes:262144,...(q?{q}:{})}};
       const ticket=channels.list.begin(q);publish({status:'loading',error:null});
-      await channels.list.settle(ticket,signal=>api.read('snapshots.list',{...options,signal}),page=>publish({status:'ready',items:append?[...state.items,...page.data.items]:page.data.items,next:page.next.page}),fail);
+      await channels.list.settle(ticket,signal=>api.read('snapshots.list',{...options,signal}),page=>{if(append&&(page.snapshot_id!==state.listSnapshot||page.as_of!==state.listAsOf))throw new ContractError('Snapshot list continuation changed');publish({status:'ready',items:append?[...state.items,...page.data.items]:page.data.items,next:page.next.page,listSnapshot:page.snapshot_id,listAsOf:page.as_of});},fail);
     },
     async open(id,{append=false}={}) {
       if(!append){channels.part.cancel();clear();publish({part:null,pageKeys:[],chars:0,total:null,partNext:null,complete:false});}
@@ -41,6 +42,7 @@ export function createSnapshotsController({api,contracts,cache,origin,onChange=(
     },
     async more() {if(!state.partNext||state.status==='reading')return;const options=continuation(contracts,'snapshots.part',state.partNext,origin);if(options.path.id!==state.detail.data.snapshot.prompt_snapshot_id||options.path.part!==state.part.section_id)throw new ContractError('Snapshot continuation changes the selected part');await readPart(options,true);},
     text({complete=false}={}) {if(complete&&!state.complete)throw new ContractError('Snapshot text is incomplete');return state.pageKeys.map(key=>{const page=cache.get(key);if(!page)throw new ContractError('Snapshot text page expired');return page.data.text;}).join('');},
+    clearDetail(){channels.detail.cancel();channels.part.cancel();clear();publish({detail:null,part:null,pageKeys:[],chars:0,total:null,partNext:null,complete:false});},
     dispose(){Object.values(channels).forEach(channel=>channel.dispose());clear();},
   });
 }

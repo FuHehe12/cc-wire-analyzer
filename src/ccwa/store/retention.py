@@ -40,7 +40,7 @@ class Retention:
             connection.execute("INSERT INTO delete_previews VALUES(?,?,?,NULL)", (token, canonical(report), report["expires_at"]))
         return report
 
-    def confirm_delete(self, token, *, reservation=None, job_id=None):
+    def confirm_delete(self, token, *, reservation=None, job_id=None, automatic=False):
         from ccwa.store.maintenance import Maintenance
         self._ensure()
         with opened(self.catalog.path, readonly=True) as connection:
@@ -49,7 +49,7 @@ class Retention:
             raise AppError("revision_conflict", details={"reason": "delete_preview_expired_or_used"})
         report = json.loads(row["payload_json"])
         return Maintenance(self.bundles).delete([DayRef(item["source_id"], item["day"]) for item in report["object_ids"]],
-            expected_catalog_revision=report["catalog_revision"], reservation=reservation, job_id=job_id, preview_token=token)
+            expected_catalog_revision=report["catalog_revision"], reservation=reservation, job_id=job_id, preview_token=token, automatic=automatic)
 
     def expired_days(self, today, *, keep_days=30):
         if keep_days is None:
@@ -59,3 +59,31 @@ class Retention:
         cutoff = today-timedelta(days=keep_days-1)
         return [DayRef(item["source_id"], item["day"]) for item in self.catalog.days()
                 if item["storage_class"] == "local" and item["state"] == "ready" and item["day"] < cutoff.isoformat()]
+
+    def policy_preview(self, today, keep_days, settings_revision):
+        refs = self.expired_days(today, keep_days=keep_days or None)
+        stamp = self.bundles.clock_us()
+        report = {"preview_token": str(uuid4()), "retention_days": keep_days,
+            "settings_revision": settings_revision, "catalog_revision": self.catalog.revision,
+            "count": len(refs), "bytes": 0, "first_day": None, "last_day": None,
+            "expires_at": stamp+60*1_000_000}
+        if refs:
+            dates = sorted(ref.day.isoformat() for ref in refs)
+            report.update(first_day=dates[0], last_day=dates[-1])
+            report["bytes"] = sum(path.stat().st_size for ref in refs
+                for path in self.catalog.path_for(ref).parent.rglob("*") if path.is_file())
+        with opened(self.catalog.path) as connection, transaction(connection):
+            connection.execute("CREATE TABLE IF NOT EXISTS retention_previews(token TEXT PRIMARY KEY,payload_json TEXT,expires_at INTEGER)")
+            connection.execute("DELETE FROM retention_previews WHERE expires_at<=?", (stamp,))
+            connection.execute("INSERT INTO retention_previews VALUES(?,?,?)", (report["preview_token"], canonical(report), report["expires_at"]))
+        return report
+
+    def validate_policy(self, token, keep_days, settings_revision):
+        with opened(self.catalog.path, readonly=True) as connection:
+            exists = connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention_previews'").fetchone()
+            row = connection.execute("SELECT payload_json,expires_at FROM retention_previews WHERE token=?", (token,)).fetchone() if exists else None
+        if row is None or row[1] <= self.bundles.clock_us():
+            raise AppError("revision_conflict", details={"reason": "retention_preview_expired"})
+        report = json.loads(row[0])
+        if (report["retention_days"], report["settings_revision"], report["catalog_revision"]) != (keep_days, settings_revision, self.catalog.revision):
+            raise AppError("revision_conflict", details={"reason": "retention_preview_changed"})

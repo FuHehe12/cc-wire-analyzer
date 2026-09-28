@@ -24,7 +24,7 @@ test('schema adapter accepts actual generated Python contracts, not a copied rou
       return JSON.parse(result.stdout);
     };
     const document = run(['schema']);
-    const help = run(['help', '--json']);
+    const help = run(['help', 'contracts', '--json']);
     const registry = createContracts(help, {definitions: document.$defs});
     assert.ok(registry.has('runtime.get'));
     assert.ok(registry.has('recording.stop'));

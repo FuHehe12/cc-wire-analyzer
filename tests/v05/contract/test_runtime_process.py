@@ -24,8 +24,11 @@ def test_ready_runtime_and_discovery_agree(server, isolated_env):
     assert data["recording_state"] == "stopped"
     assert data["recording_sessions"] == []
     assert data["active_connections"] == data["active_lines"] == data["catalog_revision"] == 0
-    guide = server.request("GET", "/api/ai-guide").json()["data"]
-    assert set(data["capabilities"]) == {item["operation_id"] for item in guide["operations"]}
+    guide_response = server.request("GET", "/api/ai-guide")
+    guide = guide_response.json()["data"]
+    assert len(guide_response.content) <= 8192
+    assert {item["operation_id"] for item in guide["operations"]} <= set(data["capabilities"])
+    assert not any(item["operation_id"].startswith("ui.") for item in guide["operations"])
     assert {"guide.read", "runtime.get", "recording.start", "recording.stop"} <= set(data["capabilities"])
     assert data["health"]["runtime"]["python_version"] == ".".join(map(str, sys.version_info[:3]))
     assert tuple(map(int, data["health"]["runtime"]["sqlite_version"].split("."))) >= (3, 51, 3)

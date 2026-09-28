@@ -179,6 +179,10 @@ class JobManager:
         if len(self._queue) >= self.max_queued:
             raise AppError("job_limit", retryable=True)
 
+    def busy(self):
+        with self._condition:
+            return bool(self._queue or self._active)
+
     def _enqueue(self, job_id):
         if job_id not in self._enqueued and job_id not in self._active:
             self._queue.append(job_id)
@@ -202,10 +206,6 @@ class JobManager:
     def retry(self, job_id, *, expected_revision):
         with self._condition:
             current = self.artifacts.get_job(job_id)
-            if current["state"] == "succeeded":
-                # Artifact mutations commit their result and idempotency state
-                # in the same SQLite transaction as the copied/deleted content.
-                return
             if current["revision"] != expected_revision:
                 raise AppError("revision_conflict")
             if current["state"] == "succeeded":

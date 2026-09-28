@@ -1,5 +1,6 @@
 """Disposable result pages preserve transaction, expiration and character offsets."""
 from types import SimpleNamespace
+import sqlite3
 import pytest
 
 from ccwa.core.errors import AppError
@@ -36,3 +37,21 @@ def test_result_pages_text_windows_and_transaction_rollback(tmp_path):
     assert error.value.code == "cursor_expired"
     cache.cleanup()
     assert cache.count(run, "hits") == 0
+
+
+def test_v1_disposable_cache_upgrade_never_changes_user_artifacts(tmp_path):
+    artifacts = tmp_path/"artifacts.sqlite"
+    artifacts.write_bytes(b"synthetic-user-state-sentinel")
+    owner = SimpleNamespace(path=artifacts, clock_us=lambda: 100)
+    cache = AnalysisCache(owner).start()
+    with sqlite3.connect(cache.path) as connection:
+        connection.execute("UPDATE analysis_meta SET version=1")
+        connection.execute("INSERT INTO analysis_runs VALUES('legacy','{}','{}',200,1)")
+        connection.execute("INSERT INTO analysis_rows VALUES('legacy','items','0','{}')")
+    fresh = AnalysisCache(owner).start()
+    with sqlite3.connect(cache.path) as connection:
+        assert connection.execute("SELECT version FROM analysis_meta").fetchone()[0] == 2
+        assert connection.execute("SELECT count(*) FROM analysis_rows").fetchone()[0] == 0
+    run = fresh.create({}, {}, 200)
+    assert fresh.get(run)["id"] == run
+    assert artifacts.read_bytes() == b"synthetic-user-state-sentinel"

@@ -10,7 +10,7 @@ from uuid import UUID
 
 from ccwa.core.ids import ExchangeKey
 
-PARSER_VERSION = "0.5.2"
+PARSER_VERSION = "0.5.3"
 
 
 def freeze(value: Any) -> Any:
@@ -36,7 +36,7 @@ def to_dict(value: Any) -> Any:
 class WireChunk:
     data: bytes
     raw_offset: int = 0
-    arrival_seq: int = 0
+    arrival_seq: int | None = 0  # None denotes offline reconstructed bytes, never a measured arrival.
 
 
 @dataclass(frozen=True)

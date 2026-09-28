@@ -95,7 +95,7 @@ class Maintenance:
             artifacts.update_job(job_id, state="running", phase="prepared", cancellable=False)
         return reservation, job_id
 
-    def delete(self, days, *, expected_catalog_revision, reservation=None, job_id=None, preview_token=None):
+    def delete(self, days, *, expected_catalog_revision, reservation=None, job_id=None, preview_token=None, automatic=False):
         refs = sorted(set(days), key=lambda ref: (str(ref.source_id), ref.day))
         if not refs:
             raise AppError("bad_parameter", details={"field": "days"})
@@ -112,6 +112,15 @@ class Maintenance:
                 revision = connection.execute("SELECT revision FROM meta WHERE id=1").fetchone()[0]
                 if revision != expected_catalog_revision:
                     raise AppError("revision_conflict")
+                if automatic and connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='query_snapshots'").fetchone():
+                    wanted = {(str(ref.source_id), ref.day.isoformat()) for ref in refs}
+                    for row in connection.execute("SELECT context_json FROM query_snapshots WHERE invalidated=0 AND expires_at>?", (self.bundles.clock_us(),)):
+                        context = json.loads(row[0])
+                        dependencies = list(context["resolved_days"])
+                        for generation in context["cache_generation"]:
+                            dependencies.extend(generation["generation_ref"]["raw_watermarks"])
+                        if wanted & {(item["source_id"], item["day"]) for item in dependencies}:
+                            raise AppError("day_busy", details={"reason": "snapshot_lease"})
                 if preview_token:
                     updated = connection.execute("UPDATE delete_previews SET used_intent_id=? WHERE preview_token=? AND used_intent_id IS NULL AND expires_at>?",
                                                  (intent_id, preview_token, self.bundles.clock_us()))

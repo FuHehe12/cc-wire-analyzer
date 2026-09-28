@@ -81,6 +81,8 @@ def test_snapshot_copy_export_import_preview_and_delete(management, system):
 
 def test_annotation_commits_with_its_idempotency_response(management, system):
     step = record(system[0])
+    current = management.apply("ui.annotation.get", {"_context": {"path": {"id": step}}})
+    assert current["revision"] == 0 and current["note"] == ""
     body = {"expected_revision": 0, "star": True, "note": "synthetic"}
     value, reservation = apply(management, "ui.annotation.save", body, path={"id": step})
     stored = management.artifacts.idem_begin("ui", reservation.operation, reservation.key, {"body": body, "path": {"id": step}})
@@ -89,6 +91,8 @@ def test_annotation_commits_with_its_idempotency_response(management, system):
     assert management.artifacts.get_annotation(step)["revision"] == 1
     updated, _ = apply(management, "ui.annotation.save", {"expected_revision": 1, "star": False}, path={"id": step})
     assert updated["note"] == "synthetic" and updated["star"] is False
+    current = management.apply("ui.annotation.get", {"_context": {"path": {"id": step}}})
+    assert current == updated
 
 
 def test_storage_export_has_verified_controlled_download(management, system):

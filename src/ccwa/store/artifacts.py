@@ -277,6 +277,14 @@ class ArtifactStore:
         with opened(self.path, readonly=True) as connection:
             return get_annotation(connection, step_id, as_of_revision)
 
+    def annotations_at(self, step_ids, revision):
+        """Read a bounded query batch at its frozen annotation revision."""
+        from ccwa.store.annotations import get_annotation
+        if len(step_ids) > 1000:
+            raise ValueError("annotation batch exceeds 1000 steps")
+        with opened(self.path, readonly=True) as connection:
+            return {key: get_annotation(connection, key, revision) for key in step_ids}
+
     def save_annotation(self, step_id, *, expected_revision, star=None, note=None, reservation=None):
         from ccwa.store.annotations import save_annotation, get_annotation
         with opened(self.path) as connection, transaction(connection):

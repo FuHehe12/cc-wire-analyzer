@@ -40,7 +40,7 @@ export async function loadUiBootstrap({host = globalThis, document = host.docume
 // The sole bootstrap URL is the registered guide.read route. Everything after
 // boot uses its operation catalog; no duplicated list of product API paths.
 export async function loadContracts({fetchImpl = globalThis.fetch, signal} = {}) {
-  const response = await fetchImpl('/api/ai-guide?format=json', {signal, credentials: 'omit', cache: 'no-store', redirect: 'error'});
+  const response = await fetchImpl('/api/ai-guide?topic=contracts&format=json', {signal, credentials: 'omit', cache: 'no-store', redirect: 'error'});
   if (!response.ok || !/^application\/json(?:;|$)/i.test(response.headers.get('Content-Type') || '')) throw new ContractError('The local service guide is unavailable');
   const reader = response.body.getReader(); const decoder = new TextDecoder('utf-8', {fatal: true});
   let bytes = 0, output = '';

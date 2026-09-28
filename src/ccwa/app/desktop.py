@@ -12,6 +12,7 @@ class DesktopBridge:
     def __init__(self, session):
         self._session = session
         self._window = None
+        self._update_completed = False
         self._saves = NativeSaves(lambda: self._session.trusted(self._window.get_current_url()), self._choose_save)
 
     def _choose_save(self, name):
@@ -31,6 +32,41 @@ class DesktopBridge:
     def save_abort(self, args):
         return self._saves.abort(args)
 
+    def choose_directory(self):
+        self._session.bootstrap(self._window.get_current_url())
+        import webview
+        selected = self._window.create_file_dialog(webview.FileDialog.FOLDER)
+        if not selected:
+            return None
+        self._session.bootstrap(self._window.get_current_url())
+        from ccwa.app.directories import Directories
+        from ccwa.app.files import current_user_sid
+        config = self._session.config
+        return Directories(config.home, current_user_sid(), test_root=config.test_root).enroll(selected[0])
+
+    def install_update(self, args):
+        from ccwa.core.errors import AppError
+        try:
+            self._session.bootstrap(self._window.get_current_url())
+            if self._window.evaluate_js("window.__CCWA_HAS_UNSAVED_CHANGES__===true"):
+                raise AppError("busy", details={"reason": "unsaved_changes"})
+            from ccwa.app.desktop_update import apply
+            result = apply(self._session, args)
+            self._update_completed = True
+            self._saves.close()
+            self._window.destroy()
+            return {"ok": True, **result}
+        except AppError as error:
+            return {"ok": False, "code": error.code, "details": dict(error.details)}
+        except Exception:
+            return {"ok": False, "code": "capability_unavailable", "details": {"reason": "native_update_failed"}}
+
+    def open_releases(self):
+        self._session.bootstrap(self._window.get_current_url())
+        from ccwa.app.update_source import RELEASES_PAGE
+        import webbrowser
+        return {"opened": bool(webbrowser.open(RELEASES_PAGE))}
+
     def bootstrap(self):
         # The webview bridge exists on navigated pages too: every capability
         # release must inspect the actual current native URL.
@@ -43,8 +79,13 @@ class DesktopBridge:
                 self._session.close()
             finally:
                 self._window.destroy()
+        else:
+            from ccwa.app.desktop_update import mark_desktop_ready
+            mark_desktop_ready(self._session.config)
 
     def _closing(self):
+        if self._update_completed:
+            return True
         if self._session.trusted(self._window.get_current_url()):
             try:
                 state = self._window.evaluate_js("({dirty:window.__CCWA_HAS_UNSAVED_CHANGES__===true,lang:document.documentElement.lang})")
@@ -66,6 +107,9 @@ class DesktopBridge:
 
 
 def run_desktop(config):
+    from ccwa.app.desktop_update import recover_pending
+    if recover_pending(config):
+        return 0
     import webview
     runtime = attach_or_start(config)
     session = DesktopSession(config, runtime).start()

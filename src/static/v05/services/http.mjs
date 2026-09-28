@@ -82,11 +82,10 @@ export function createApiClient({origin, contracts, fetchImpl = globalThis.fetch
       headers.Range = `bytes=${range.start}-${range.end - 1}`;
     }
     const write = operation.spec.method === 'POST';
-    // A desktop write must not silently fall back to the shared Agent principal.
-    if (write || operation.spec.audience === 'ui') {
-      if (!uiToken) throw new TransportError('capability_required');
-      headers['X-CCWA-UI-Token'] = uiToken;
-    }
+    // Keep the UI principal on shared reads too: jobs.get can return a UI-owned
+    // preparation job. Anonymous browsers may still use shared read operations.
+    if ((write || operation.spec.audience === 'ui') && !uiToken) throw new TransportError('capability_required');
+    if (uiToken) headers['X-CCWA-UI-Token'] = uiToken;
     if (write) {
       if (!uuidPattern.test(idempotencyKey || '')) throw new ContractError('Missing write intent');
       headers['Idempotency-Key'] = idempotencyKey;

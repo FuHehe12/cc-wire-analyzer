@@ -1,4 +1,4 @@
-# feature_ids: PRO-01, PRO-02, SEQ-01, REC-04
+# feature_ids: PRO-01, PRO-02, SEQ-01, REC-04, REC-06
 """Rebuildable generations with immutable entity revision intervals."""
 from __future__ import annotations
 
@@ -49,11 +49,15 @@ class DerivedStore:
         self.catalog = catalog
         self.artifacts = artifacts
         self.clock_us = clock_us or now_us
+        from ccwa.store.cache_policy import CachePolicy
+        self.cache = CachePolicy(self)
+        self.before_freeze = None
 
     def start(self):
         with opened(self.catalog.path) as connection:
             schema_version(connection)
             connection.executescript(PUBLICATION_SCHEMA)
+        self.cache.start()
         return self
 
     def _path(self, ref):

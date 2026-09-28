@@ -51,12 +51,12 @@ class SourceMap:
                     base = segment.raw_spans[0][0]
                     raw.append((base + lo - segment.offset, base + hi - segment.offset))
                 else:
-                    mapping = "dependency"
+                    mapping = "reconstructed" if segment.mapping == "reconstructed" or mapping == "reconstructed" else "dependency"
                     raw.extend(segment.raw_spans)
         if mapping == "exact" and mapped < span[1] - span[0]:
             mapping = "reconstructed"
         extent = (min(x[0] for x in decoded), max(x[1] for x in decoded)) if decoded else self.event_span
-        arrival = self.ready_arrival if self.ready_arrival is not None else max(arrivals, default=None)
+        arrival = self.ready_arrival if self.ready_arrival is not None else (None if None in arrivals else max(arrivals, default=None))
         return OriginRef(key, direction, PARSER_VERSION, path, self.event_index,
                          extent, merge_spans(raw), arrival, mapping, operation)
 

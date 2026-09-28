@@ -29,6 +29,11 @@ from ccwa.query.snapshot_reads import register_snapshot_reads
 from ccwa.query.usage import register_usage, read_usage
 from ccwa.query.storage_catalog import register_storage_catalog
 from ccwa.query.model_contracts import register_models
+from ccwa.query.analysis_contracts import register_analysis
+from ccwa.query.client_contracts import register_clients
+from ccwa.query.discovery_contracts import register_discovery
+from ccwa.query.update_contracts import register_updates
+from ccwa.query.system_contracts import register_system
 
 
 class Services:
@@ -47,6 +52,9 @@ class Services:
         self.capture = None
         self.management_active = 0
         self.usage = None
+        self.updating = False
+        self.maintenance_active = False
+        self.on_shutdown = None
 
     def report_error(self, request_id: str) -> None:
         print(json.dumps({"event": "internal_error", "request_id": request_id}), file=sys.stderr, flush=True)
@@ -86,12 +94,17 @@ class Services:
             register_capture(self.registry, runtime_schema(), session_schema(), self.capture.execute)
             register_reads(self.registry, self.capture.read)
             register_jobs(self.registry, self.capture.job)
-            register_settings(self.registry, self.capture.configure)
+            register_settings(self.registry, self.capture.configure, self.capture.retention_preview)
+            register_updates(self.registry, self.capture.update, self.prepare_update)
+            register_system(self.registry, self.system_info, self.stop_service)
             register_timeline(self.registry, self.capture.read)
             register_management(self.registry, self.capture.manage, rebuild_enabled=True)
             register_snapshot_reads(self.registry, self.capture.snapshots)
             register_storage_catalog(self.registry, self.capture.catalog)
             register_models(self.registry, self.capture.model, self.capture.model_result)
+            register_analysis(self.registry, self.capture.analyze)
+            register_clients(self.registry, self.capture.client)
+            register_discovery(self.registry, self.capture.discover)
             register_usage(self.registry, lambda arguments: read_usage(self.usage, self.registry, arguments))
             credential = secrets.token_urlsafe(32)
             self.auth = ControlSessions(instance_id, self.runtime.boot_id, credential, self.runtime.changed,
@@ -119,6 +132,8 @@ class Services:
             write_json(self.config.home / "port.json", {"last_port": self.runtime.port}, self.sid)
             write_json(self.config.discovery_home / f"{instance_id}.json", record, self.sid)
             self.sweeper = asyncio.create_task(self._expire_sessions())
+            if self.config.mode == "serve":
+                self.capture.clients.queue_auto_start(f"service:{self.runtime.boot_id}")
             return {"event": "ready", **record}
         except BaseException:
             await self.close(reason="startup_failed")
@@ -149,7 +164,54 @@ class Services:
             await asyncio.sleep(1)
             self.auth.expire()
             await asyncio.to_thread(self.capture.refresh_listeners)
-            await self.capture.maintain()
+            if not self.updating:
+                self.maintenance_active = True
+                try:
+                    await self.capture.maintain()
+                finally:
+                    self.maintenance_active = False
+
+    async def prepare_update(self, arguments):
+        body = arguments["_body"]
+        self.capture.recording.check_revision(body["expected_runtime_revision"])
+        if self.capture.recording.active():
+            raise AppError("recording_active")
+        if (self.updating or self.maintenance_active or self.capture.forwarder.active or self.capture.jobs.busy()
+                or self.management_active > 1 or (self.capture.guard and self.capture.guard.lease) or self.on_shutdown is None
+                or sum(not item.detached for item in self.auth.sessions.values()) > 1
+                or any(line.state == "active" and line.origin_kind == "launch" for line in self.capture.routes.lines.values())):
+            raise AppError("busy", details={"reason": "update_requires_idle_service"})
+        self.updating = True
+        try:
+            result = await asyncio.to_thread(self.capture.updates.prepare_install, body["download_id"], self.runtime.boot_id)
+        except BaseException:
+            self.updating = False
+            raise
+        self.runtime.transition("draining")
+        asyncio.get_running_loop().call_later(.3, self.on_shutdown)
+        return result
+
+    async def system_info(self, arguments):
+        from ccwa.app.system_info import inspect
+        return await inspect(self.config, self.runtime)
+
+    async def stop_service(self, arguments):
+        self.capture.recording.check_revision(arguments["_body"]["expected_runtime_revision"])
+        if self.capture.recording.active():
+            raise AppError("recording_active")
+        if any(line.state == "active" for line in self.capture.routes.lines.values()):
+            raise AppError("busy", details={"reason": "release_forwarding_lines_first"})
+        if (self.updating or self.maintenance_active or self.capture.forwarder.active or self.capture.jobs.busy()
+                or self.management_active > 1 or (self.capture.guard and self.capture.guard.lease) or self.on_shutdown is None
+                or sum(not item.detached for item in self.auth.sessions.values()) > 1):
+            raise AppError("busy", details={"reason": "stop_requires_idle_service"})
+        # Stop accepting mutations/forwarding before yielding for the durable
+        # command response. The HTTP runner drains existing replies on close.
+        self.updating = True
+        self.runtime.transition("draining")
+        asyncio.get_running_loop().call_later(.3, self.on_shutdown)
+        return {"state": "draining", "boot_id": self.runtime.boot_id,
+                "runtime_revision": self.runtime.revision}
 
     def _capture_view(self):
         return {**self.capture.view(), "capabilities": [spec.operation_id for spec in self.registry.specs()]}

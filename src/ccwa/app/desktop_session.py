@@ -97,3 +97,13 @@ class DesktopSession:
                 self.session = None
                 if self.owned_client and self.client:
                     self.client.close()
+
+    def service_stopped(self):
+        """Release local handles after the updater has acquired the service lock."""
+        with self.lock:
+            self.stop.set()
+            if self.thread:
+                self.thread.join(timeout=4)
+            self.session, self.detached = None, True
+            if self.owned_client and self.client:
+                self.client.close()

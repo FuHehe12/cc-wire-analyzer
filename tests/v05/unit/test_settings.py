@@ -7,6 +7,25 @@ from ccwa.app.settings import Settings
 from ccwa.core.errors import AppError
 
 
+def test_earlier_column_settings_preserve_choices_and_add_former_fixed_columns(tmp_path):
+    import json
+    from ccwa.app.settings import defaults
+    from ccwa.query.settings_contracts import COLUMNS
+    value = defaults()
+    value["revision"] = 9
+    columns = value["display"]["columns"]["requests"]
+    columns.update(order=list(reversed(COLUMNS[:-2])), visible=["preview", "model"], widths={"preview": 320})
+    path = tmp_path/"settings.json"
+    path.write_text(json.dumps(value), encoding="utf-8")
+    original = path.read_bytes()
+    settings = Settings(tmp_path, None, lambda: None).start()
+    result = settings.view()
+    assert result["revision"] == 9 and path.read_bytes() == original
+    assert result["display"]["columns"]["requests"] == {
+        "order": list(reversed(COLUMNS[:-2])) + ["upstream", "changes"],
+        "visible": ["preview", "model", "upstream", "changes"], "widths": {"preview": 320}}
+
+
 def test_settings_secret_cas_reload_and_failure(tmp_path):
     def writer(path, value, sid):
         import json

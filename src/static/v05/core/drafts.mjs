@@ -6,7 +6,10 @@ export function snapshotDraftDirty(state) {
     draft.tags !== saved.tags.join(', ');
 }
 export function hasUnsavedChanges(state) {
-  return Boolean(state.preferenceDirty || snapshotDraftDirty(state) || state.upstreamDraft?.trim());
+  const transfer=state.management;
+  return Boolean(state.annotation?.dirty || state.connections?.dirty || state.connections?.upstream?.trim() || state.preferenceDirty || snapshotDraftDirty(state) || state.upstreamDraft?.trim() || state.modelDirty || state.clients?.dirty || state.retention?.dirty || state.review?.prompt&&state.review.value.trim() ||
+    ['choosing','saving'].includes(transfer?.download?.state) ||
+    ['uploading','paused','outcome_unknown'].includes(transfer?.upload?.state));
 }
 export function installUnsavedFlag(host, readState) {
   Object.defineProperty(host, '__CCWA_HAS_UNSAVED_CHANGES__', {

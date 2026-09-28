@@ -1,5 +1,5 @@
 # feature_ids: APP-03, APP-04
-"""Independent 0.5 entry; the 0.4 desktop entry remains available."""
+"""Packaged 0.5 entry: no arguments opens the desktop, serve runs headlessly."""
 from ccwa.entry import main
 
 if __name__ == "__main__":

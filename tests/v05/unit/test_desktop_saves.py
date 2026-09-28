@@ -50,3 +50,26 @@ def test_native_sink_bounds_origin_and_cancel(tmp_path):
     saves.close()
     assert not list(tmp_path.iterdir())
     assert NativeSaves(lambda: True, lambda name: None).begin({"filename": "a"}) is None
+
+
+def test_native_commit_can_retry_after_replace_error(tmp_path, monkeypatch):
+    import os
+    target = tmp_path / "saved.txt"
+    target.write_bytes(b"original")
+    saves = NativeSaves(lambda: True, lambda name: target)
+    ref = saves.begin({"filename": "saved.txt"})
+    saves.write(ref | {"offset": 0, "bytes_base64": "YQ=="})
+    args = ref | {"size": 1, "sha256": hashlib.sha256(b"a").hexdigest()}
+    replace = os.replace
+    def blocked(*args):
+        raise PermissionError("synthetic destination held open")
+    monkeypatch.setattr(os, "replace", blocked)
+    with pytest.raises(PermissionError):
+        saves.commit(args)
+    assert target.read_bytes() == b"original"
+    with pytest.raises(AppError) as error:
+        saves.write(ref | {"offset": 1, "bytes_base64": "Yg=="})
+    assert error.value.code == "busy"
+    monkeypatch.setattr(os, "replace", replace)
+    assert saves.commit(args) == {"saved": True}
+    assert target.read_bytes() == b"a"

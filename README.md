@@ -4,7 +4,7 @@ CC Wire Analyzer 用来查看 Claude Code 与模型服务之间实际交换的�
 
 当对话界面的提示不足以解释问题时，可以回到这里查原始记录：先找到相关请求，再读错误与返回内容，沿时间顺序检查重试和子代理调用，也可以保存快照作比较。人通过桌面界面查看；分析 Agent 可以通过本地 HTTP 接口查询同一批记录。
 
-当前 `rewrite-0.5` 分支在设计支持多客户端、三种 LLM 协议的新版本：录制原始报文，解析为统一结构，重建有依据的会话与工具关系，再提供阅读、搜索、比较和查询。设计与旧版运行能力分别标明；程序尚未按新规格重写。
+当前 `rewrite-0.5` 分支已实现独立转发服务、三协议解析、会话目录与局部时序、全景报文阅读及分析和存储工具，正在完成整体验收。正式 Release 与本分支分别使用各自说明；开发分支尚未合并发布。
 
 ## 安装
 
@@ -13,7 +13,7 @@ CC Wire Analyzer 用来查看 Claude Code 与模型服务之间实际交换的�
 - **Windows**：下载 `…-windows.exe`，双击即可运行，无需安装。首次运行若被 Windows SmartScreen 拦下，点「更多信息」→「仍要运行」。
 - **macOS**：下载 `…-macos.dmg`，双击打开，把应用拖入「应用程序」文件夹。首次打开如提示无法验证开发者，到「系统设置 → 隐私与安全性」点一次「仍要打开」。同名的 `.zip` 是应用内更新器使用的格式，首次安装请用 `.dmg`。
 
-安装后的更新都在应用内完成：点「检查更新」，下载后一键换版并重启。
+0.5 的应用内更新必须取得校验清单且 SHA-256 匹配才允许替换；正式下载页的版本与本分支验收状态分别记录。
 
 ## 接下来读什么
 
@@ -22,13 +22,13 @@ CC Wire Analyzer 用来查看 Claude Code 与模型服务之间实际交换的�
 只有需要修改或核对某个细节时，再进入对应文件：
 
 - 准备开发：读[本地工作约定](CONTRIBUTING.md)与[开发约定](docs/开发/开发约定.md)；仓库根的 CLAUDE.md 是维护者本机的目录说明，不随仓库分发。
-- 让 Agent 操作已安装的软件：读 [AI_USAGE](docs/使用/AI_USAGE.md)。
+- 使用新程序：读[0.5 快速上手](docs/使用/0.5快速上手.md)；让 Agent 查询记录：读[0.5 Agent 使用](docs/使用/0.5Agent使用.md)。0.4 安装版仍读 [AI_USAGE](docs/使用/AI_USAGE.md)。
 - 查看最近变化或历史演进：读[变更记录](CHANGELOG.md)和[变更历史](CHANGELOG-history.md)。
 - 查正文放在哪里：读[文档导航](docs/README.md)。
 
 ## 在本机运行
 
-启动桌面应用：`uv run python src/desktop.py`。环境和测试命令见[本地工作约定](CONTRIBUTING.md)。
+启动桌面应用：`uv run python src/main.py`；只启动后台服务：`uv run python src/main.py serve`。环境和测试命令见[本地工作约定](CONTRIBUTING.md)。
 
 如果还没有生成 HTML，运行 `uv run python tools/build/build_docs.py`，再打开 `build/docs/index.html`。复制阅读时保留整个 `build/docs/` 目录。修改内容应回到 `docs/` 的源文件，重新构建。
 

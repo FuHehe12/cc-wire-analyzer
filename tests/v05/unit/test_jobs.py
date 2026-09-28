@@ -31,6 +31,10 @@ def test_complete_replay_and_public_projection(tmp_path):
         assert manager.wait_idle()
         final = manager.get(accepted["job_id"])
         assert final["state"] == "succeeded"
+        assert manager.retry(final["job_id"], expected_revision=final["revision"]) == final
+        with pytest.raises(AppError) as error:
+            manager.retry(final["job_id"], expected_revision=1)
+        assert error.value.code == "revision_conflict"
         assert not ({"args_safe", "principal_scope", "owner_token", "idempotency_key"} & final.keys())
         validate_json(job_schema(), final)
         response = {"status": 202, "data": accepted}

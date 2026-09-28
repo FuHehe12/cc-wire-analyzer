@@ -3,7 +3,7 @@
 from ccwa.core.schema import object_schema
 from ccwa.query.registry import OperationSpec
 
-COLUMNS = ("started_at", "status", "client", "protocol", "provider", "model", "kind", "duration", "usage", "preview", "annotation")
+COLUMNS = ("started_at", "status", "client", "protocol", "provider", "model", "kind", "duration", "usage", "preview", "annotation", "upstream", "changes")
 
 
 def model_schema(*, changes=False):
@@ -50,19 +50,29 @@ def settings_schema(*, changes=False):
             "argv": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 2048}},
             "capture": {"type": "boolean"},
             "upstreams": {"type": "object", "maxProperties": 32,
-                "propertyNames": {"pattern": "^[A-Za-z0-9_.-]{1,128}$"},
+                "propertyNames": {"pattern": "^[A-Za-z0-9_.:-]{1,256}$"},
                 "additionalProperties": {"type": "string", "maxLength": 8192}}})}}
     if not changes:
         props = {"schema_version": {"const": 1}, "revision": {"type": "integer", "minimum": 0}, **props}
     return object_schema(props, [] if changes else None)
 
 
-def register_settings(registry, handler):
+def register_settings(registry, handler, retention_handler=None):
     empty = object_schema({}, [])
     registry.register(OperationSpec("ui.config.get", "GET", "/api/ui/config", "Read saved preferences without secret values.",
         ("APP-02",), (), empty, settings_schema(), audience="ui", capability="ui"),
         lambda arguments: handler("ui.config.get", arguments))
     registry.register(OperationSpec("ui.config.save", "POST", "/api/ui/config", "Save preferences with revision preconditions.",
         ("APP-02",), (), empty, settings_schema(), audience="ui", capability="ui", formats=("json",), effect="write", idempotency="required",
-        input_schema=object_schema({"expected_revision": {"type": "integer", "minimum": 0}, "changes": settings_schema(changes=True)})),
+        input_schema=object_schema({"expected_revision": {"type": "integer", "minimum": 0}, "changes": settings_schema(changes=True),
+            "retention_preview_token": {"type": "string", "format": "uuid"}}, ["expected_revision", "changes"])),
         lambda arguments: handler("ui.config.save", arguments))
+    if retention_handler is not None:
+        count = {"type": "integer", "minimum": 0}
+        registry.register(OperationSpec("ui.retention.preview", "POST", "/api/ui/retention/preview",
+            "Preview local days affected by a saved retention policy change.", ("REC-06", "APP-02"), (), empty,
+            object_schema({"preview_token": {"type": "string", "format": "uuid"}, "retention_days": count,
+                "settings_revision": count, "catalog_revision": count, "count": count, "bytes": count,
+                "first_day": {"type": ["string", "null"]}, "last_day": {"type": ["string", "null"]}, "expires_at": count}),
+            audience="ui", capability="ui", formats=("json",), effect="write", idempotency="required",
+            input_schema=object_schema({"expected_revision": count, "retention_days": {"type": "integer", "minimum": 0, "maximum": 36500}})), retention_handler)

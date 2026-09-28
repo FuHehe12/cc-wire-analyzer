@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {createManagementController,reviewPreview} from '../../../src/static/v05/services/management.mjs';
+import {chooseFileSink,BROWSER_SAVE_LIMIT} from '../../../src/static/v05/services/save-file.mjs';
+import {rawTo} from '../../../src/static/v05/services/download.mjs';
+import {renderTransfers,renderUsage,renderStorage,storageSelection} from '../../../src/static/v05/views/management.mjs';
+import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
+import {deferred} from './support.mjs';
+const token='11111111-1111-4111-8111-111111111111';
+const preview=()=>({preview_token:token,object_ids:['original'],count:1,bytes:42,expires_at:1000000,can_commit:true,validation:{state:'verified'},conflicts:[]});
+test('pending picker cancellation is immediate, retry is independent, late destination is never opened for writing',async()=>{
+  const choices=[deferred(),deferred()];let picked=0,created=0,reads=0;
+  const host={showSaveFilePicker:()=>choices[picked++].promise};
+  const manager=createManagementController({api:{readRaw:()=>{reads++;}},contracts:{},write:()=>{},watchJob:()=>{},host,now:()=>0});
+  const descriptor={filename:'Synthetic.ccwasnap',size:1,expires_at:100};
+  const first=manager.download(descriptor);assert.equal(manager.snapshot().download.state,'choosing');manager.cancelDownload();assert.equal(manager.snapshot().download.state,'cancelled');
+  const second=manager.download(descriptor);assert.equal(picked,2);assert.equal(manager.snapshot().download.state,'choosing');
+  choices[0].resolve({createWritable:()=>{created++;}});await first;assert.equal(created,0);assert.equal(reads,0);assert.equal(manager.snapshot().download.state,'choosing');
+  manager.cancelDownload();choices[1].reject(new DOMException('Cancelled','AbortError'));await second;assert.equal(manager.snapshot().download.state,'cancelled');manager.dispose();
+});
+test('export reports preparation and preserves a verified descriptor for a separate user save click',async()=>{
+  let finished;const manager=createManagementController({api:{},contracts:{},write:async()=>({data:{job_id:'job'}}),watchJob:(job,done)=>{finished=done;}});
+  await manager.export('snapshots',{ids:['synthetic']});assert.equal(manager.snapshot().exportState,'preparing');
+  const descriptor={kind:'download',download_id:'bundle',filename:'中文.ccwasnap',size:42,sha256:'a'.repeat(64),expires_at:999999999};finished({result_ref:descriptor});
+  assert.equal(manager.snapshot().exportState,'ready');assert.deepEqual(manager.snapshot().exportFile,descriptor);assert.equal(manager.snapshot().download,null);
+  for(const language of ['zh','en','ja']){const t=key=>ui(key,language),html=renderTransfers({management:manager.snapshot()},t);assert.ok(html.includes(t('export_ready')));assert.ok(html.includes('data-action="export-save"'));assert.ok(!html.includes(t('download_saved')));}
+  manager.dispose();
+});
+test('review freezes delete targets; confirmation checks original token, expiry and conflicts',async()=>{
+  let clock=0;const writes=[],watched=[];
+  const value=preview();const manager=createManagementController({contracts:{},api:{},now:()=>clock,write:async(op,body)=>{writes.push({op,body});return {data:op.endsWith('preview')?value:{job_id:'job'}};},watchJob:(job,done)=>watched.push(done)});
+  await manager.previewDelete('snapshots',{ids:['original']});value.object_ids.push('later');assert.deepEqual(manager.snapshot().preview.object_ids,['original']);
+  await assert.rejects(manager.confirmPreview('other'));clock=1000001;await assert.rejects(manager.confirmPreview(token),{code:'preview_expired'});
+  clock=0;await manager.confirmPreview(token);await manager.confirmPreview(token);assert.equal(writes.length,2);assert.deepEqual(writes[1],{op:'ui.snapshots.delete',body:{preview_token:token}});
+  watched[0]({result_ref:{deleted:1}});assert.equal(manager.snapshot().phase,'complete');manager.dispose();
+  assert.throws(()=>reviewPreview('storage','import',{...preview(),validation:{state:'failed'},days:[]}));
+  const optional=preview();delete optional.bytes;assert.equal(reviewPreview('snapshots','delete',optional).bytes,null);
+});
+test('native save bridge sends bounded bytes with monotonic offsets and commits only verified hash',async()=>{
+  const seen=[];const host={btoa:text=>Buffer.from(text,'binary').toString('base64'),pywebview:{api:{save_begin:async args=>{seen.push(args);return {sink_id:'opaque'};},save_write:async args=>{seen.push(args);return {offset:args.offset+Buffer.from(args.bytes_base64,'base64').length};},save_commit:async args=>{seen.push(args);return {saved:true};},save_abort:async()=>({aborted:true})}}};
+  const sink=await chooseFileSink('中文.ccwa',{host});await sink.write(new Uint8Array([0,255,65]));await sink.write(new Uint8Array([66]));await sink.close({size:4,sha256:'a'.repeat(64)});
+  assert.equal(seen[1].offset,0);assert.equal(seen[2].offset,3);assert.equal(seen[3].size,4);assert.deepEqual(Buffer.from(seen[1].bytes_base64,'base64'),Buffer.from([0,255,65]));
+  assert.ok(seen.every(item=>!Object.hasOwn(item,'path')));
+  await assert.rejects(chooseFileSink('large.bin',{host:{},size:BROWSER_SAVE_LIMIT+1}),{code:'streaming_save_required'});
+});
+test('full raw download reads beyond 1 MiB, preserves snapshot and rejects partial captures or changed versions',async()=>{
+  const bytes=Uint8Array.from({length:1048580},(_,i)=>i%256),seen=[];let closed=null,aborts=0,written=0;
+  const sink={async write(part){written+=part.length;},async close(result){closed=result;},async abort(){aborts++;}};
+  const api={async readRaw(op,options){seen.push(options);const range=options.range||{start:0,end:1048576};return {bytes:bytes.slice(range.start,range.end),range:{...range,total:bytes.length},etag:'fixed',captureState:'complete'};}};
+  await rawTo(api,{path:{id:'opaque'},params:{direction:'response',snapshot_id:'fixed-snapshot'}},sink,{yieldFrame:async()=>{}});
+  assert.equal(written,bytes.length);assert.equal(closed.sha256,createHash('sha256').update(bytes).digest('hex'));assert.equal(seen[1].expectedETag,'fixed');assert.equal(seen[1].params.snapshot_id,'fixed-snapshot');
+  const first={bytes:new Uint8Array(0),range:{start:0,end:0,total:null},etag:'partial',captureState:'partial'};
+  await assert.rejects(rawTo(api,{},sink,{first}),{code:'raw_incomplete'});assert.equal(aborts,1);
+  const cancel=new AbortController();cancel.abort();closed=null;await assert.rejects(rawTo(api,{},sink,{signal:cancel.signal}));assert.equal(closed,null);assert.equal(aborts,2);
+});
+test('management views render three languages, exact stored days, and escaped names without body logging',()=>{
+  const hostile='<img onerror=alert(1)>';const base={language:'zh',authorized:true,contracts:{has:()=>true},storageSource:'source',storageDates:['2026-09-26'],storage:{data:{sources:[{source_id:'source',display_name:hostile}],days:[{source_id:'source',day:'2026-09-26',available:true,steps:4,bytes:25,state:'closed',storage_class:'hot'},{source_id:'other',day:'2026-09-26',available:true}]},next:{page:null}},usage:{data:{retention_days:14,health:{failed_count:0,dropped_count:2},operations:[{operation_id:hostile,calls:3,errors:1,truncated_responses:0,response_bytes:3,mean_elapsed_ms:1}],suggestions:[],recent:[]}},management:{phase:'review',upload:{state:'complete',filename:hostile,total:42,received:42},preview:reviewPreview('snapshots','import',preview()),download:{state:'saved',filename:hostile,total:42,received:42}}};
+  assert.deepEqual(storageSelection(base),{source_id:'source',dates:['2026-09-26']});
+  for(const language of ['zh','en','ja']){const state={...base,language},t=key=>ui(key,language);for(const render of [renderStorage,renderUsage,renderTransfers]){const html=render(state,t);assert.ok(!html.includes('<img'));assert.ok(!html.includes('undefined'));assert.ok(html.includes('&lt;img'));}}
+});

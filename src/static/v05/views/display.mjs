@@ -1,0 +1,8 @@
+// feature_ids: APP-02, SEQ-05
+import {currentDisplay,columnLabels} from '../core/display.mjs';
+import {escapeText as e,button} from './html.mjs';
+export function renderDisplaySettings(state,t){
+  const display=currentDisplay(state);if(!display)return '';
+  const columns=display.columns.requests;
+  return `<details class="column-preferences" data-preserve-open="column-preferences"><summary>${t('column_settings')}</summary><p>${t('display_save_note')}</p>${columns.order.map((key,index)=>`<div class="column-option"><label><input type="checkbox" id="display-visible-${e(key)}" data-display-field="visible" data-column="${e(key)}" ${columns.visible.includes(key)?'checked':''}>${t(columnLabels[key]||key)}</label><label>${t('column_width')}<input type="number" id="display-width-${e(key)}" min="48" max="1200" value="${columns.widths[key]||160}" data-display-field="width" data-column="${e(key)}" aria-label="${e(t(columnLabels[key]||key)+' '+t('column_width'))}"></label>${button(t('move_earlier'),'column-move',key,`class="raised" data-offset="-1" ${index===0?'disabled':''}`)}${button(t('move_later'),'column-move',key,`class="raised" data-offset="1" ${index===columns.order.length-1?'disabled':''}`)}</div>`).join('')}<label>${t('list_fraction')}<input type="range" id="display-list-fraction" min="20" max="70" step="1" value="${Math.round(display.layout.list_fraction*100)}" data-display-field="list_fraction"></label><label>${t('directory_width')}<input type="range" id="display-directory-width" min="144" max="400" step="8" value="${display.layout.part_tree_width}" data-display-field="part_tree_width"></label></details>`;
+}

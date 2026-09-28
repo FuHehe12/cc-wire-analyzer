@@ -57,6 +57,8 @@ class ModelClient:
         try:
             while not task.done():
                 await asyncio.wait({task}, timeout=.1)
+                if task.done():
+                    break  # Persist a known response even if cancellation raced it.
                 if context.is_cancelled():
                     raise JobCancelled()
                 if context.is_interrupted():

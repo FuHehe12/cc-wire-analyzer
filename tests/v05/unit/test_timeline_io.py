@@ -26,6 +26,24 @@ def content(value, name):
             "content_hash": hashlib.sha256(value.encode()).hexdigest(), "read_ref": name}
 
 
+def test_batched_annotations_share_connection_and_keep_frozen_revision(system, monkeypatch):
+    handles = [record(system) for _ in range(3)]
+    artifacts = system[1]
+    artifacts.save_annotation(handles[0].step_id, expected_revision=0, star=True, note="before")
+    revision = artifacts.annotation_revision
+    artifacts.save_annotation(handles[0].step_id, expected_revision=1, star=False, note="after")
+    connections, original = [], sqlite3.connect
+    def opened(*args, **kwargs):
+        connections.append(args[0])
+        return original(*args, **kwargs)
+    monkeypatch.setattr(sqlite3, "connect", opened)
+    values = artifacts.annotations_at([h.step_id for h in handles], revision)
+    assert len(connections) == 1
+    assert values[handles[0].step_id]["note"] == "before"
+    assert values[handles[0].step_id]["star"]
+    assert not values[handles[1].step_id]["star"]
+
+
 def test_batch_rollback_and_scoped_visibility(system, monkeypatch):
     handle = record(system)
     raw, _, derived, _, _ = system
@@ -109,6 +127,13 @@ def test_48_step_cumulative_histories_publish_with_batch_io(system, monkeypatch)
     assert len(sessions["data"]["items"]) == 8
     assert all(row["step_count"] == 6 for row in sessions["data"]["items"])
     assert all(row["turn_count"] == 6 for row in sessions["data"]["items"])
+    sid = sessions["data"]["items"][0]["session_id"]
+    turns = reads.read("sessions.turns", {"_context": {"path": {"id": sid}}})["data"]["items"]
+    assert [turn["ordinal"] for turn in turns] == list(range(1, 7))
+    assert all(turn["input_preview"] and turn["preview_basis"] == "new_input" and turn["preview_step_id"] for turn in turns)
+    graph = reads.read("sessions.timeline", {"_context": {"path": {"id": sid}}})["data"]
+    assert len({node["ingest_seq"] for node in graph["nodes"]}) == 6
+    assert all(node["input_preview"] and node["preview_basis"] == "new_input" for node in graph["nodes"])
     stream = io.StringIO()
     pstats.Stats(profile, stream=stream).strip_dirs().sort_stats("cumulative").print_stats(18)
     print({"parse_seconds": round(parsed_at-started, 3), "timeline_seconds": round(published_at-parsed_at, 3),

@@ -15,6 +15,8 @@ from ccwa.app.transfers_http import transfer_response
 
 def make_application(services):
     from aiohttp import web
+    from ccwa.app.html_browser import HtmlBrowser
+    browser = HtmlBrowser(services.registry)
 
     @web.middleware
     async def errors(request, handler):
@@ -28,6 +30,8 @@ def make_application(services):
             origins = request.headers.getall("Origin", [])
             if origins and (len(origins) != 1 or origins[0] != f"http://{hosts[0]}"):
                 raise AppError("origin_denied")
+            if services.updating and (request.path.startswith("/r/") or request.method == "POST" and not request.path.startswith("/internal/ui-session/")):
+                raise AppError("busy", details={"reason": "update_in_progress"})
             reserved = request.path in ("/api/runtime", "/internal/ui-session/heartbeat", "/internal/ui-session/detach")
             managed = not reserved and not request.path.startswith("/r/")
             if managed and services.management_active >= 8:
@@ -40,23 +44,23 @@ def make_application(services):
                 if managed:
                     services.management_active -= 1
         except AppError as error:
-            response = web.json_response(error.to_dict(request_id), status=error.http_status)
+            response = browser.error(request, error.to_dict(request_id), status=error.http_status) if browser.wants(request) else web.json_response(error.to_dict(request_id), status=error.http_status)
         except web.HTTPException as error:
             code = "not_found" if error.status == 404 else "input_too_large" if error.status == 413 else "bad_parameter"
             public = AppError(code)
-            response = web.json_response(public.to_dict(request_id), status=public.http_status)
+            response = browser.error(request, public.to_dict(request_id), status=public.http_status) if browser.wants(request) else web.json_response(public.to_dict(request_id), status=public.http_status)
         except Exception:
             # Do not echo arbitrary upstream exceptions, local paths or credentials.
             services.report_error(request_id)
             error = AppError("internal")
-            response = web.json_response(error.to_dict(request_id), status=error.http_status)
+            response = browser.error(request, error.to_dict(request_id), status=error.http_status) if browser.wants(request) else web.json_response(error.to_dict(request_id), status=error.http_status)
         response.headers["X-Request-ID"] = request_id
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         usage = services.usage
         if usage and request.path.startswith("/api/") and request.get("usage_audience", "shared") == "shared":
             payload = getattr(response, "body", None)
-            truncated = False
+            truncated = request.get("usage_truncated", False)
             if isinstance(payload, bytes) and response.content_type == "application/json":
                 try:
                     truncated = json.loads(payload).get("truncated") is True
@@ -86,7 +90,7 @@ def make_application(services):
         context = {"owner": session.control_session_id if session else f"agent_shared:{services.runtime.boot_id}",
                    "principal": "ui" if session else "shared", "path": dict(request.match_info)}
         if spec.operation_id == "steps.raw":
-            arguments = services.registry.validate_params(spec.operation_id, list(request.query.items()))
+            arguments = services.registry.validate_params(spec.operation_id, browser.parameters(request))
             return await raw_response(request, services, arguments)
         if request.method == "POST":
             keys = request.headers.getall("Idempotency-Key", [])
@@ -97,20 +101,19 @@ def make_application(services):
                 return web.json_response(reply["error"], status=reply["status"])
             result = reply["data"]
         else:
-            result = await services.registry.execute_call(spec.operation_id, list(request.query.items()), context=context)
+            result = await services.registry.execute_call(spec.operation_id, browser.parameters(request), context=context)
         response_status = reply["status"] if request.method == "POST" else 200
         if not isinstance(result, dict) or not {"coverage", "snapshot_id", "as_of", "data", "next", "truncated"} <= result.keys():
             result = envelope(result)
         output_format = request.query.get("format", "json")
+        request["usage_truncated"] = result["truncated"]
         if output_format == "json":
             if isinstance(result["data"], dict) and result["data"].get("pending") is True:
                 response_status = 202
             return web.json_response(result, dumps=dumps, status=response_status)
-        content_type = "text/html" if output_format == "html" else "text/markdown"
-        response = web.Response(text=services.registry.render(result, output_format), content_type=content_type, status=response_status)
         if output_format == "html":
-            response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
-        return response
+            return browser.response(request, result, operation_id=spec.operation_id, status=response_status)
+        return web.Response(text=services.registry.render(result, output_format), content_type="text/markdown", status=response_status)
 
     async def body(request) -> dict:
         if request.query_string or request.content_type != "application/json":
@@ -127,7 +130,10 @@ def make_application(services):
         return parsed
 
     async def exchange(request):
-        return web.json_response(services.auth.exchange(await body(request)))
+        session = services.auth.exchange(await body(request))
+        if services.config.mode == "desktop":
+            services.capture.clients.queue_auto_start(session["control_session_id"])
+        return web.json_response(session)
 
     async def session_action(request):
         if await body(request):
@@ -142,6 +148,7 @@ def make_application(services):
         return web.json_response(result)
 
     app = web.Application(middlewares=[errors], client_max_size=1024*1024+1)
+    browser.add_routes(app)
     # Fixed packaged resources only. No user-supplied filesystem paths.
     resource_root = Path(__file__).resolve().parents[2]
     async def workspace(request):

@@ -63,6 +63,8 @@ class NativeSaves:
     def write(self, args):
         with self.lock:
             sink = self.sink(args)
+            if sink["file"].closed:
+                raise AppError("busy", details={"reason": "save_awaiting_commit"})
             encoded = args.get("bytes_base64")
             if type(args.get("offset")) is not int or args["offset"] != sink["offset"]:
                 raise AppError("range_invalid")
@@ -86,9 +88,10 @@ class NativeSaves:
                 raise AppError("integrity_failed")
             if stamp(sink["target"]) != sink["before"]:
                 raise AppError("revision_conflict")
-            sink["file"].flush()
-            os.fsync(sink["file"].fileno())
-            sink["file"].close()
+            if not sink["file"].closed:
+                sink["file"].flush()
+                os.fsync(sink["file"].fileno())
+                sink["file"].close()
             os.replace(sink["temporary"], sink["target"])
             del self.sinks[args["sink_id"]]
             return {"saved": True}

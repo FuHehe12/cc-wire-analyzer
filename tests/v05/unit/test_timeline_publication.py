@@ -107,8 +107,41 @@ def test_query_scan_crosses_10000_with_bounded_input_batches(system, monkeypatch
         batch_sizes.append(len(numbers))
         return [saved | {"ingest_seq": number} for number in numbers]
     monkeypatch.setattr("ccwa.query.timeline_service.read_records", lambda raw, *args, **kw: page(*args, **kw))
-    monkeypatch.setattr(service.reads, "project", lambda saved, ctx: (row | {"ingest_seq": saved["ingest_seq"]}, dict(predicate), normalized, generation))
+    monkeypatch.setattr(service.reads, "project", lambda saved, ctx, compact=False, **kwargs: (row | {"ingest_seq": saved["ingest_seq"]}, dict(predicate), normalized, generation))
     monkeypatch.setattr(service, "entity", lambda saved, ctx: item)
     entries, stats = service.collect(context, scope)
     assert len(entries) == total and stats["selected"] == total and stats["complete"]
     assert max(batch_sizes) == 100 and len(batch_sizes) > 100
+
+
+def test_cross_batch_context_and_cancelled_output_resume_old_inputs(system, monkeypatch):
+    from ccwa.timeline import indexed_context
+    from ccwa.query.timeline_workers import rebuild_search
+    import ccwa.query.timeline_build as build
+    monkeypatch.setattr(build, "BATCH_SIZE", 2)
+    messages, handles = [], []
+    for number in range(5):
+        messages.append({"role":"user","content":f"new request {number}"})
+        handles.append(record(system, stamp=1780185599000000+number,
+            request={"model":"synthetic","max_tokens":20,"messages":list(messages)}))
+        messages.append({"role":"assistant","content":"answer"})
+    publish(system)
+    day = DayRef(system[0].source_id, handles[0].day)
+    before = system[2].get_generation(day)
+    for previous, current in zip(handles, handles[1:]):
+        item = system[2].read_entity(day, "timeline", current.step_id, before)
+        assert item["context"]["predecessors"] == [previous.step_id]
+        assert any(edge["from_ref"]["id"] == previous.step_id for edge in item["edges"])
+    flushed = []
+    def extra(day, ref, entities):
+        rebuild_search(system[2], day, ref, entities)
+        flushed.append(ref)
+    cancelled = TimelinePublisher(system[0], system[2], checkpoint=lambda: not flushed, rebuild_extra=extra)
+    with pytest.raises(AppError):
+        cancelled.refresh()
+    assert system[2].get_generation(day) == before
+    with pytest.raises(AppError):
+        system[2].validate_ref(day, flushed[0])
+    monkeypatch.setattr(indexed_context, "prepare", lambda *a: pytest.fail("completed input index must resume"))
+    output = TimelinePublisher(system[0], system[2]).refresh()
+    assert output["steps"] == 5 and system[2].get_generation(day) != before

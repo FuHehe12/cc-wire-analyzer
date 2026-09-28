@@ -60,10 +60,7 @@ class SearchIndex:
     def candidates(self, day, generation_ref, needles, *, step_id, zones=()):
         self.derived.require_capability(day, "search", generation_ref)
         generation, revision = generation_ref["generation_id"], generation_ref["cache_revision"]
-        with opened(self.derived._path(day), readonly=True) as connection:
-            candidates = connection.execute("""SELECT * FROM search_occurrences WHERE generation_id=? AND step_id=?
-              AND valid_from_revision<=? AND (valid_to_revision IS NULL OR valid_to_revision>?) ORDER BY part_id,field""",
-              (generation, step_id, revision, revision)).fetchall()
+        with self.derived._read_connection(day) as connection:
             trigrams = list(dict.fromkeys(term.casefold()[offset:offset+3] for term in needles for offset in range(max(0, len(term.casefold())-2))))
             rarest, count = None, None
             for trigram in trigrams:
@@ -71,18 +68,26 @@ class SearchIndex:
                 amount = connection.execute("SELECT count(*) FROM search_fts JOIN search_documents ON document_id=search_fts.rowid WHERE search_fts MATCH ? AND generation_id=?", (expression, generation)).fetchone()[0]
                 if count is None or amount < count:
                     rarest, count = expression, amount
+            clauses, values = "", []
+            if rarest is not None:
+                clauses = """AND content_hash IN (SELECT content_hash FROM search_fts
+                    JOIN search_documents ON document_id=search_fts.rowid
+                    WHERE search_fts MATCH ? AND generation_id=?)"""
+                values = [rarest, generation]
+            # SQLite intersects candidates once, rather than rerunning the same
+            # full FTS match separately for every accumulated message part.
+            candidates = connection.execute("""SELECT * FROM search_occurrences WHERE generation_id=? AND step_id=?
+                AND valid_from_revision<=? AND (valid_to_revision IS NULL OR valid_to_revision>?) """+clauses+
+                " ORDER BY part_id,field", (generation, step_id, revision, revision, *values))
             for item in candidates:
                 if zones and not any(item["zone"] == zone or item["zone"].startswith(zone+".") for zone in zones):
-                    continue
-                if rarest is not None and not connection.execute("""SELECT 1 FROM search_fts JOIN search_documents ON document_id=search_fts.rowid
-                    WHERE search_fts MATCH ? AND generation_id=? AND content_hash=? LIMIT 1""", (rarest, generation, item["content_hash"])).fetchone():
                     continue
                 yield dict(item)
 
     def chunks(self, day, generation_ref, read_ref):
         self.derived.validate_ref(day, generation_ref)
         generation, revision = generation_ref["generation_id"], generation_ref["cache_revision"]
-        with opened(self.derived._path(day), readonly=True) as connection:
+        with self.derived._read_connection(day) as connection:
             metadata = connection.execute("SELECT metadata_json FROM contents WHERE generation_id=? AND read_ref=? AND published_revision<=?", (generation, read_ref, revision)).fetchone()
             if metadata is None:
                 raise AppError("not_found")

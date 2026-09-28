@@ -1,6 +1,7 @@
 # feature_ids: REC-07, REC-08, TOOL-03, APP-02, NFR-07
 """Compose registered storage operations; storage owns files and transactions."""
 import asyncio
+from contextlib import nullcontext
 
 from ccwa.core.errors import AppError, bad_parameter
 from ccwa.core.ids import DayRef
@@ -21,6 +22,7 @@ class ManagementService:
         self.rebuild = rebuild
         self.validate_rebuild = validate_rebuild
         self.operations = set()
+        self.delete_guard = lambda body: nullcontext()
 
     def start(self):
         self.snapshots.start()
@@ -46,6 +48,10 @@ class ManagementService:
         return await asyncio.to_thread(self.apply, operation, arguments)
 
     def apply(self, operation, arguments):
+        if operation == "ui.annotation.get":
+            step_id = arguments["_context"]["path"]["id"]
+            self.raw.get_exchange(step_id)
+            return self.artifacts.get_annotation(step_id)
         body, context = arguments["_body"], arguments["_context"]
         reservation = context["reservation"]
         if operation == "ui.annotation.save":
@@ -132,5 +138,6 @@ class ManagementService:
         if operation.endswith(".delete"):
             if snapshot:
                 return self.snapshots.delete(body["preview_token"], job_id=context.job_id)
-            return self.bundles.confirm_delete(body["preview_token"], job_id=context.job_id)
+            with self.delete_guard(body):
+                return self.bundles.confirm_delete(body["preview_token"], job_id=context.job_id, automatic="retention_revision" in body)
         raise AppError("unknown_operation")

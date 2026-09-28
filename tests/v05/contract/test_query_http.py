@@ -101,6 +101,13 @@ def test_reported_session_timeline_and_step_projections_over_real_http(server, f
     for suffix in ("", "/turns", "/timeline"):
         result = server.request("GET", f"/api/sessions/{session_id}{suffix}")
         assert result.status_code == 200, result.text
+    target = next(row for row in rows if row["preview"] == "synthetic next task")
+    graph = server.request("GET", f"/api/sessions/{session_id}/timeline?turn_id={target['turn_id']}&snapshot_id={sessions.json()['snapshot_id']}")
+    assert graph.status_code == 200, graph.text
+    assert graph.json()["data"]["coverage"]["total_steps"] == 1
+    assert [node["step_id"] for node in graph.json()["data"]["nodes"]] == [target["step_id"]]
+    assert graph.json()["data"]["external_refs"]
+    assert server.request("GET", f"/api/sessions/{session_id}/timeline?turn_id=").status_code == 400
     for fields in ("timing", "changes"):
         result = server.request("GET", "/api/steps?client_session_id=synthetic-session&fields="+fields)
         assert result.status_code == 200, result.text

@@ -15,10 +15,11 @@ export async function createUploadIntent(contracts,{bytes,start,total,uploadId=n
 export function uploadBody(intent) {const bytes=bodies.get(intent);if(!bytes)throw new ContractError('Expected an immutable upload intent');return bytes.slice();}
 export function createUploadSession({api,contracts,file,onChange=()=>{},chunkBytes=1048576,uuid}) {
   if(!Number.isSafeInteger(file?.size)||file.size<1||typeof file.slice!=='function'||typeof file.name!=='string'||!Number.isSafeInteger(chunkBytes)||chunkBytes<1||chunkBytes>1048576)throw new ContractError('Choose a nonempty local file');
-  let state=freezeJson({state:'ready',filename:file.name,total:file.size,received:0,uploadId:null,error:null}),pending=null,abort=null,intent=null;
-  const publish=patch=>{state=freezeJson({...state,...patch});onChange(state);};
+  let state=freezeJson({state:'ready',filename:file.name,total:file.size,received:0,uploadId:null,error:null}),pending=null,abort=null,intent=null,disposed=false;
+  const publish=patch=>{if(disposed)return;state=freezeJson({...state,...patch});onChange(state);};
   return Object.freeze({snapshot:()=>state,
     resume(){
+      if(disposed)return Promise.reject(new ContractError('Upload session is disposed'));
       if(pending)return pending;if(state.state==='complete')return Promise.resolve(state);
       abort=new AbortController();publish({state:'uploading',error:null});
       pending=(async()=>{
@@ -35,6 +36,6 @@ export function createUploadSession({api,contracts,file,onChange=()=>{},chunkByt
       })().catch(error=>{publish({state:error.code==='outcome_unknown'?'outcome_unknown':abort.signal.aborted?'paused':'error',error:{code:error.code||error.name}});throw error;}).finally(()=>{pending=null;});return pending;
     },
     pause(){abort?.abort();},
-    dispose(){abort?.abort();intent=null;},
+    dispose(){disposed=true;abort?.abort();intent=null;},
   });
 }

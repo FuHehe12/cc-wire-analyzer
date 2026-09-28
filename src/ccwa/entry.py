@@ -30,16 +30,30 @@ def _registry():
     from ccwa.query.management_contracts import register_management
     from ccwa.query.snapshot_reads import register_snapshot_reads
     from ccwa.query.usage import register_usage
+    from ccwa.query.storage_catalog import register_storage_catalog
+    from ccwa.query.model_contracts import register_models
+    from ccwa.query.analysis_contracts import register_analysis
+    from ccwa.query.client_contracts import register_clients
+    from ccwa.query.discovery_contracts import register_discovery
+    from ccwa.query.update_contracts import register_updates
+    from ccwa.query.system_contracts import register_system
     def unavailable():
         raise AppError("capability_unavailable", message="Start the service to query runtime")
     registry = build_registry(unavailable, runtime_schema=runtime_schema())
     register_capture(registry, runtime_schema(), session_schema(), lambda operation, arguments: unavailable())
     register_reads(registry, lambda operation, arguments: unavailable())
     register_jobs(registry, lambda operation, arguments: unavailable())
-    register_settings(registry, lambda operation, arguments: unavailable())
+    register_settings(registry, lambda operation, arguments: unavailable(), lambda arguments: unavailable())
+    register_updates(registry, lambda operation, arguments: unavailable(), lambda arguments: unavailable())
+    register_system(registry, lambda arguments: unavailable(), lambda arguments: unavailable())
     register_timeline(registry, lambda operation, arguments: unavailable())
     register_management(registry, lambda operation, arguments: unavailable(), rebuild_enabled=True)
     register_snapshot_reads(registry, lambda operation, arguments: unavailable())
+    register_storage_catalog(registry, lambda arguments: unavailable())
+    register_models(registry, lambda operation, arguments: unavailable(), lambda operation, arguments: unavailable())
+    register_analysis(registry, lambda operation, arguments: unavailable())
+    register_clients(registry, lambda operation, arguments: unavailable())
+    register_discovery(registry, lambda operation, arguments: unavailable())
     register_usage(registry, lambda arguments: unavailable())
     return registry
 
@@ -48,7 +62,9 @@ def _parser() -> argparse.ArgumentParser:
     registry = _registry()
     parser = argparse.ArgumentParser(description="CC Wire Analyzer 0.5 engineering preview",
                                      formatter_class=argparse.RawDescriptionHelpFormatter,
-                                     epilog=registry.render(registry.help(), "markdown"))
+                                     epilog="Use help for the operation index, or help <operation_id> --json for its contract.")
+    parser.add_argument("--ccwa-update-helper", nargs=2, metavar=("TICKET", "GUI_PID"), help=argparse.SUPPRESS)
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command")
     help_parser = sub.add_parser("help", help="Registry-derived help; does not start a service")
     help_parser.add_argument("topic", nargs="?")
@@ -65,10 +81,12 @@ def _parser() -> argparse.ArgumentParser:
     for spec in registry.specs():
         fields.update(spec.params_schema.get("properties", {}))
     for name, schema in fields.items():
-        query.add_argument("--" + name, action="append", dest="field_" + name,
+        flags = list(dict.fromkeys(("--"+name.replace("_", "-"), "--"+name)))
+        query.add_argument(*flags, action="append", dest="field_" + name,
                            help="Registered query parameter" + (" (repeatable)" if schema.get("type") == "array" else ""))
     for name in sorted({name for spec in registry.specs() for name in re.findall(r"\{([a-z_]+)\}", spec.path)}):
-        query.add_argument("--" + name, dest="path_" + name, help="Registered object identifier")
+        if name not in fields:
+            query.add_argument("--" + name, dest="path_" + name, help="Registered object identifier")
     sub.add_parser("instances", help="Verify local instance discovery records")
     schema = sub.add_parser("schema", help="Generate contracts from the registry")
     schema.add_argument("--format", choices=("json", "jsdoc"), default="json")
@@ -76,6 +94,10 @@ def _parser() -> argparse.ArgumentParser:
     invoke.add_argument("operation")
     invoke.add_argument("--json", dest="input_json", help="JSON input object; stdin when omitted")
     invoke.add_argument("--idempotency-key", help="Required UUID, reused only for retries of this input")
+    legacy = sub.add_parser("convert-legacy", help="Convert copies of 0.4 recordings into a verified new .ccwa bundle; never deletes inputs")
+    legacy.add_argument("--input", action="append", required=True, help="JSONL, pack directory, .ccwa archive or .ccwz; repeat in original ingest order")
+    legacy.add_argument("--output", required=True, help="New .ccwa output file")
+    legacy.add_argument("--timezone", required=True, help="Source IANA timezone for old timestamps without an offset")
     return parser
 
 
@@ -83,6 +105,7 @@ async def _serve(config, resources) -> int:
     from ccwa.app.services import build_services
     services = build_services(config, resources)
     stop = asyncio.Event()
+    services.on_shutdown = stop.set
     loop = asyncio.get_running_loop()
     previous = {}
     def stopped(signum, frame):
@@ -111,14 +134,19 @@ async def _query(config, operation: str, pairs: list[tuple[str, str]], path_valu
     spec = registry.get(operation)
     if spec.audience != "shared" or spec.method != "GET":
         raise AppError("capability_required")
-    registry.validate_params(operation, pairs)
     from urllib.parse import quote
     path = spec.path
     for name in re.findall(r"\{([a-z_]+)\}", path):
         value = (path_values or {}).get(name)
+        if value is None:
+            supplied = [value for key, value in pairs if key == name]
+            if len(supplied) == 1:
+                value = supplied[0]
+                pairs = [(key, value) for key, value in pairs if key != name]
         if not value:
             raise AppError("bad_parameter", details={"field": name, "reason": "object_id_required"})
         path = path.replace("{" + name + "}", quote(value, safe=""))
+    registry.validate_params(operation, pairs)
     def unavailable() -> int:
         error = AppError("capability_unavailable", message="Service unavailable; run serve first")
         print(json.dumps(error.to_dict(str(uuid4())), ensure_ascii=False), file=sys.stderr)
@@ -173,11 +201,15 @@ async def _invoke(config, operation, body, key):
 
 
 def main(argv: list[str] | None = None) -> int:
+    from ccwa.app.stdio import configure
+    configure()
     for stream in (sys.stdout, sys.stderr):
         if stream is not None and hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         args = _parser().parse_args(argv)
+        if (args.worker and not args.ccwa_update_helper) or (args.ccwa_update_helper and args.command is not None):
+            raise AppError("bad_parameter", details={"reason": "invalid_update_helper_invocation"})
         registry = _registry()
         if args.command == "help":
             data = registry.help(args.topic)
@@ -188,10 +220,22 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "invoke" and args.operation.startswith("ui."):
             raise AppError("capability_required")
+        if args.command == "convert-legacy":
+            from ccwa.app.migration import convert_legacy
+            print(json.dumps(convert_legacy(args.input, args.output, timezone=args.timezone), ensure_ascii=False))
+            return 0
         from ccwa.app.config import load_config
         config = load_config(os.environ, user_home=Path.home(), temp_home=Path(tempfile.gettempdir()),
                              test_mode=getattr(args, "test_mode", False),
                              test_root=getattr(args, "test_root", None), port=getattr(args, "port", None))
+        if args.ccwa_update_helper:
+            from ccwa.app.update_journal import canonical
+            from ccwa.app.desktop_update import run_helper
+            ticket, pid = args.ccwa_update_helper
+            canonical(ticket)
+            if not pid.isascii() or not pid.isdigit() or int(pid) <= 0:
+                raise AppError("bad_parameter", details={"reason": "invalid_gui_pid"})
+            return run_helper(config, ticket, int(pid), worker=args.worker)
         if args.command is None:
             from ccwa.app.desktop import run_desktop
             return run_desktop(config)

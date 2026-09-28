@@ -1,0 +1,227 @@
+"""Real store/job analysis contracts against synthetic multi-day captures."""
+from urllib.parse import parse_qs, urlsplit
+import pytest
+
+from ccwa.core.errors import AppError
+from ccwa.core.schema import json_value, validate_json
+from ccwa.query.analysis_service import AnalysisService
+from ccwa.query.analysis_contracts import register_analysis
+from ccwa.query.cursors import canonical
+from ccwa.query.jobs import JobManager
+from ccwa.query.reads import ReadService
+from ccwa.query.registry import Registry
+from ccwa.store.prompt_snapshots import PromptSnapshots
+from test_timeline_store import system, record, publish
+
+RANGE = {"since": "2026-01-01T00:00:00Z", "until": "2027-01-01T00:00:00Z"}
+
+
+@pytest.fixture
+def analysis(system):
+    reads = ReadService(system[0], system[2], system[1])
+    jobs = JobManager(system[1])
+    snapshots = PromptSnapshots(system[1]).start()
+    service = AnalysisService(reads, jobs, snapshots=snapshots).start()
+    jobs.start()
+    yield service
+    jobs.close()
+
+
+def cursor(link):
+    return parse_qs(urlsplit(link).query)["cursor"][0]
+
+
+def checked(service, operation, params):
+    result = service.read(operation, params)
+    registry = Registry()
+    register_analysis(registry, service.execute)
+    validate_json(json_value(registry.get(operation).output_schema), result)
+    return result
+
+
+def completed(service, operation, params=None, path=None):
+    args = RANGE | (params or {}) | {"_context": {"path": path or {}}}
+    pending = checked(service, operation, args)
+    assert service.jobs.wait_idle(30)
+    if "job" not in pending["data"]:
+        return pending
+    job = service.jobs.get(pending["data"]["job"]["job_id"])
+    assert job["state"] == "succeeded", job
+    return checked(service, operation, {"cursor": cursor(pending["next"]["page"]), "_context": {"path": path or {}}})
+
+
+def pages(service, operation, first, path=None):
+    page = first
+    while True:
+        yield page
+        if not page["next"]["page"]:
+            break
+        page = checked(service, operation, {"cursor": cursor(page["next"]["page"]), "_context": {"path": path or {}}})
+
+
+def request(text="question", **extra):
+    return {"model": "synthetic", "max_tokens": 20, "messages": [{"role": "user", "content": text}], **extra}
+
+
+def test_search_cross_day_unicode_zones_frozen_pages(system, analysis):
+    first = record(system, request=request("x"*4095+"汉😀字 straße suffix"))
+    second = record(system, stamp=1780271999999999, request=request("汉😀字 STRASSE suffix"))
+    publish(system)
+    page = completed(analysis, "search.list", {"q": 'STRASSE suffix', "match": "fts", "zone": ["request.text"], "limit": 1})
+    assert page["coverage"]["selected"] == 2
+    record(system, request=request("STRASSE suffix"))
+    publish(system)
+    outputs = list(pages(analysis, "search.list", page))
+    hits = [hit for item in outputs for hit in item["data"]["items"]]
+    assert {hit["step_id"] for hit in hits} == {first.step_id, second.step_id}
+    assert len(hits) == 4 and all(hit["zone"] == "request.text" for hit in hits)
+    assert any(hit["start_char"] == 4099 and hit["end_char"] == 4105 for hit in hits)
+    assert len({item["snapshot_id"] for item in outputs}) == 1
+    assert completed(analysis, "search.list", {"q": "汉😀字", "zone": ["response"]})["data"]["items"] == []
+    with pytest.raises(AppError) as error:
+        analysis.read("search.list", {"cursor": cursor(page["next"]["page"]), "q": "changed"})
+    assert error.value.code == "cursor_mismatch"
+
+
+def test_statistics_count_scope_before_pagination_and_missing_usage(system, analysis):
+    record(system, session="one", request=request(model="a"))
+    record(system, session="one", request=request(model="b"))
+    record(system, session="excluded", request=request(model="b"))
+    publish(system)
+    page = completed(analysis, "stats.get", {"client_session_id": "one", "group_by": ["model", "usage"], "limit": 1})
+    outputs = list(pages(analysis, "stats.get", page))
+    assert len(outputs) == 2
+    assert all(item["data"]["totals"]["step_count"] == 2 for item in outputs)
+    assert outputs[0]["data"]["totals"]["usage"]["reasoning"] == {"sum": None, "known": 0, "missing": 2}
+    assert {group["values"]["model"] for item in outputs for group in item["data"]["groups"]} == {"a", "b"}
+    with pytest.raises(AppError):
+        analysis.read("stats.get", {"group_by": ["model", "model"]})
+
+
+def test_error_exact_groups_full_samples_parameter_missing_and_unknown_evidence(system, analysis):
+    for index in range(7):
+        record(system, request=request(**({"temperature": 1} if index < 6 else {}), extra_shape={"unknown": True}),
+            response={"type": "error", "error": {"type": "overloaded_error", "message": "request-id=one 1234567890123456"}})
+    record(system, response={"type": "error", "error": {"type": "overloaded_error", "message": "request-id=two 1234567890123456"}})
+    publish(system)
+    output = completed(analysis, "errors.list")
+    groups = output["data"]["items"]
+    assert len(groups) == 2 and sorted(g["count"] for g in groups) == [1, 7]
+    assert len({g["display_fingerprint"] for g in groups}) == 1
+    large = next(g for g in groups if g["count"] == 7)
+    detail = checked(analysis, "errors.list", {"cursor": cursor(large["details_link"])})
+    details = [row for page in pages(analysis, "errors.list", detail) for row in page["data"]["items"]]
+    assert len([row for row in details if row["kind"] == "sample"]) == 7
+    temperature = next(row for row in details if row.get("path") == "/temperature")
+    assert temperature["missing"] == 1 and not temperature["common"]
+    unknown = completed(analysis, "unknowns.list", {"category": "unknown_field"})["data"]["items"]
+    shape = next(g for g in unknown if g["protocol_path"] == "/extra_shape")
+    assert shape["occurrences"] == 7 and shape["affected_steps"] == 7
+    assert shape["responsibility"] == "undetermined" and shape["evidence_rule"] is None
+
+
+def test_comparison_long_diff_pages_normalization_and_special_characters(system, analysis):
+    a = record(system, request=request(system="2026-09-27 " + "ab"*5000 + "Ａ\u200b"))
+    b = record(system, request=request(system="2027-10-28 " + "ba"*5000 + "A"))
+    publish(system)
+    first = completed(analysis, "compare.get", {"a": a.step_id, "b": b.step_id, "part": "system", "limit": 1, "max_bytes": 6000})
+    results = list(pages(analysis, "compare.get", first))
+    assert not first["data"]["raw_equal"] and not first["data"]["normalized_equal"]
+    changes = [c for page in results for c in page["data"]["changes"] if c["kind"] == "change"]
+    assert len(changes) > 3  # a single large change also fragments within the same snapshot
+    assert sum(len(c["a_text"]) for c in changes) >= 10000
+    assert any(c["code_point"] == "U+200B" for page in results for c in page["data"]["special_characters"])
+    assert all(len(canonical(page)) <= 6000 for page in results)
+    for side, step in (("a", a), ("b", b)):
+        section = checked(analysis, "compare.get", {"cursor": cursor(first["data"]["section_links"][side])})
+        assert section["data"]["series"] == "sections_"+side
+        assert step.step_id in section["data"]["items"][0]["read_link"]
+    equal = completed(analysis, "compare.get", {"a": a.step_id, "b": a.step_id, "part": "system"})
+    assert equal["data"]["raw_equal"] and equal["data"]["changes"] == []
+
+
+def test_comparison_named_section_links_keep_an_empty_side_null(system, analysis):
+    first, second = record(system), record(system, request=request(system="only b"))
+    publish(system)
+    value = completed(analysis, "compare.get", {"a": first.step_id, "b": second.step_id})
+    assert value["data"]["section_links"]["a"] is None
+    assert value["data"]["section_links"]["b"] == value["next"]["parts"][0]
+
+
+def test_system_and_tools_compare_answers_both_sections_without_user_history(system, analysis):
+    tool = {"name": "Read", "description": "synthetic", "input_schema": {"type": "object"}}
+    first = record(system, request=request("private history A", system="system A", tools=[tool]))
+    second = record(system, request=request("private history B", system="system B", tools=[tool | {"name": "Write"}]))
+    publish(system)
+    value = completed(analysis, "compare.get", {"a": first.step_id, "b": second.step_id, "part": "system_and_tools"})
+    data = value["data"]
+    # The tool preserves its definition, description and schema content refs.
+    assert data["sections"] == {"a": 4, "b": 4}
+    assert not data["raw_equal"]
+    assert "private history" not in str(data["changes"])
+    for side in ("a", "b"):
+        sections = checked(analysis, "compare.get", {"cursor": cursor(data["section_links"][side])})
+        refs = [ref["json_pointer"] for s in sections["data"]["items"] for ref in s["source_refs"]]
+        assert any(ref.startswith("/system") for ref in refs)
+        assert any(ref.startswith("/tools") for ref in refs)
+        assert all(ref.startswith(("/system", "/tools")) for ref in refs)
+
+
+def test_tool_result_long_text_is_occurrence_scoped_and_complete(system, analysis):
+    answer = {"id": "r", "type": "message", "role": "assistant", "model": "synthetic", "content": [
+        {"type": "tool_use", "id": "call", "name": "Read", "input": {"file_path": "synthetic.txt"}}], "stop_reason": "tool_use"}
+    record(system, response=answer, actor="a")
+    text = "完整😀"*4000
+    record(system, stamp=1780185600000000, actor="a", request=request(messages=[
+        {"role": "user", "content": "question"}, {"role": "assistant", "content": answer["content"]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call", "content": text}]}]))
+    publish(system)
+    call = analysis.reads.read("tools.list", RANGE)["data"]["items"][0]
+    path = {"id": call["tool_call_id"]}
+    result = completed(analysis, "tools.result", {"occurrence_id": call["result_occurrences"][0], "max_bytes": 6000}, path)
+    values = list(pages(analysis, "tools.result", result, path))
+    assert "".join(v["data"]["content"]["text"] for v in values) == text
+    assert len(values) > 2 and all(len(canonical(value)) <= 6000 for value in values)
+    with pytest.raises(AppError) as error:
+        analysis.read("tools.result", {"cursor": cursor(result["next"]["page"]), "_context": {"path": {"id": "other"}}})
+    assert error.value.code == "cursor_mismatch"
+
+
+def test_tool_media_results_are_declarations_and_raw_references_with_exact_ownership(system, analysis):
+    answer = {"id": "r", "type": "message", "role": "assistant", "model": "synthetic", "content": [
+        {"type": "tool_use", "id": "media", "name": "Read", "input": {}},
+        {"type": "tool_use", "id": "other", "name": "Write", "input": {}}], "stop_reason": "tool_use"}
+    record(system, response=answer, actor="a")
+    images = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "c3ludGhldGlj"}}
+              for _ in range(2)]
+    record(system, stamp=1780185600000000, actor="a", request=request(messages=[
+        {"role": "user", "content": "question"}, {"role": "assistant", "content": answer["content"]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "media", "content": images},
+                                     {"type": "tool_result", "tool_use_id": "other", "content": "saved"}]}]))
+    publish(system)
+    calls = {call["name"]: call for call in analysis.reads.read("tools.list", RANGE)["data"]["items"]}
+    occurrence = calls["Read"]["result_occurrences"][0]
+    path = {"id": calls["Read"]["tool_call_id"]}
+    first = completed(analysis, "tools.result", {"occurrence_id": occurrence, "limit": 1}, path)
+    results = list(pages(analysis, "tools.result", first, path))
+    assert len(results) == 2
+    media = [item for page in results for item in page["data"]["content"]["media"]]
+    assert all(page["data"]["content"]["kind"] == "binary_reference" for page in results)
+    assert all(item["declared_mime"] == "image/png" and item["source_refs"] and "/raw?" in item["raw_link"] for item in media)
+    assert "c3ludGhldGlj" not in str(results)  # never expand/decode binary data in the reference DTO
+    with pytest.raises(AppError) as error:
+        analysis.read("tools.result", RANGE | {"occurrence_id": occurrence, "_context": {"path": {"id": calls["Write"]["tool_call_id"]}}})
+    assert error.value.code == "not_found"
+    with pytest.raises(AppError) as error:
+        analysis.read("tools.result", RANGE | {"occurrence_id": occurrence, "exclude_session": calls["Read"].get("session_id") or
+            analysis.reads.read("sessions.list", RANGE)["data"]["items"][0]["session_id"], "_context": {"path": path}})
+    assert error.value.code == "not_found"
+
+
+def test_search_uses_recorded_part_order_not_opaque_identifier_order(system, analysis):
+    record(system, request=request(messages=[{"role": "user", "content": "needle first"},
+        {"role": "assistant", "content": "needle second"}, {"role": "user", "content": "needle third"}]))
+    publish(system)
+    result = completed(analysis, "search.list", {"q": "needle", "zone": ["request.text"], "limit": 1})
+    hits = [hit for page in pages(analysis, "search.list", result) for hit in page["data"]["items"]]
+    assert [hit["snippet"] for hit in hits] == ["needle first", "needle second", "needle third"]

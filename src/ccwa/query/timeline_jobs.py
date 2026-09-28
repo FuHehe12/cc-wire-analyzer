@@ -91,7 +91,8 @@ class TimelineQueries:
 
     def run(self, job, args):
         context = self.service.derived.get_snapshot(args["snapshot_id"])
-        scope, page = restored_scope(context["scope"]), PageRequest(**args["page"])
+        scope = self.service.route_scope(restored_scope(context["scope"]), args["operation"], args["path"])
+        page = PageRequest(**args["page"])
         saved = [json.loads(part["result_ref_json"]) for part in job.parts()
                  if part["state"] == "succeeded" and part["result_ref_json"]]
         scans = [part for part in saved if part.get("kind") == "scan"]

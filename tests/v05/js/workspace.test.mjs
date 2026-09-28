@@ -10,11 +10,13 @@ import {compileSchema} from '../../../src/static/v05/services/schema.mjs';
 import {renderWorkspace} from '../../../src/static/v05/views/workspace.mjs';
 import {guide, operation, object, envelope} from './support.mjs';
 import {rowWindow} from '../../../src/static/v05/views/window.mjs';
-import {graphModel} from '../../../src/static/v05/views/timeline.mjs';
+import {graphModel,renderTimeline,nodeLabel} from '../../../src/static/v05/views/timeline.mjs';
+import {renderSessions} from '../../../src/static/v05/views/sessions.mjs';
+import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
 
 test('formal entry resolves its complete named import graph without network or DOM rendering', () => {
   const entry=new URL('../../../src/static/v05/app.mjs',import.meta.url).href;
-  const code=`const element={addEventListener(){},setAttribute(){}};globalThis.document={getElementById(){return element;}};globalThis.window={addEventListener(){}};globalThis.fetch=async()=>{throw new Error('isolated bootstrap rejection');};await import(${JSON.stringify(entry)});await new Promise(resolve=>setTimeout(resolve,0));if(!element.innerHTML.includes('isolated bootstrap rejection'))throw new Error('entry did not handle bootstrap failure');`;
+  const code=`const element={addEventListener(){},setAttribute(){}};globalThis.document={addEventListener(){},getElementById(){return element;}};globalThis.window={addEventListener(){}};globalThis.fetch=async()=>{throw new Error('isolated bootstrap rejection');};await import(${JSON.stringify(entry)});await new Promise(resolve=>setTimeout(resolve,0));if(!element.innerHTML.includes('isolated bootstrap rejection'))throw new Error('entry did not handle bootstrap failure');`;
   const env={...process.env};delete env.NODE_TEST_CONTEXT;
   const result=spawnSync(process.execPath,['--input-type=module','-e',code],{env,encoding:'utf8',timeout:5000});assert.equal(result.status,0,result.stderr);
 });
@@ -27,10 +29,27 @@ test('local graph keeps only selected turn nodes and never invents missing relat
   const page=envelope({nodes:[{step_id:'a',turn_id:'one',lane_id:'main'},{step_id:'b',turn_id:'two',lane_id:'main'}],lanes:[{lane_id:'main'}],edges:[{relation_id:'r',from_ref:{id:'a'},to_ref:{id:'outside'},type:'unknown'}],coverage:{total_steps:100}});
   const graph=graphModel([page],'one');assert.equal(graph.nodes.length,1);assert.equal(graph.loaded,2);assert.equal(graph.total,100);assert.equal(graph.edges[0].to_ref.id,'outside');assert.equal(graph.positions.has('outside'),false);
 });
+test('session search, opening and deferred graph show explicit busy states instead of false empty counts',()=>{
+  for(const language of ['zh','en','ja']){
+    const t=key=>ui(key,language),state={language,sessions:{status:'loading',pages:[],next:null},sessionSearch:'demo',conversation:null,conversationStatus:'loading',openTurns:[]};
+    const html=renderSessions(state,t,()=> '');assert.ok(html.includes('aria-busy="true"'));assert.ok(html.includes('sessions-cancel'));assert.ok(html.includes('conversation-cancel'));assert.ok(!html.includes(t('empty')));
+    state.conversation={data:{session:{source_id:'source'}}};state.graph={status:'preparing',pages:[],turnId:null};
+    const graph=renderTimeline(state,t);assert.ok(graph.includes(t('preparing')));assert.ok(graph.includes('graph-cancel'));assert.ok(!graph.includes(t('graph_count')));assert.ok(!graph.includes('graph-canvas'));
+    state.graph.status='cancelled';assert.ok(renderTimeline(state,t).includes(t('read_cancelled')));
+  }
+});
+test('graph node uses real ingestion number and input preview while missing evidence remains explicit',()=>{
+  const t=key=>ui(key);const label=nodeLabel({step_id:'st_same_prefix_unique',ingest_seq:901,input_preview:'<img onerror=x>',kind:'other',status:'ok'},t);
+  assert.equal(label.identity,'请求 #901');assert.equal(label.preview,'<img onerror=x>');
+  const fallback=nodeLabel({step_id:'st_same_prefix_other',kind:'other',status:'ok'},t);assert.ok(fallback.identity.endsWith('…prefix_other'));assert.equal(fallback.preview,t('turn_input_missing'));
+  const page=envelope({nodes:[{step_id:'a',ingest_seq:901,input_preview:'<img onerror=x>',kind:'other',status:'ok',lane_id:'main'}],lanes:[{lane_id:'main',identity_state:'unknown',label_ref:'example'}],edges:[],coverage:{total_steps:1}});
+  const html=renderTimeline({conversation:{data:{session:{source_id:'source'}}},graph:{status:'ready',pages:[page]}},t);
+  assert.ok(html.includes('请求 #901'));assert.ok(html.includes('&lt;img'));assert.ok(!html.includes('<img'));
+});
 
 test('bootstrap compiles only bounded JSON guide responses', async () => {
   const catalog=guide();
-  const result=await loadContracts({fetchImpl:async()=>new Response(JSON.stringify({data:catalog}),{headers:{'Content-Type':'application/json'}})});
+  const result=await loadContracts({fetchImpl:async url=>{assert.equal(url,'/api/ai-guide?topic=contracts&format=json');return new Response(JSON.stringify({data:catalog}),{headers:{'Content-Type':'application/json'}});}});
   assert.equal(result.has('sample.read'),true);
   await assert.rejects(loadContracts({fetchImpl:async()=>new Response('<html>',{headers:{'Content-Type':'text/html'}})}));
   await assert.rejects(loadContracts({fetchImpl:async()=>new Response(' '.repeat(1048577),{headers:{'Content-Type':'application/json'}})}));

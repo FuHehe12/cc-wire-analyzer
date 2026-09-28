@@ -14,6 +14,7 @@ export * from './services/polling.mjs';
 export * from './services/mutations.mjs';
 export * from './services/details.mjs';
 export {createUploadIntent, createUploadSession} from './services/upload.mjs';
+export {downloadTo,rawTo} from './services/download.mjs';
 export * from './services/snapshots.mjs';
 export * from './services/dialogs.mjs';
 export * from './services/errors.mjs';

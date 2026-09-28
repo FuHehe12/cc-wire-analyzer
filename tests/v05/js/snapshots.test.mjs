@@ -9,6 +9,12 @@ const registry=createContracts(guide(['list','get','part'].map(name=>operation(`
 const section={section_id:'0',part_id:'text',field:'content',unicode_chars:3,content_hash:'a'.repeat(64)};
 const detail=id=>envelope({snapshot:{prompt_snapshot_id:id,name:'Synthetic',note:'',tags:[]},sections:[section]});
 const text=(value,offset,last)=>{const page=envelope({text:value,offset_chars:offset,length_chars:[...value].length,total_chars:3,truncated:!last,next_offset_chars:last?null:2});if(!last)page.next.page='/api/snapshots/a/parts/0?cursor=next';return page;};
+test('mutation invalidates an in-flight empty snapshot list before its refreshed result',async()=>{
+  const pending=deferred();let count=0;
+  const controller=createSnapshotsController({api:{read:()=>++count===1?pending.promise:Promise.resolve(envelope({items:[{prompt_snapshot_id:'saved'}]}))},contracts:registry,cache:createCache(),origin:'http://localhost'});
+  const old=controller.list();controller.invalidateList();await controller.list();pending.resolve(envelope({items:[]}));await old;
+  assert.equal(controller.snapshot().items[0].prompt_snapshot_id,'saved');assert.equal(controller.snapshot().status,'ready');controller.dispose();
+});
 test('snapshot content preserves Unicode paging and rejects copy-full before completion',async()=>{
   const pages=[detail('a'),text('甲😀',0,false),text('乙',2,true)],cache=createCache();
   const controller=createSnapshotsController({api:{async read(){return pages.shift();}},contracts:registry,cache,origin:'http://localhost:5150'});

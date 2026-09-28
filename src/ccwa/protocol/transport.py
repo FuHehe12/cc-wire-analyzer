@@ -20,7 +20,7 @@ class DecodedSegment:
     data: bytes
     offset: int
     raw_spans: tuple[tuple[int, int], ...]
-    arrival_seq: int
+    arrival_seq: int | None
     mapping: str = "exact"
 
 
@@ -36,15 +36,17 @@ def _raw(chunks: Iterable[WireChunk], limits, state):
     for chunk in chunks:
         if not isinstance(chunk, WireChunk) or not isinstance(chunk.data, bytes):
             raise TypeError("raw reader must yield WireChunk(bytes, offset, arrival_seq)")
-        if chunk.raw_offset != expected or chunk.arrival_seq < last_seq:
+        if chunk.raw_offset != expected or (chunk.arrival_seq is not None and chunk.arrival_seq < last_seq):
             raise ParseStop("raw_gap_or_arrival_order")
         expected += len(chunk.data)
-        last_seq = chunk.arrival_seq
+        if chunk.arrival_seq is not None:
+            last_seq = chunk.arrival_seq
         for start in range(0, len(chunk.data), limits.read_chunk):
             data = chunk.data[start:start + limits.read_chunk]
             offset = chunk.raw_offset + start
             state.raw_bytes += len(data)
-            yield DecodedSegment(data, offset, ((offset, offset + len(data)),), chunk.arrival_seq)
+            yield DecodedSegment(data, offset, ((offset, offset + len(data)),), chunk.arrival_seq,
+                "reconstructed" if chunk.arrival_seq is None else "exact")
 
 
 class _Dependency:
@@ -57,11 +59,11 @@ class _Dependency:
         for start, end in segment.raw_spans:
             self.start = start if self.start is None else min(self.start, start)
             self.end = max(self.end, end)
-        self.arrival = max(self.arrival, segment.arrival_seq)
+        self.arrival = None if self.arrival is None or segment.arrival_seq is None else max(self.arrival, segment.arrival_seq)
 
     def emit(self, data, offset):
         return DecodedSegment(data, offset, ((self.start or 0, self.end),),
-                              self.arrival, "dependency")
+                              self.arrival, "reconstructed" if self.arrival is None else "dependency")
 
 
 def _zlib_segments(segments, encoding, limits, state):

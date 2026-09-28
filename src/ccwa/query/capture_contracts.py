@@ -33,7 +33,10 @@ def capture_specs(runtime: dict, session: dict) -> tuple[OperationSpec, ...]:
         ("recording.start", "/api/recording/start", "Begin recording the selected lines.",
          object_schema({"session": session, "runtime": runtime})),
         ("recording.stop", "/api/recording/stop", "Stop all recording while forwarding continues.", runtime))
-    return tuple(OperationSpec(op, "POST", path, summary, ("REC-01", "CON-02"), (),
+    listing = OperationSpec("ui.lines.list", "GET", "/api/ui/lines", "Read active saved lines and their recording ownership.",
+        ("CON-02",), (), object_schema({}), object_schema({"items": {"type": "array", "items": line}}),
+        audience="ui", capability="ui", formats=("json",))
+    return (listing,) + tuple(OperationSpec(op, "POST", path, summary, ("REC-01", "CON-02"), (),
         object_schema({}, []), output, audience="ui" if op.startswith("ui.") else "shared",
         input_schema=inputs[op], formats=("json",), effect="write", idempotency="required",
         capability="ui" if op.startswith("ui.") else None) for op, path, summary, output in rows)

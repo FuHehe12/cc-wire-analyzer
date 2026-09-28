@@ -9,9 +9,8 @@
 # serve 命令能写成同一套：cc-wire-analyzer.exe serve /
 # cc-wire-analyzer.app/Contents/MacOS/cc-wire-analyzer serve。
 #
-# 注意：260916 起本 spec 已在 macOS（Apple Silicon）本机实测构建并冻结态验证（含 onedir
-# 改造，见 issue 260916_mac冻结态GUI启动慢）；发布通道仍是 GitHub Actions macos runner
-# （.github/workflows/release.yml）+ 用户 macOS 验证。
+# 0.4 的 onedir 形态曾在 Apple Silicon 验证；0.5 已切换独立入口与运行资源，
+# 必须重新通过 macOS CI 的实际包冒烟和本机 GUI/更新验收，不能继承旧版结论。
 
 import os
 import sys
@@ -25,24 +24,16 @@ sys.path.insert(0, os.path.join(SPECPATH, 'tools', 'build'))
 # 只取 mac 那半边：`windows_version_info` 会 import `PyInstaller.utils.win32.versioninfo`，
 # 而它在非 Windows 上 import 就炸（compat 里 win32api 只在 is_win 下定义）。
 # version_res 把这个 import 放在函数体内，所以模块本身在 macOS 上是安全的。
-from version_res import mac_info_plist, runtime_metadata  # noqa: E402
+from version_res import mac_info_plist  # noqa: E402
 
-datas = [
-    ('src/templates', 'templates'),   # Flask 模板
-    ('src/static', 'static'),         # vendored marked/DOMPurify + 打包字体（Inter/JetBrains Mono/Noto Sans SC）
-    ('docs/使用/AI_USAGE.md', 'docs'),     # /api/ai-guide 的正文，必须随产物走（issue 260801）
-] + runtime_metadata()  # Flask/Werkzeug 的 dist-info（与 build.spec 同源，见 version_res.runtime_metadata）
+from package_inputs import payload
 
-# pywebview 在 macOS 用 WebKit（pyobjc）后端。
-# brotli / zstandard 与 build.spec 对齐（260801 发现两个 spec 分叉）：CC 声明
-# `Accept-Encoding: gzip, deflate, br, zstd`，缺 brotli 时非流式响应（安全分类器正是非流式）
-# 的 body/usage/content_blocks 会整段丢失——v0.4.3 修的正是这个盲区，而 mac spec 没跟上，
-# 等于 macOS 产物仍带着已修掉的 bug。两个 spec 的 hiddenimports 必须同步改。
-hiddenimports = collect_submodules('webview.platforms.cocoa') + ['brotli', 'zstandard']
+datas, hiddenimports = payload(SPECPATH)
+hiddenimports += collect_submodules('webview.platforms.cocoa')
 
 
 a = Analysis(
-    ['src/desktop.py'],
+    ['src/main.py'],
     pathex=['src'],
     binaries=[],
     datas=datas,

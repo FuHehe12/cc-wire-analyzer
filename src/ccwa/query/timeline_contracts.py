@@ -22,6 +22,8 @@ def session_schema():
 
 def turn_schema():
     return object_schema({"turn_id": TEXT, "branch_id": TEXT, "input_refs": OBJECTS,
+        "ordinal": {"type": "integer", "minimum": 1}, "input_preview": NULLTEXT,
+        "preview_basis": {"enum": ["new_input", "unavailable"]}, "preview_step_id": NULLTEXT,
         "origin": TEXT, "origin_basis": TEXT, "boundary": TEXT, "step_ids": TEXTS,
         "end_state": TEXT, "coverage": TEXTS, "tool_call_ids": TEXTS, "last_termination": NULLTEXT})
 
@@ -62,17 +64,26 @@ def timing_schema():
 def register_timeline(registry, handler):
     from ccwa.query.job_contracts import job_schema
     listing = lambda schema: object_schema({"items": {"type": "array", "items": schema}})
-    graph = object_schema({name: OBJECTS for name in ("lanes", "nodes", "edges", "groups", "external_refs")} | {"coverage": OBJ})
+    node = object_schema({"step_id": TEXT, "lane_id": TEXT, "turn_id": NULLTEXT,
+        "started_at": {"type": ["object", "null"]}, "ended_at": {"type": ["object", "null"]},
+        "kind": TEXT, "status": TEXT, "timing_ref": TEXT, "clock_discontinuity": {"type": "boolean"},
+        "ingest_seq": COUNT, "input_preview": NULLTEXT,
+        "preview_basis": {"enum": ["new_input", "last_visible_user_text", "unavailable"]}})
+    graph = object_schema({name: OBJECTS for name in ("lanes", "edges", "groups", "external_refs")} |
+        {"nodes": {"type": "array", "items": node}, "coverage": OBJ})
     rows = [
         ("sessions.list", "/api/sessions", ("Q-03", "Q-17"),
             {"q": {"type": "string", "minLength": 1, "maxLength": 256}, "order": {"enum": ["recent", "recent_input"]}}, listing(session_schema()), 20),
         ("sessions.get", "/api/sessions/{id}", ("Q-04",), {}, object_schema({"session": session_schema(),
             "turns": {"type": "array", "items": turn_schema()}, "unresolved_step_ids": TEXTS}), 50),
         ("sessions.turns", "/api/sessions/{id}/turns", ("Q-04",), {}, listing(turn_schema()), 50),
-        ("sessions.timeline", "/api/sessions/{id}/timeline", ("Q-10",), {}, graph, 50),
+        ("sessions.timeline", "/api/sessions/{id}/timeline", ("Q-10",),
+            {"turn_id": {"type": "string", "minLength": 1, "maxLength": 512}}, graph, 50),
         ("tools.list", "/api/tool-calls", ("Q-06", "Q-07"), {"group_by": {"enum": ["tool", "none"]}},
             listing({"oneOf": [call_schema(), aggregate_schema()]}), 50),
         ("tools.get", "/api/tool-calls/{id}", ("Q-06",), {}, object_schema({"call": call_schema(),
+            "input": object_schema({"text": TEXT, "total_chars": COUNT, "is_last": {"type": "boolean"},
+                "content_hash": TEXT, "read_link": TEXT}),
             "results": OBJECTS, "result_return_gaps": OBJECTS, "observed_only": {"const": True}}), 50)]
     for operation, path, questions, extra, result, limit in rows:
         registry.register(OperationSpec(operation, "GET", path,

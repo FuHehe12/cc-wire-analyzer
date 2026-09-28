@@ -1,4 +1,4 @@
-# feature_ids: PRO-01, PRO-02, PRO-05, REC-04, NFR-04
+# feature_ids: PRO-01, PRO-02, PRO-05, REC-04, REC-06, NFR-04
 """Two bounded replay workers; raw capture never waits for derived work."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +19,7 @@ from ccwa.store.search import SearchIndex
 from ccwa.store.read_session import FactReadSession
 from ccwa.query.projections import search_occurrences
 from ccwa.query.timeline_workers import TimelinePublisher
+from ccwa.timeline.types import RULE_VERSION
 
 
 VERSIONS = {"schema": 1, "parser": PARSER_VERSION, "dialect": DIALECT_VERSION,
@@ -34,16 +35,19 @@ class ContentSink:
 
 
 class ReplayWorkers:
-    def __init__(self, raw, derived, changed):
+    def __init__(self, raw, derived, changed, *, jobs=None, cache_days=lambda: 7):
         self.raw, self.derived, self.changed = raw, derived, changed
         self.search = SearchIndex(derived)
         self.stop = threading.Event()
+        self.local = threading.local()
         self.publication_lock = threading.Lock()
         self.executor = None
         self.task = None
         self.completed = {}
         self.health = {"active": 0, "pending_days": 0, "failed_count": 0, "last_error": None}
         self.timeline = TimelinePublisher(raw, derived, checkpoint=lambda: not self.stop.is_set())
+        from ccwa.query.cache_jobs import CacheJobs
+        self.cache_jobs = CacheJobs(self, jobs, cache_days=cache_days)
 
     async def start(self):
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ccwa-replay")
@@ -78,7 +82,19 @@ class ReplayWorkers:
                 await asyncio.sleep(.1)
 
     async def _cycle(self, loop):
-        watermarks = await asyncio.to_thread(self.raw.get_watermarks)
+        await asyncio.to_thread(self.cache_jobs.tick)
+        days = await asyncio.to_thread(self.derived.cache.poll_days)
+        watermarks = await asyncio.to_thread(self.raw.get_watermarks, days)
+        for item in watermarks:
+            key = item["source_id"], item["day"]
+            if key not in self.completed:
+                root = await asyncio.to_thread(self.derived.get_generation, DayRef(*key))
+                if root:
+                    info = await asyncio.to_thread(self.derived.generation_info, DayRef(*key), root)
+                    if ({k: v for k, v in info["versions"].items() if k != "timeline"} == VERSIONS
+                            and info["versions"].get("timeline") in (None, RULE_VERSION)):
+                        self.completed[key] = next(v["commit_seq"] for v in root["raw_watermarks"]
+                            if (v["source_id"], v["day"]) == key)
         pending = [item for item in watermarks if self.completed.get((item["source_id"], item["day"])) != item["commit_seq"]]
         self.health["pending_days"] = len(pending)
         staged, failed = [], False
@@ -102,7 +118,7 @@ class ReplayWorkers:
                 self.health["active"] = 0
                 self.changed()
             if staged and not failed and not self.stop.is_set():
-                await loop.run_in_executor(self.executor, self.timeline.refresh, staged)
+                await loop.run_in_executor(self.executor, self.publish_available, staged)
                 for item in pending:
                     self.completed[item["source_id"], item["day"]] = item["commit_seq"]
                 self.changed()
@@ -118,6 +134,21 @@ class ReplayWorkers:
             except AppError as error:
                 if error.code not in {"busy", "day_busy"}:
                     raise
+
+    def publish_available(self, staged):
+        """Publish protocol without heating cold history; never claim full timeline."""
+        by_source = {}
+        for item in staged:
+            by_source.setdefault(item["source_id"], []).append(item)
+        for source, batch in by_source.items():
+            staged_days = {r["day"] for r in batch}
+            days = [DayRef(r["source_id"], r["day"]) for r in self.raw.get_days()
+                    if r["state"] == "ready" and r["source_id"] == source]
+            available = all(day.day.isoformat() in staged_days or self.derived.get_generation(day) is not None for day in days)
+            if available:
+                self.timeline.refresh(batch, source_ids={source})
+            else:
+                self.derived.publish_roots(batch)
 
     def replay_day(self, watermark, *, force=False):
         """Return a completed PRIVATE root; only TimelinePublisher activates it."""
@@ -135,7 +166,8 @@ class ReplayWorkers:
         day = DayRef(watermark["source_id"], watermark["day"])
         root = self.derived.get_generation(day)
         info = self.derived.generation_info(day, root) if root else None
-        if not force and info and {k: v for k, v in info["versions"].items() if k != "timeline"} == VERSIONS:
+        reusable = info and ("timeline" not in info["capabilities"] or self.derived.cache.timeline_ready({str(day.source_id)}))
+        if not force and reusable and {k: v for k, v in info["versions"].items() if k != "timeline"} == VERSIONS:
             generation = root["generation_id"]
         else:
             generation = self.derived.create_generation(day, VERSIONS, ("protocol", "search"))
@@ -147,7 +179,7 @@ class ReplayWorkers:
         context = {"catalog_revision": self.raw.catalog.revision, "resolved_days": [day.to_dict()],
                    "commit_seq": [watermark]}
         before = None
-        while not self.stop.is_set():
+        while self.check_work():
             records = facts.list_records_at(context, limit=32, before_ingest_seq=before)
             if not records:
                 # Run-end commits can advance the watermark without changing a row.
@@ -157,7 +189,7 @@ class ReplayWorkers:
             entities = []
             with self.derived.content_batch(day, generation) as batch:
                 for record in records:
-                    if self.stop.is_set():
+                    if not self.check_work():
                         return False
                     fingerprint = hashlib.sha256(canonical({key: record[key] for key in
                         ("events", "headers", "body", "capture_state", "status_code", "transport_end")})).hexdigest()
@@ -187,12 +219,13 @@ class ReplayWorkers:
         except (KeyError, AppError):
             return False
 
-    def rebuild(self, days, job):
+    def rebuild(self, days, job, *, timeline=True):
         """Management callback; protocol checkpoints survive interruption safely."""
         while not self.publication_lock.acquire(timeout=.1):
             job.checkpoint("process", 0, unit="items")
             if self.stop.is_set():
-                raise AppError("busy")
+                from ccwa.query.jobs import JobInterrupted
+                raise JobInterrupted()
         staged = []
         try:
             parts = {part["part_no"]: json.loads(part["result_ref_json"]) for part in job.parts()
@@ -201,30 +234,53 @@ class ReplayWorkers:
                 watermarks = parts[0]["watermarks"]
             else:
                 wanted = {(str(day.source_id), day.day.isoformat()) for day in days}
-                watermarks = [item for item in self.raw.get_watermarks() if (item["source_id"], item["day"]) in wanted
-                    or self.derived.get_generation(DayRef(item["source_id"], item["day"])) is None]
+                sources = {source for source, _ in wanted}
+                selected = [DayRef(r["source_id"], r["day"]) for r in self.raw.get_days() if r["state"] == "ready"
+                    and ((r["source_id"], r["day"]) in wanted or (timeline and r["source_id"] in sources
+                        and self.derived.get_generation(DayRef(r["source_id"], r["day"])) is None))]
+                watermarks = self.raw.get_watermarks(selected)
                 job.save_part(0, hashlib.sha256(canonical([day.to_dict() for day in days])).hexdigest(), {"watermarks": watermarks})
             for index, item in enumerate(watermarks):
                 job.checkpoint("process", index, len(watermarks), unit="items")
+                last_check = [0.0]
+                def progress():
+                    if time.monotonic()-last_check[0] >= .1:
+                        job.checkpoint("process", index, len(watermarks), unit="items")
+                        last_check[0] = time.monotonic()
+                self.local.checkpoint = progress
                 cached = parts.get(index+1)
                 if cached:
                     root = cached["root"]
-                    self.derived.validate_ref(DayRef(root["source_id"], root["day"]), root["generation_ref"])
-                else:
+                    try:
+                        self.derived.validate_ref(DayRef(root["source_id"], root["day"]), root["generation_ref"])
+                    except AppError as error:
+                        if error.code not in {"source_unavailable", "not_found"}:
+                            raise
+                        cached = None
+                if not cached:
                     root = self.replay_day(item, force=True)
                     if not root:
                         raise AppError("busy")
                     job.save_part(index+1, hashlib.sha256(canonical(item | {"versions": VERSIONS})).hexdigest(), {"root": root})
                 staged.append(root)
             last = [0.0]
+            self.local.checkpoint = None
             def checkpoint():
                 if time.monotonic()-last[0] >= .1:
                     job.checkpoint("process", len(watermarks), len(watermarks), unit="items")
                     last[0] = time.monotonic()
-                return not self.stop.is_set()
+                if self.stop.is_set():
+                    from ccwa.query.jobs import JobInterrupted
+                    raise JobInterrupted()
+                return True
             publisher = TimelinePublisher(self.raw, self.derived, checkpoint=checkpoint,
                 before_publish=lambda: job.checkpoint("publish", 0, 1, unit="items", cancellable=False))
-            result = publisher.refresh(staged)
+            if timeline:
+                result = publisher.refresh(staged, source_ids={str(day.source_id) for day in days})
+            else:
+                job.checkpoint("publish", 0, 1, unit="items", cancellable=False)
+                self.derived.publish_roots(staged)
+                result = {"steps": None, "roots": staged}
             for item in watermarks:
                 self.completed[item["source_id"], item["day"]] = item["commit_seq"]
             job.checkpoint("publish", 1, 1, unit="items", cancellable=False)
@@ -234,7 +290,19 @@ class ReplayWorkers:
         finally:
             # Unpublished protocol checkpoints remain available for an explicit
             # retry; TimelinePublisher reclaims only its failed output candidates.
+            self.local.checkpoint = None
             self.publication_lock.release()
+
+    def check_work(self):
+        check = getattr(self.local, "checkpoint", None)
+        if self.stop.is_set():
+            if check:
+                from ccwa.query.jobs import JobInterrupted
+                raise JobInterrupted()
+            return False
+        if check:
+            check()
+        return True
 
     def parse_record(self, record, day, generation, watermark, *, sink=None, facts=None):
         if sink is None:
@@ -245,7 +313,7 @@ class ReplayWorkers:
         def chunks(direction):
             try:
                 for item in streams[direction]:
-                    if self.stop.is_set():
+                    if not self.check_work():
                         return
                     yield WireChunk(item["bytes"], item["raw_offset"], item["arrival_seq"])
             except AppError as error:
@@ -264,8 +332,7 @@ class ReplayWorkers:
                 generation_id=generation, raw_watermark=watermark,
                 request_bytes=record["body"]["request"]["available_end"],
                 response_bytes=record["body"]["response"]["available_end"])
-            return parse_exchange(exchange, content_sink=sink,
-                                  checkpoint=lambda: not self.stop.is_set()).to_dict()
+            return parse_exchange(exchange, content_sink=sink, checkpoint=self.check_work).to_dict()
         finally:
             for stream in streams.values():
                 stream.close()

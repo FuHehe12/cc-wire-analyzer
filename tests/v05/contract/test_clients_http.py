@@ -1,0 +1,91 @@
+"""Client health/history and ownership recovery use only synthetic configuration."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import time
+
+import httpx
+import pytest
+
+from test_capture_http import command, line, runtime
+from test_query_http import eventually
+
+
+def test_client_reads_and_local_history_restore_do_not_expose_credentials(server, isolated_env):
+    response = server.request("GET", "/api/clients")
+    assert response.status_code == 200, response.text
+    assert not any(item["installed"] for item in response.json()["data"]["items"])
+    health = server.request("GET", "/api/clients/claude/health")
+    assert health.status_code == 200, health.text
+    report = health.json()["data"]
+    assert report["coverage"]["authentication"] == "unknown"
+    assert report["scope"] == "configuration_file"
+    unsupported = server.request("GET", "/api/clients/dsh/health").json()["data"]
+    assert unsupported["capability"] == "unsupported_checks"
+    end = time.monotonic()+5
+    items = []
+    while not items and time.monotonic() < end:
+        items = server.request("GET", "/api/clients/claude/upstream-history").json()["data"]["items"]
+        time.sleep(.05)
+    assert len(items) == 1 and items[0]["fields"] == []
+    assert not items[0]["credential_configured"]
+    assert server.request("GET", "/api/ui/directories").status_code == 403
+    restored = command(server, "/api/clients/claude/restore", {"history_id": items[0]["history_id"],
+        "expected_revision": report["observed_config_revision"]})
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["data"]["status"] == "already_restored"
+    isolated_env.assert_untouched()
+
+
+def test_force_kill_interrupts_connection_then_restart_restores_owned_config(server, serve_factory, fake_upstream, isolated_env):
+    path = Path(isolated_env.env["CCWA_V05_CLAUDE_SETTINGS"])
+    original = path.read_bytes()
+    token = server.exchange()["ui_token"]
+    selected = command(server, "/api/ui/lines", {"upstream_url": fake_upstream.url,
+        "origin_kind": "takeover", "client": "claude"}, token).json()["data"]
+    began = command(server, "/api/recording/start", {"mode": "takeover", "line_ids": [selected["line_id"]],
+        "expected_runtime_revision": runtime(server)["runtime_revision"]}, token)
+    assert began.status_code == 200, began.text
+    assert json.loads(path.read_bytes())["env"]["ANTHROPIC_BASE_URL"] == selected["proxy_url"]
+    def request():
+        with httpx.Client(trust_env=False, timeout=5) as client:
+            return client.post(selected["proxy_url"]+"/v1/messages", json={"stream": True, "messages": []},
+                headers={"X-Fixture-Mode": "infinite"})
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(request)
+        assert fake_upstream.first_sent.wait(5)
+        server.finish()
+        with pytest.raises(httpx.HTTPError):
+            pending.result(timeout=6)
+    assert json.loads(path.read_bytes())["env"]["ANTHROPIC_BASE_URL"] == selected["proxy_url"]
+    restarted = serve_factory(port=server.ready["port"])
+    assert path.read_bytes() == original
+    assert runtime(restarted)["previous_exit"]["reason"] == "unclean"
+    assert runtime(restarted)["recording_sessions"] == []
+    page = eventually(restarted, "/api/steps?limit=5", lambda value: bool(value["data"]["items"]))
+    assert page["data"]["items"][0]["capture_state"] == "partial"
+    with httpx.Client(trust_env=False, timeout=5) as client:
+        reply = client.post(selected["proxy_url"]+"/v1/messages", json={"messages": []})
+        assert reply.status_code == 200
+
+
+def test_saved_autostart_is_consumed_on_service_restart(server, serve_factory, fake_upstream):
+    token = server.exchange()["ui_token"]
+    selected = line(server, fake_upstream.url, token)
+    settings = server.request("GET", "/api/ui/config", headers={"X-CCWA-UI-Token": token}).json()["data"]
+    saved = command(server, "/api/ui/config", {"expected_revision": settings["revision"], "changes": {
+        "recording": {"auto_start": True, "default_mode": "manual", "line_ids": [selected["line_id"]]}}}, token)
+    assert saved.status_code == 200, saved.text
+    assert runtime(server)["recording_state"] == "stopped"
+    server.finish(graceful=True)
+    restarted = serve_factory(port=server.ready["port"])
+    until = time.monotonic()+5
+    state = runtime(restarted)
+    while state["recording_state"] != "recording" and time.monotonic() < until:
+        time.sleep(.1)
+        state = runtime(restarted)
+    assert state["recording_state"] == "recording", state
+    assert state["recording_sessions"][0]["control_session_id"] == "service:"+state["boot_id"]
+    fresh = restarted.exchange()
+    restarted.request("POST", "/internal/ui-session/detach", json={}, headers={"X-CCWA-UI-Token": fresh["ui_token"]})
+    assert runtime(restarted)["recording_state"] == "recording"

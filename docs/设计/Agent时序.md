@@ -187,6 +187,10 @@
 
 `TimelineGraph = {lanes[], nodes[], edges[], groups[], external_refs[], coverage}`。`Lane={lane_id,session_id?,actor_id?,label_ref,identity_state}`；`Node={step_id,lane_id?,turn_id?,started_at,ended_at?,kind,status,timing_ref}`；`Edge` 就是 `Relation` 的显示投影；`Group={group_id,type:turn|retry|tool_cycle,step_ids[],summary}`。后端不输出像素坐标；前端按[界面规格](界面规格.md)布局。分页边两端未在本页时，返回 `external_refs` 和直接定位链接，不能把边静默丢掉。折叠节点附被折叠步数、错误数和不确定数。
 
+`sessions.timeline` 可同时传 `snapshot_id` 与非空 `turn_id`，仅选择冻结会话范围内属于该轮的步，再计数与分页。`data.coverage.total_steps` 是所选轮的总步数；省略 `turn_id` 时是整个会话范围的总步数。游标冻结轮号，续页若另传不同轮号报 `cursor_mismatch`。指向另一轮或本轮页外节点的已记录关系仍返回 `external_refs`，不会因为选轮或分页而删掉。
+
+运行时重建使用 `store/timeline_spool.py` 的私有 SQLite 工作索引；`timeline/indexed*.py` 逐步完成身份、上下文候选、图环检查、轮、工具配对和关系投影。步骤、候选索引、DFS 栈、关系、轮成员和最终成员清单均落到工作库，Python 不持有整来源的步骤或关系集合。SQLite 页缓存为 2MiB、临时排序使用文件；协议输入和派生输出按 32 步分批，当前正文比较继续遵守候选/字节预算。工作库按冻结根向量与规则版本标识，每个完成阶段提交检查点；取消、崩溃或重启后跳过已完成阶段，未提交阶段重算。事实变化使用另一组工作索引，不混用旧输入。中间输出代际始终私有，最后由一个 catalog 事务流式核对并发布全部成员和各日根；失败保留旧根。合成固定大小步骤的内存增长、跨批关系、取消后恢复单列测试，实际历史耗时和整个进程的峰值仍按对应数据规模实测。
+
 请求列表按入库顺序倒排，排序的完整定义在[公共接口](公共接口.md)。会话内按 `(order_utc_us,run_id,started_mono_ns,step_id)` 展示：`order_utc_us` 使用 run 的初始墙钟加单调增量折算，只用于排列，原始墙钟仍显示。旧迁移记录缺单调时间时退到原始墙钟，再用稳定 step_id 决胜；墙钟跳变的区段附 `clock_discontinuity`。跨 run 的折算时间仅提供可重复显示，不能证明因果或用于精确耗时；并发和不可比仍保留。
 
 ## 十一、时间指标的类型与聚合

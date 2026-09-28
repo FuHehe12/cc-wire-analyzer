@@ -25,12 +25,36 @@ test('real HTTP read/write uses registered route, scalar query and memory-only c
   assert.equal((await client.read('sample.read', {params: {tag: ['甲', '乙']}})).data.value, 7);
   const intent = runtimeIntent(registry, 'recording.stop', {runtime_revision: 9}, {}, {uuid});
   await client.write(intent);
-  assert.equal(seen[0].headers['x-ccwa-ui-token'], undefined, 'shared reads must not require UI authority');
+  assert.equal(seen[0].headers['x-ccwa-ui-token'], token, 'authorized reads retain the UI principal');
   assert.deepEqual(new URL(seen[0].url, 'http://localhost').searchParams.getAll('tag'), ['甲', '乙']);
   assert.equal(seen[1].headers['x-ccwa-ui-token'], token);
   assert.equal(seen[1].headers['idempotency-key'], uuid());
   assert.equal(JSON.parse(seen[1].body).expected_runtime_revision, 9);
   assert.equal(seen.some(call => call.url.includes(token) || call.body.includes(token)), false);
+});
+
+test('shared job polling retains UI authority while an anonymous shared read stays available', async t => {
+  const seen = [];
+  const server = createServer((request, reply) => {
+    seen.push({url: request.url, token: request.headers['x-ccwa-ui-token']});
+    reply.setHeader('Content-Type', 'application/json');
+    if (new URL(request.url, 'http://localhost').pathname === '/api/jobs/ui-owned' && request.headers['x-ccwa-ui-token'] !== token) {
+      reply.statusCode = 403; reply.end(JSON.stringify(errorEnvelope('capability_required')));
+    } else reply.end(JSON.stringify(envelope()));
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const registry = createContracts(guide([operation('jobs.get', 'GET', '/api/jobs/{id}')]));
+  const client = createApiClient({origin: `http://127.0.0.1:${server.address().port}`, contracts: registry});
+  t.after(() => client.dispose());
+  assert.equal((await client.read('jobs.get', {path: {id: 'shared'}})).data.value, 7);
+  await assert.rejects(client.read('jobs.get', {path: {id: 'ui-owned'}}), {code: 'capability_required'});
+  client.setUiToken(token);
+  assert.equal((await client.read('jobs.get', {path: {id: 'ui-owned'}})).data.value, 7);
+  client.setUiToken(null);
+  await client.read('jobs.get', {path: {id: 'shared'}});
+  assert.deepEqual(seen.map(call => Boolean(call.token)), [false, false, true, false]);
+  assert.equal(seen.some(call => call.url.includes(token)), false);
 });
 test('POST without UI session is refused before transport, including shared recording stop', async () => {
   let calls = 0; const registry = contracts();

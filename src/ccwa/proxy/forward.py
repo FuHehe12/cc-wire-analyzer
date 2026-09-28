@@ -10,12 +10,13 @@ from ccwa.proxy.headers import recording_headers, recording_target, transport_he
 
 
 class Forwarder:
-    def __init__(self, routes, recorder, listeners, changed, *, tls=True):
+    def __init__(self, routes, recorder, listeners, changed, *, tls=True, observed=None):
         self.routes, self.recorder = routes, recorder
         self.listeners, self.changed = listeners, changed
         self.client = None
         self.active = 0
         self.tls = tls
+        self.observed = observed
 
     async def start(self) -> None:
         import httpx
@@ -39,6 +40,8 @@ class Forwarder:
         if request.match_info["provider_hint"] != line.provider_hint:
             raise AppError("not_found")
         authority, raw_path = line.target(request.raw_path)
+        if self.observed is not None:
+            self.observed(line.line_id)
         self.active += 1
         self.routes.connections[line.line_id] += 1
         self.changed()

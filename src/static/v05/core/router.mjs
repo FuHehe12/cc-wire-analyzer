@@ -6,7 +6,10 @@ export class RouteError extends Error {
   constructor(reason) { super(reason); this.name = 'RouteError'; this.code = 'route_invalid'; }
 }
 const scopeKeys = ['source', 'since', 'until', 'tz'];
+export const workspacePaths={requests:'/recording/requests',sessions:'/recording/sessions',snapshots:'/prompts/list',data:'/data/local',connect:'/diagnostics/health',settings:'/settings/display',errors:'/diagnostics/errors',unknowns:'/diagnostics/unknowns',jobs:'/tasks/list',...Object.fromEntries(['search','stats','timing','changes','instructions','tools','compare'].map(view=>[view,'/recording/'+view]))};
+export function workspaceRouteView(path){if(path?.startsWith('/settings/'))return 'settings';return Object.entries(workspacePaths).find(([,value])=>value===path)?.[0]||'requests';}
 const routes = new Map([
+  ...['search','stats','timing','changes','instructions','tools','compare'].map(view=>['/recording/'+view,scopeKeys]),['/tasks/list',[]],
   ['/recording/requests', [...scopeKeys, 'step', 'part']], ['/recording/sessions', [...scopeKeys, 'session']],
   ['/recording/timeline', ['source', 'session', 'step', 'part']], ['/prompts/list', ['snapshot']],
   ['/prompts/compare', ['a_type', 'a', 'b_type', 'b', 'part']],

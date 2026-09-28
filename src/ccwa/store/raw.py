@@ -167,6 +167,7 @@ class RawDay:
             "SELECT name,value_safe,redacted FROM headers WHERE exchange_id=? AND direction=? AND commit_seq<=? ORDER BY ordinal",
             (str(exchange_id), direction, seq))] for direction in ("request", "response")}
         record["body"] = {}
+        legacy = self.connection.execute("SELECT limitations_json FROM legacy_records WHERE exchange_id=? AND commit_seq<=?", (str(exchange_id), seq)).fetchone()
         for direction in ("request", "response"):
             length = self.connection.execute("SELECT COALESCE(MAX(body_offset+length),0) FROM body_ranges WHERE exchange_id=? AND direction=? AND commit_seq<=?",
                                              (str(exchange_id), direction, seq)).fetchone()[0]
@@ -180,6 +181,11 @@ class RawDay:
                 state = "complete"
             record["body"][direction] = {"available_end": length, "observed_end": observed,
                                            "capture_state": state, "fidelity": "exact", "gaps": gaps}
+            if legacy:
+                record["body"][direction].update(capture_state="partial", fidelity="reconstructed", observed_end=None)
+        if legacy:
+            record["started_mono_ns"] = None
+            record["legacy"] = json.loads(legacy[0])
         states = {body["capture_state"] for body in record["body"].values()}
         record["capture_state"] = "partial" if "partial" in states else "recording" if "recording" in states else "complete"
         response = next((e for e in reversed(events) if e["kind"] == "response_headers"), None)

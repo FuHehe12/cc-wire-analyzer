@@ -69,6 +69,8 @@ def runtime_schema() -> dict:
                                   "properties": {"recording": {"enum": ["not_implemented", "healthy", "degraded"]},
                                                  "capture": {"type": "object"},
                                                  "derivation": {"type": "object"},
+                                                 "clients": {"type": "object"},
+                                                 "retention": {"type": "object"},
                                                  "restore": {"type": ["object", "null"]},
                                                  "runtime": {"type": "object", "additionalProperties": False,
                                                              "required": ["python_version", "sqlite_version"],

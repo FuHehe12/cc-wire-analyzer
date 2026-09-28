@@ -1,4 +1,4 @@
-# feature_ids: APP-04, REC-04, SEQ-01, TOOL-03
+# feature_ids: APP-04, REC-04, REC-06, SEQ-01, TOOL-03
 """Bounded persistent query leases, with no long-lived SQLite read transaction."""
 from __future__ import annotations
 
@@ -9,16 +9,26 @@ from uuid import uuid4
 from ccwa.core.errors import AppError
 from ccwa.core.ids import DayRef
 from ccwa.store.db import opened, transaction, canonical
+from ccwa.store.cache_policy import touch, timeline_ready
 
 
 def freeze(store, scope, operation, ordering, resolved_days, *, session_id=None, exclude_session=None,
            lifetime_seconds=600, max_snapshots=128, max_metadata_bytes=256*1024*1024):
     stamp = store.clock_us()
     references = sorted(set(resolved_days), key=lambda ref: (str(ref.source_id), ref.day))
+    if store.before_freeze:
+        store.before_freeze(scope, operation, ordering, references)
     with opened(store.catalog.path) as connection, transaction(connection):
+        for ref in references:
+            state = connection.execute("SELECT state FROM cache_days WHERE source_id=? AND day=?",
+                (str(ref.source_id), ref.day.isoformat())).fetchone()
+            if state and state[0] == "evicting":
+                raise AppError("day_busy", details={"reason": "cache_eviction"})
         revision = connection.execute("SELECT revision FROM meta WHERE id=1").fetchone()[0]
         membership_revision = connection.execute("SELECT COALESCE(MAX(catalog_revision),0) FROM timeline_publications WHERE state='ready'").fetchone()[0]
         if session_id or exclude_session:
+            if not timeline_ready(connection, {str(ref.source_id) for ref in references}):
+                raise AppError("capability_unavailable", details={"state": "building", "required_capabilities": ["timeline"]})
             for ref in references:
                 row = connection.execute("SELECT generation_ref_json FROM generation_roots WHERE source_id=? AND day=?",
                                          (str(ref.source_id), ref.day.isoformat())).fetchone()
@@ -46,6 +56,8 @@ def freeze(store, scope, operation, ordering, resolved_days, *, session_id=None,
                 capabilities = enabled if capabilities is None else capabilities & enabled
             else:
                 capabilities = set()
+        if capabilities and not timeline_ready(connection, {str(ref.source_id) for ref in references}):
+            capabilities.discard("timeline")
         maximum = connection.execute("SELECT COALESCE(MAX(ingest_seq),0) FROM ingest_receipts WHERE state='ready' AND ready_catalog_revision<=?", (revision,)).fetchone()[0]
         context = {"snapshot_id": "qs_"+uuid4().hex, "scope": scope, "operation": operation, "ordering": ordering,
                    "commit_seq": watermarks, "catalog_revision": revision, "membership_catalog_revision": membership_revision,
@@ -66,6 +78,9 @@ def freeze(store, scope, operation, ordering, resolved_days, *, session_id=None,
             total -= row[1]
             connection.execute("DELETE FROM query_snapshots WHERE snapshot_id=?", (row[0],))
         connection.execute("INSERT INTO query_snapshots VALUES(?,?,?,?,?,0)", (context["snapshot_id"], encoded, stamp, context["expires_at"], stamp))
+        # Browsing the date directory must not heat every listed day.
+        if operation not in {"sources.list", "sources.dates"}:
+            touch(connection, context["resolved_days"], stamp)
     return context
 
 
@@ -76,16 +91,28 @@ def get_snapshot(store, snapshot_id):
         if row is None or row["invalidated"] or row["expires_at"] <= stamp:
             raise AppError("cursor_expired")
         context = json.loads(row["context_json"])
+        checked = set()
         for item in context["resolved_days"]:
             day = connection.execute("SELECT state FROM days WHERE source_id=? AND day=?", (item["source_id"], item["day"])).fetchone()
             if day is None or day[0] != "ready":
                 raise AppError("cursor_expired", details={"reason": "day_removed"})
+            checked.add((item["source_id"], item["day"]))
         for item in context["cache_generation"]:
+            for dependency in item["generation_ref"]["raw_watermarks"]:
+                key = (dependency["source_id"], dependency["day"])
+                if key in checked:
+                    continue
+                present = connection.execute("SELECT state FROM days WHERE source_id=? AND day=?", key).fetchone()
+                if present is None or present[0] != "ready":
+                    raise AppError("cursor_expired", details={"reason": "dependency_day_removed"})
+                checked.add(key)
             try:
                 store.validate_ref(DayRef(item["source_id"], item["day"]), item["generation_ref"])
             except AppError:
                 raise AppError("cursor_expired", details={"reason": "generation_removed"}) from None
         connection.execute("UPDATE query_snapshots SET last_used_at=? WHERE snapshot_id=?", (stamp, snapshot_id))
+        if context["operation"] not in {"sources.list", "sources.dates"}:
+            touch(connection, context["resolved_days"], stamp)
     return context
 
 
@@ -105,6 +132,11 @@ def retire_generation(store, day, generation_id, *, force=False):
         for snapshot_id in affected:
             connection.execute("UPDATE query_snapshots SET invalidated=1 WHERE snapshot_id=?", (snapshot_id,))
         with opened(store._path(day)) as derived, transaction(derived):
+            if derived.execute("SELECT 1 FROM sqlite_master WHERE name='search_documents'").fetchone():
+                for document in derived.execute("SELECT document_id,text FROM search_documents WHERE generation_id=?", (generation_id,)):
+                    derived.execute("INSERT INTO search_fts(search_fts,rowid,text) VALUES('delete',?,?)", tuple(document))
+                derived.execute("DELETE FROM search_occurrences WHERE generation_id=?", (generation_id,))
+                derived.execute("DELETE FROM search_documents WHERE generation_id=?", (generation_id,))
             derived.execute("DELETE FROM content_chunks WHERE generation_id=?", (generation_id,))
             derived.execute("DELETE FROM contents WHERE generation_id=?", (generation_id,))
             derived.execute("DELETE FROM entities WHERE generation_id=?", (generation_id,))

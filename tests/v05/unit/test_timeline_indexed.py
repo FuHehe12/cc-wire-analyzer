@@ -1,0 +1,156 @@
+"""Synthetic known histories test disk phases, cross-batch edges and memory."""
+from dataclasses import replace
+import gc
+import tracemalloc
+
+import pytest
+
+from ccwa.protocol.types import to_dict
+from ccwa.store.timeline_spool import TimelineSpool
+from ccwa.timeline.codec import encode, decode
+from ccwa.timeline.content import reader_for
+from ccwa.timeline.indexed import rebuild, projection
+from ccwa.timeline.service import rebuild as reference
+from ccwa.timeline import indexed_context
+from ccwa.timeline.types import Relation, ObjectRef
+from test_timeline import make_step, reply, cc_headers, cumulative_steps
+from test_timeline_tools_timing import tool_response, tool_history
+from test_timeline_references import response_step
+import json
+
+
+def compare(tmp_path, steps):
+    reader = reader_for(steps)
+    expected = reference(steps)
+    with TimelineSpool(tmp_path, encode, decode) as work:
+        for step in reversed(steps):
+            work.add_step(step)
+        rebuild(work, reader)
+        for step in steps:
+            sid = step.step_id
+            actual = projection(work, step)
+            assert actual["membership"] == to_dict(expected.memberships[sid])
+            assert actual["classification"] == to_dict(expected.classifications[sid])
+            assert actual["context"] == to_dict(expected.contexts[sid])
+            assert actual["timing"] == to_dict(expected.timings[sid])
+            turn = next((t for t in expected.turns if sid in t.step_ids), None)
+            assert actual["turn"] == (to_dict(replace(turn, step_ids=(sid,))) if turn else None)
+            assert actual["node"] == next(to_dict(n) for n in expected.graph["nodes"] if n["step_id"] == sid)
+            assert {r["relation_id"] for r in actual["edges"]} == {
+                r.relation_id for r in expected.relations if
+                {r.from_ref.id, r.to_ref.id} & {sid, actual["membership"]["session_id"], actual["membership"]["actor_id"]}}
+            assert actual["calls"] == [to_dict(c) for c in expected.pairing.calls if c.step_id == sid]
+            assert sorted(actual["results"], key=lambda r:r["occurrence_id"]) == sorted(
+                [to_dict(r) for r in expected.pairing.results if r.step_id == sid], key=lambda r:r["occurrence_id"])
+
+
+def test_indexed_matches_pure_rules_for_cumulative_and_copied_histories(tmp_path):
+    compare(tmp_path, cumulative_steps(36))
+    first = make_step(50, response=reply("one"))
+    duplicate = make_step(51, response=reply("one"))
+    next_step = make_step(52, messages=[{"role":"user","content":"hello"}, {"role":"assistant","content":[{"type":"text","text":"one"}]}, {"role":"user","content":"again"}])
+    compare(tmp_path, [first, duplicate, next_step])
+
+
+def test_indexed_preserves_tool_pairing_and_retry(tmp_path):
+    response = reply("unused") | {"content":[{"type":"tool_use","id":"call","name":"Read","input":{"path":"synthetic"}}], "stop_reason":"tool_use"}
+    first = make_step(1, response=response, headers=cc_headers(actor="a"), client="claude", version="2.1.280")
+    second = make_step(2, messages=[{"role":"user","content":"hello"}, {"role":"assistant","content":response["content"]},
+        {"role":"user","content":[{"type":"tool_result","tool_use_id":"call","content":"complete"}]}], headers=cc_headers(actor="a"), client="claude", version="2.1.280")
+    third = replace(make_step(3, headers=cc_headers(actor="a"), client="claude", version="2.1.280"), status="network_error", ended=None)
+    fourth = make_step(4, headers=cc_headers(actor="a"), client="claude", version="2.1.280")
+    compare(tmp_path, [first, second, third, fourth])
+
+
+@pytest.mark.parametrize("case", ["cycle", "duplicate_response", "actors", "late_results", "server", "trigger", "missing"])
+def test_disk_rules_preserve_edge_and_tool_evidence_cases(tmp_path, case):
+    options = {"client":"claude", "version":"2.1.280", "headers":cc_headers("s", "a")}
+    if case == "cycle":
+        steps = [response_step(1,"r1","r2"),response_step(2,"r2","r1")]
+    elif case == "duplicate_response":
+        steps = [response_step(1,"r1"),response_step(2,"r2","r1"),response_step(3,"r1")]
+    elif case == "actors":
+        steps = [make_step(1,response=tool_response(),**options),
+            make_step(2,response=tool_response(),**(options | {"headers":cc_headers("s","b")})),
+            make_step(3,messages=tool_history(),**(options | {"headers":cc_headers("s")}))]
+    elif case == "late_results":
+        steps = [make_step(1,response=tool_response(),**options),
+            *[make_step(n,messages=tool_history("same" if n<4 else "changed"),**options) for n in (2,3,4)]]
+    elif case == "server":
+        response = tool_response() | {"content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{"query":"q"}},
+            {"type":"web_search_tool_result","tool_use_id":"s","content":"reported response"}]}
+        steps = [make_step(1,response=response)]
+    elif case == "trigger":
+        response = tool_response()
+        response["content"][0]["name"] = "subagent"
+        history = tool_history(json.dumps({"sessionID":"child"}))
+        history[1]["content"][0]["name"] = "subagent"
+        steps = [make_step(1,client="opencode",version="2.0.15",headers=(("x-opencode-session","parent"),),response=response),
+            make_step(2,client="opencode",version="2.0.15",headers=(("x-opencode-session","child"),("x-parent-session-id","parent"))),
+            make_step(3,client="opencode",version="2.0.15",headers=(("x-opencode-session","parent"),),messages=history)]
+    else:
+        step = make_step(1,system="You are Claude Code.",**options)
+        steps = [replace(step,parsed=replace(step.parsed,content=None))]
+    compare(tmp_path, steps)
+
+
+def test_phase_restart_skips_committed_index_and_rolls_back_partial_phase(tmp_path):
+    steps = cumulative_steps(3)
+    reader = reader_for(steps)
+    with pytest.raises(RuntimeError):
+        with TimelineSpool(tmp_path, encode, decode, identity={"frozen":"same"}) as work:
+            def stage():
+                for step in steps:
+                    work.add_step(step)
+            work.phase("stage", stage)
+            work.phase("prepare", lambda: indexed_context.prepare(work, reader))
+            def fail():
+                work.put("partial", "bad", True)
+                raise RuntimeError("interrupted")
+            work.phase("contexts", fail)
+    with TimelineSpool(tmp_path, encode, decode, identity={"frozen":"same"}) as work:
+        assert not work.has("partial", "bad")
+        work.phase("prepare", lambda: pytest.fail("completed index rebuilt"))
+        rebuild(work, reader)
+        assert work.count("members") == 3
+        assert projection(work, steps[-1])["context"]["predecessors"] == [steps[-2].step_id]
+        work.complete = True
+    assert not list(tmp_path.glob("*.sqlite"))
+
+
+def test_disk_graph_cycle_crosses_many_index_batches(tmp_path):
+    with TimelineSpool(tmp_path, encode, decode) as work:
+        for number in range(12000):
+            edge = Relation(str(number), "context", ObjectRef("step", str(number)), ObjectRef("step", str(number+1)), "inferred", ())
+            work.put("relations", edge.relation_id, edge)
+        edge = Relation("closing", "context", ObjectRef("step", "12000"), ObjectRef("step", "0"), "reported", ())
+        work.put("relations", edge.relation_id, edge)
+        indexed_context.check_relations(work)
+        assert work.count("relations") == 12001
+        assert all(r.state == "conflict" for r in work.values("relations"))
+
+
+def test_large_history_has_bounded_python_working_set(tmp_path):
+    # Per-step payload stays constant. 6x history must not produce 6x retained
+    # Python memory; SQLite's explicitly bounded page cache is additional 2 MiB.
+    def measure(count):
+        gc.collect()
+        tracemalloc.start()
+        with TimelineSpool(tmp_path, encode, decode) as work:
+            for number in range(count):
+                step = make_step(number+1, messages=[{"role":"user","content":f"independent {number}"}],
+                    headers=cc_headers(), client="claude", version="2.1.280")
+                work.add_step(step)
+            # Content reader resolves only the current record using a disk lookup.
+            for step in work.steps():
+                for read_ref, chunks in (step.parsed.content or {}).items():
+                    work.put("fixture_content", read_ref, b"".join(chunks))
+            rebuild(work, lambda ref: work.get("fixture_content", ref.read_ref))
+            assert work.count("members") == count
+            peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        return peak
+    small, large = measure(100), measure(600)
+    print({"steps": [100, 600], "python_peak_bytes": [small, large]})
+    assert large < small*2.5, (small, large)
+    assert large < 24*1024*1024, large

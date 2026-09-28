@@ -34,7 +34,9 @@ class ReadService:
         self.timeline = TimelineService(raw, derived, artifacts, reads=self, jobs=jobs)
 
     async def execute(self, operation, arguments):
-        return await asyncio.to_thread(self.read, operation, arguments)
+        from ccwa.query.prepared_reads import execute_prepared
+        manager = self.timeline.jobs.manager if self.timeline.jobs else None
+        return await execute_prepared(self.read, operation, arguments, manager)
 
     def context(self, operation, arguments):
         arguments = dict(arguments)
@@ -71,6 +73,9 @@ class ReadService:
             scope, page = parse_scope_page(arguments, now=datetime.now(timezone.utc),
                 default_range="recent" if operation == "steps.list" else "object")
             days = self.resolve_days(scope)
+            if path.get("id"):
+                object_day, _ = self.raw.catalog.locate(decode_step_id(path["id"]))
+                days = [day for day in days if day == object_day]
             context = self.derived.freeze(scope.to_dict(), operation, "ingest_seq_desc", days,
                 session_id=scope.session, exclude_session=scope.exclude_session)
         return context, scope, page, extras, {"last": None, "stats": coverage([]), "options": extras}, path
@@ -89,12 +94,15 @@ class ReadService:
                 if item["state"] == "ready" and (chosen == "all" or chosen == item["source_id"])
                 and (lower is None or item["day"] >= lower) and (upper is None or item["day"] <= upper)]
 
-    def normalized(self, record, context):
+    def normalized(self, record, context, compact=False):
         ref = next((item["generation_ref"] for item in context["cache_generation"]
                     if item["source_id"] == record["source_id"] and item["day"] == record["day"]), None)
         if ref is None:
             return None, None
         try:
+            if compact:
+                from ccwa.store.query_projection import protocol_summary
+                return protocol_summary(self.derived, DayRef(record["source_id"], record["day"]), record["step_id"], ref), ref
             value = self.derived.read_entity(DayRef(record["source_id"], record["day"]), "protocol", record["step_id"], ref)
             return value["normalized"], ref
         except AppError as error:
@@ -102,11 +110,12 @@ class ReadService:
                 raise
             return None, ref
 
-    def project(self, record, context):
-        normalized, ref = self.normalized(record, context)
-        annotation = self.artifacts.get_annotation(record["step_id"], as_of_revision=context["annotation_revision"])
+    def project(self, record, context, compact=False, *, annotation=None, membership=True):
+        normalized, ref = self.normalized(record, context, compact)
+        if annotation is None:
+            annotation = self.artifacts.get_annotation(record["step_id"], as_of_revision=context["annotation_revision"])
         row = summary(record, normalized, annotation)
-        if "timeline" in context.get("capabilities", ()):
+        if membership and "timeline" in context.get("capabilities", ()):
             from ccwa.query.timeline_projection import summary_membership
             row = summary_membership(row, self.timeline.entity(record, context))
         predicate = dict(row, started_utc_us=record["started_utc_us"],
@@ -154,7 +163,9 @@ class ReadService:
             raise AppError("not_found")
         stats = coverage([row])
         if operation == "steps.get":
+            from ccwa.query.special_projection import security_projection
             data = {"step": row, "parts": self.descriptors(record, normalized, generation, context) if normalized else [],
+                "special": security_projection(path["id"], normalized, context["snapshot_id"]),
                 "pending": normalized is None,
                 "raw_links": {direction: f"/api/steps/{path['id']}/raw?"+urlencode({"direction": direction, "snapshot_id": context["snapshot_id"]})
                               for direction in ("request", "response")}}

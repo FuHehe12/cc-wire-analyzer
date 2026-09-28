@@ -2,6 +2,7 @@
 """Frozen timeline queries through store APIs only; common filters precede counts."""
 import asyncio
 from collections import defaultdict
+from dataclasses import replace
 from datetime import datetime, timezone
 from urllib.parse import quote, urlencode
 
@@ -49,13 +50,15 @@ class TimelineService:
     def context(self, operation, arguments):
         args = dict(arguments)
         path = args.pop("_context", {}).get("path", {})
-        extras = {k: args.pop(k) for k in ("group_by", "fields", "q", "order") if k in args}
+        extras = {k: args.pop(k) for k in ("group_by", "fields", "q", "order", "turn_id") if k in args}
+        if "turn_id" in extras and (operation != "sessions.timeline" or not isinstance(extras["turn_id"], str) or not extras["turn_id"]):
+            raise AppError("bad_parameter", details={"field": "turn_id"})
         value = self.cursors.decode(args["cursor"], operation) if args.get("cursor") else None
         if value:
             context = self.derived.get_snapshot(value["s"])
-            scope, budget, options = restored_scope(context["scope"]), value["b"], value["p"]["options"]
+            scope, budget, options = self.route_scope(restored_scope(context["scope"]), operation, path), value["b"], value["p"]["options"]
             for name, item in args.items():
-                expected = value["s"] if name == "snapshot_id" else budget.get(name, context["scope"].get(name))
+                expected = value["s"] if name == "snapshot_id" else budget.get(name, scope.to_dict().get(name))
                 if name != "cursor" and item != expected:
                     raise AppError("cursor_mismatch", details={"field": name})
             if any(options.get(k) != v for k, v in extras.items()):
@@ -71,9 +74,9 @@ class TimelineService:
             args.setdefault("max_bytes", 32768)
         if args.get("snapshot_id"):
             context = self.derived.get_snapshot(args["snapshot_id"])
-            scope = restored_scope(context["scope"])
+            scope = self.route_scope(restored_scope(context["scope"]), operation, path)
             for name, item in args.items():
-                if name in context["scope"] and item != context["scope"][name]:
+                if name in context["scope"] and item != scope.to_dict()[name]:
                     raise AppError("cursor_mismatch", details={"field": name})
             _, page = parse_scope_page({k: v for k, v in args.items() if k not in context["scope"]},
                 now=datetime.now(timezone.utc), default_range="object", default_limit=default)
@@ -84,6 +87,17 @@ class TimelineService:
             context = self.derived.freeze(scope.to_dict(), operation, "timeline_stable", days,
                 session_id=scope.session, exclude_session=scope.exclude_session)
         return context, scope, page, extras, path, {"offset": 0}
+
+    @staticmethod
+    def route_scope(scope, operation, path):
+        # A directory snapshot may be narrowed to one object, without changing
+        # its days, generations, annotations or membership revision. Never widen
+        # an already session-scoped snapshot to a different session.
+        if operation.startswith("sessions.") and path.get("id"):
+            if scope.session not in (None, path["id"]):
+                raise AppError("cursor_mismatch", details={"field": "session"})
+            return replace(scope, session=path["id"])
+        return scope
 
     def scan(self, context, scope, *, before=None, previous=None, extras=None):
         # A background scan releases connections at each persisted batch.
@@ -109,9 +123,11 @@ class TimelineService:
                 yield [], stats, before, True
                 break
             entries = []
+            annotations = self.artifacts.annotations_at([r["step_id"] for r in batch], context["annotation_revision"])
             for record in batch:
                 stats["scanned"] += 1
-                row, predicate, normalized, generation = self.reads.project(record, context)
+                row, predicate, normalized, generation = self.reads.project(record, context, True,
+                    annotation=annotations[record["step_id"]], membership=False)
                 item = self.entity(record, context)
                 if item is None:
                     # No false zero: unavailable membership may affect every predicate.
@@ -122,6 +138,8 @@ class TimelineService:
                     continue
                 row = summary_membership(row, item)
                 predicate.update(row)
+                if extras and extras.get("turn_id") and row["turn_id"] != extras["turn_id"]:
+                    continue
                 if matches(predicate, scope, str(self.raw.catalog.source_id)):
                     count = coverage([row])
                     for name in ("parsed", "partial", "unavailable", "pending"):
@@ -184,7 +202,16 @@ class TimelineService:
         elif operation == "sessions.timeline":
             if not entries:
                 raise AppError("not_found")
-            items = [e["timeline"] for e in reversed(entries)]
+            items = [e["timeline"] | {"node": e["timeline"]["node"] | {
+                "ingest_seq": e["row"]["ingest_seq"],
+                "input_preview": e["timeline"].get("input_preview"),
+                "preview_basis": e["timeline"].get("preview_basis", "unavailable")}}
+                for e in entries]
+            def timeline_order(item):
+                start = item["node"]["started_at"] or {}
+                return (start.get("utc_us") or 0, start.get("run_id") or "",
+                    start.get("mono_ns") if start.get("mono_ns") is not None else -1, item["step_id"])
+            items.sort(key=timeline_order)
             project = lambda selected: graph_page(items, selected, total=len(items))
         elif operation in {"tools.list", "tools.get"}:
             calls, results = self.calls(entries, context)
@@ -198,8 +225,12 @@ class TimelineService:
                 if call is None:
                     raise AppError("not_found")
                 items = [r for r in results if r["occurrence_id"] in call["result_occurrences"]]
-                project = lambda selected: {"call": call, "results": selected,
-                    "result_return_gaps": [self.gap(call, r) for r in selected], "observed_only": True}
+                from ccwa.query.tool_preview import preview
+                input_value = preview(self, context, call["step_id"], call["input_ref"])
+                def project(selected):
+                    return {"call": call, "input": input_value,
+                        "results": [r | {"content": preview(self, context, r["step_id"], r["content_ref"])} for r in selected],
+                        "result_return_gaps": [self.gap(call, r) for r in selected], "observed_only": True}
         elif operation == "steps.list" and extras.get("fields") in {"timing", "changes"}:
             calls, results = self.calls(entries, context)
             items = entries
@@ -235,7 +266,12 @@ class TimelineService:
                     if operation in {"sessions.turns", "sessions.timeline"}:
                         route += "/"+operation.split(".")[1]
                 link = route+"?"+urlencode({"cursor": cursor})
-            output = ReadService.envelope(project(items[offset:end]), context, stats, link)
+            data = project(items[offset:end])
+            parts = []
+            if operation == "tools.get":
+                parts = [value["read_link"] for value in [data["input"]]+[r["content"] for r in data["results"]]
+                         if not value["is_last"]]
+            output = ReadService.envelope(data, context, stats, link, parts)
             if len(canonical(output)) <= page.max_bytes:
                 return output
             if take <= 1:
@@ -280,7 +316,13 @@ class TimelineService:
                     e["timeline"]["turn"]["turn_id"] == turn["turn_id"]), key=lambda e: e["timeline"]["turn_ordinal"])
                 ids = [e["row"]["step_id"] for e in members]
                 last = selected[ids[-1]]["termination"]
+                preview = next((e for e in members if e["timeline"].get("preview_basis") == "new_input"
+                                and e["timeline"].get("input_preview") is not None), None)
                 turns[turn["turn_id"]] = turn | {"step_ids": ids,
+                    "ordinal": len(turns)+1,
+                    "input_preview": preview["timeline"]["input_preview"] if preview else None,
+                    "preview_basis": "new_input" if preview else "unavailable",
+                    "preview_step_id": preview["row"]["step_id"] if preview else None,
                     "tool_call_ids": [c["tool_call_id"] for sid in ids for c in selected[sid]["timeline"]["calls"]],
                     "last_termination": last}
         return list(turns.values())

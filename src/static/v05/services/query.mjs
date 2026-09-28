@@ -57,6 +57,11 @@ export function continuation(contracts, operationId, link, origin) {
 export function pageMetadata(page, {cacheKey, itemIds, annotationRevision = null}) {
   return freezeJson({cacheKey, itemIds, asOf: page.as_of, snapshotId: page.snapshot_id, coverage: page.coverage, next: page.next, annotationRevision});
 }
+export function textContinuation(page) {
+  const links=[...new Set([page.next.page,...page.next.parts].filter(Boolean))];
+  if(links.length>1||links.some(link=>typeof link!=='string'))throw new ContractError('A text part has ambiguous continuations');
+  return links[0]||null;
+}
 export function mergeFacetPages(previous, incoming) {
   const facets = new Map((previous?.facets || []).map(facet => [facet.field, facet]));
   for (const facet of incoming.facets) {

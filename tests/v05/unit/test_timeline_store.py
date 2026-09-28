@@ -181,6 +181,10 @@ def test_tools_full_scope_counts_and_paginated_result_occurrences(system):
     assert group["observed_calls"] == 1 and group["result_occurrences"] == 2
     assert group["distinct_results"] == 1 and group["result_bytes"]["sum"] == 5
     detail = read(system, "tools.get", {"client_session_id": "s", "limit": 1}, {"id": call["tool_call_id"]})
+    assert json.loads(detail["data"]["input"]["text"]) == {"file_path": "synthetic.txt"}
+    assert detail["data"]["input"]["is_last"]
+    assert detail["data"]["results"][0]["content"]["text"] == "a😀"
+    assert detail["data"]["results"][0]["content"]["is_last"]
     assert len(detail["data"]["results"]) == 1 and detail["next"]["page"]
     cursor = parse_qs(urlsplit(detail["next"]["page"]).query)["cursor"][0]
     tail = read(system, "tools.get", {"cursor": cursor}, {"id": call["tool_call_id"]})

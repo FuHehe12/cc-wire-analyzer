@@ -7,6 +7,11 @@ from ccwa.protocol.origin import SourceMap
 from ccwa.protocol.types import ParseStop, ParserLimits
 
 
+def latest_arrival(values):
+    items = list(values)
+    return None if None in items else max(items, default=None)
+
+
 @dataclass(frozen=True)
 class WireEvent:
     data: bytes
@@ -48,7 +53,7 @@ class SSEDecoder:
                 self.reasons.append("utf8_tail_incomplete")
             source = SourceMap(tuple(self.segments), tuple(self.pieces), self.index,
                                (self.event_start, self.offset + len(self.buffer)),
-                               max((s.arrival_seq for s in self.segments), default=None))
+                               latest_arrival(s.arrival_seq for s in self.segments))
             events.append(WireEvent(b"\n".join(self.data) + bytes(self.buffer), self.name, source, False))
         return events
 
@@ -74,8 +79,7 @@ class SSEDecoder:
                     line, start = line[3:], start + 3
             if not line:
                 if self.data:
-                    ready = max((s.arrival_seq for s in self.segments
-                                 if s.offset < self.offset), default=None)
+                    ready = latest_arrival(s.arrival_seq for s in self.segments if s.offset < self.offset)
                     source = SourceMap(tuple(self.segments), tuple(self.pieces), self.index,
                                        (self.event_start, self.offset), ready)
                     result.append(WireEvent(b"\n".join(self.data), self.name, source))

@@ -88,6 +88,12 @@ class FactReadSession:
         day = self._day(ref)
         seq = day.watermark if as_of_commit_seq is None else as_of_commit_seq
         record = day.record(key.exchange_id, seq)
+        if record["body"][direction]["fidelity"] == "reconstructed":
+            length = record["body"][direction]["available_end"]
+            for start in range(0, length, 65536):
+                yield {"bytes": day.read(key.exchange_id, direction, start, min(start+65536, length), seq, _record=record).bytes,
+                    "raw_offset": start, "arrival_seq": None}
+            return
         for arrival in day.arrivals(key.exchange_id, direction, as_of_commit_seq=seq):
             origin = arrival["body_offset"]
             for offset in range(0, arrival["observed_len"], 65536):

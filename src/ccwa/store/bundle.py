@@ -92,7 +92,8 @@ class BundleManager:
                     step_ids.extend(encode_step_id(ExchangeKey(source, row[0])) for row in raw.connection.execute("SELECT exchange_id FROM exchanges"))
                     unfinished = raw.connection.execute("""SELECT COUNT(*) FROM exchanges e WHERE NOT EXISTS
                       (SELECT 1 FROM lifecycle_events l WHERE e.exchange_id=l.exchange_id AND l.kind='exchange_end')""").fetchone()[0]
-                    manifest["incomplete"] = manifest["incomplete"] or unfinished > 0
+                    incomplete_facts = raw.connection.execute("SELECT (SELECT COUNT(*) FROM gaps)+(SELECT COUNT(*) FROM legacy_records)").fetchone()[0]
+                    manifest["incomplete"] = manifest["incomplete"] or unfinished > 0 or incomplete_facts > 0
                     if source not in sources:
                         meta = dict(raw.connection.execute("SELECT * FROM raw_meta WHERE id=1").fetchone())
                         source_meta = {"source_id": source, "host": meta["source_host"], "producer_version": meta["producer_version"]}
@@ -284,6 +285,6 @@ class BundleManager:
         from ccwa.store.retention import Retention
         return Retention(self).preview_delete(days)
 
-    def confirm_delete(self, token, *, reservation=None, job_id=None):
+    def confirm_delete(self, token, *, reservation=None, job_id=None, automatic=False):
         from ccwa.store.retention import Retention
-        return Retention(self).confirm_delete(token, reservation=reservation, job_id=job_id)
+        return Retention(self).confirm_delete(token, reservation=reservation, job_id=job_id, automatic=automatic)

@@ -1,6 +1,7 @@
 # feature_ids: REC-01, REC-04, REC-05, REC-09, CON-02, CON-05, NFR-07
 """Assemble transport, ownership and durable recording resources."""
 import asyncio
+import json
 from uuid import UUID
 
 from ccwa.app.files import HomeLock, read_json, write_bytes, write_json
@@ -36,6 +37,12 @@ class Capture:
         self.storage_catalog = None
         self.models = None
         self.model_reads = None
+        self.analysis = None
+        self.discovery = None
+        self.clients = None
+        self.auto_owners = set()
+        self.retention = None
+        self.updates = None
 
     def listeners(self):
         return [("127.0.0.1", self.runtime.port), ("localhost", self.runtime.port), *self.known_listeners]
@@ -70,11 +77,16 @@ class Capture:
         self.derived = DerivedStore(self.store.catalog, self.artifacts)
         await asyncio.to_thread(self.derived.start)
         self.reads = ReadService(self.store, self.derived, self.artifacts, jobs=self.jobs)
-        self.workers = ReplayWorkers(self.store, self.derived, self.runtime.changed)
+        self.workers = ReplayWorkers(self.store, self.derived, self.runtime.changed, jobs=self.jobs,
+            cache_days=lambda: self.settings.view()["retention"]["cache_days"])
         from ccwa.query.management import ManagementService
         self.management = ManagementService(self.store, self.derived, self.artifacts, self.jobs, self.reads,
             rebuild=self.workers.rebuild, validate_rebuild=self.workers.validate_rebuild)
         await asyncio.to_thread(self.management.start)
+        from ccwa.app.retention import RetentionPolicy
+        self.retention = RetentionPolicy(self.settings, self.management)
+        self.settings.retention_preview = self.retention.validate_save
+        self.management.delete_guard = self.retention.deletion_guard
         from ccwa.query.snapshot_reads import SnapshotReads
         self.snapshot_reads = SnapshotReads(self.management.snapshots)
         await asyncio.to_thread(self.snapshot_reads.start)
@@ -92,6 +104,15 @@ class Capture:
         await asyncio.to_thread(self.models.start)
         self.model_reads = ModelReads(self.models.results)
         await asyncio.to_thread(self.model_reads.start)
+        from ccwa.query.analysis_service import AnalysisService
+        self.analysis = AnalysisService(self.reads, self.jobs, snapshots=self.management.snapshots)
+        await asyncio.to_thread(self.analysis.start)
+        from ccwa.query.discovery_service import DiscoveryService
+        self.discovery = DiscoveryService(self.reads, self.jobs)
+        await asyncio.to_thread(self.discovery.start)
+        from ccwa.app.updates import Updates
+        self.updates = Updates(self.config.home, self.sid, self.runtime.resources.version, self.jobs)
+        await asyncio.to_thread(self.updates.start)
         await asyncio.to_thread(self.jobs.start)
         await self.workers.start()
         await asyncio.to_thread(self.refresh_listeners)
@@ -110,11 +131,16 @@ class Capture:
             line = parse_line(item["spec"], line_id=str(UUID(item["line_id"])))
             self.routes.register(line)
             self.line_specs[line.line_id] = item["spec"]
-        self.forwarder = Forwarder(self.routes, self.store, self.listeners, self.runtime.changed, tls=tls)
+        from ccwa.app.clients import Clients
+        self.clients = Clients(self)
+        self.forwarder = Forwarder(self.routes, self.store, self.listeners, self.runtime.changed, tls=tls, observed=self.clients.observe)
         await self.forwarder.start()
 
     async def configure(self, operation, arguments):
         return await self.settings.execute(operation, arguments)
+
+    async def retention_preview(self, arguments):
+        return await self.retention.execute(arguments)
 
     async def manage(self, operation, arguments):
         return await self.management.execute(operation, arguments)
@@ -130,6 +156,18 @@ class Capture:
 
     async def model_result(self, operation, arguments):
         return await self.model_reads.execute(operation, arguments)
+
+    async def analyze(self, operation, arguments):
+        return await self.analysis.execute(operation, arguments)
+
+    async def client(self, operation, arguments):
+        return await self.clients.execute(operation, arguments)
+
+    async def discover(self, operation, arguments):
+        return await self.discovery.execute(operation, arguments)
+
+    async def update(self, operation, arguments):
+        return await self.updates.execute(operation, arguments)
 
     async def close(self):
         self.recording.stop()
@@ -164,9 +202,13 @@ class Capture:
                 "health": {"recording": "degraded" if health.get("failed_count") or health.get("dropped_count") else "healthy",
                            "capture": health,
                            "derivation": dict(self.workers.health) if self.workers else {},
+                           "clients": {"last_error": self.clients.last_error if self.clients else None},
+                           "retention": {"last_error": self.retention.last_error if self.retention else None,
+                                         "last_job": self.retention.last_job if self.retention else None},
                            "restore": self.guard.last_result if self.guard else None}}
 
     def detach(self, owner):
+        self.auto_owners.discard(owner)
         self.recording.stop(owner)
         self.pending_detach.add(owner)
 
@@ -182,6 +224,13 @@ class Capture:
                 self.pending_detach.discard(owner)
 
     async def maintain(self):
+        if self.retention is not None:
+            await asyncio.to_thread(self.retention.tick)
+        for owner in tuple(self.auto_owners):
+            self.auto_owners.discard(owner)
+            await self.clients.auto_start(owner)
+        if self.clients is not None:
+            await self.clients.maintain()
         health = self.store.health() if self.store else {}
         summary = (health.get("failed_count"), health.get("dropped_count"), health.get("last_error"), health.get("catalog_revision"))
         if summary != self.last_health:
@@ -219,9 +268,13 @@ class Capture:
     async def _save_lines(self):
         state = {"lines": [{"line_id": key, "spec": spec} for key, spec in self.line_specs.items()
                             if self.routes.resolve(key).state == "active"]}
+        if len(json.dumps(state, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > 65536:
+            raise AppError("input_too_large", details={"reason": "line_configuration_budget"})
         await asyncio.to_thread(write_json, self.config.home / "lines.json", state, self.sid)
 
     async def execute(self, operation, arguments):
+        if operation == "ui.lines.list":
+            return {"items": [line.summary(self.runtime.port) for line in self.routes.lines.values() if line.state == "active"]}
         body, context = arguments["_body"], arguments["_context"]
         owner = context["owner"]
         if operation == "ui.lines.save":
@@ -241,12 +294,22 @@ class Capture:
         if operation == "ui.lines.release":
             self.recording.check_revision(body["expected_runtime_revision"])
             line_id = context["path"]["id"]
+            previous = self.routes.resolve(line_id)
+            specification = self.line_specs.get(line_id)
             self.routes.retire(line_id)
             self.line_specs.pop(line_id, None)
-            await self._save_lines()
+            try:
+                await self._save_lines()
+            except BaseException:
+                self.routes.lines[line_id] = previous
+                if specification is not None:
+                    self.line_specs[line_id] = specification
+                raise
             self.runtime.changed()
             return self.runtime.view()
         if operation == "recording.start":
+            if self.clients and self.clients.restoring:
+                raise AppError("busy")
             takeover = body["mode"] == "takeover"
             if takeover and (self.guard is None or len(body["line_ids"]) != 1):
                 raise AppError("client_config_invalid")
