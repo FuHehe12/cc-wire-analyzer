@@ -38,7 +38,7 @@ import {storageSelection} from './views/management.mjs';
 import {profileDraft,profilesForSave,characterSelection,modelRequest} from './core/model-input.mjs';
 import {createUpdatesController} from './services/updates.mjs';
 import {createRetentionController} from './services/retention.mjs';
-import {createDiscoveryController,discoveryItems,recordedDayRange} from './services/discovery.mjs';
+import {createDiscoveryController,discoveryItems,recordedDayRange,readRetainedRange} from './services/discovery.mjs';
 import {createClientsController} from './services/clients.mjs';
 import {comparisonSelection,comparisonCandidate,comparisonReplace,comparisonParams} from './core/compare.mjs';
 import {createAnalysisController,analysisOperations,analysisItems} from './services/analysis.mjs';
@@ -70,7 +70,7 @@ function applyAppearance() {
 }
 function render() {
   if(disposed||!state.contracts)return;
-  renderBusy=true;
+  renderBusy=true;if(state.error&&state.errorObject)presentFailure(state.errorObject);
   const positions=Object.fromEntries([...root.querySelectorAll('[data-scroll]')].map(el=>[el.dataset.scroll,{top:el.scrollTop,left:el.scrollLeft}]));
   if(!state.full)savedScroll={...savedScroll,...positions};
   const active=document.activeElement;const focus=active?.id;const selection=(active instanceof HTMLInputElement||active instanceof HTMLTextAreaElement)?{start:active.selectionStart,end:active.selectionEnd}:null;
@@ -84,7 +84,8 @@ function render() {
 }
 function scheduleRender(){if(!rerenderPending){rerenderPending=true;queueMicrotask(()=>{rerenderPending=false;render();});}}
 function announce(message){state.notice=message;document.getElementById('announcer').textContent=message;scheduleRender();}
-function fail(error){const details=errorPresentation(error,{language:state.language,errorCatalog:state.contracts.guide.errors,actionCatalog:state.contracts.guide.actions,fallback:ui(error.code==='cache_budget'?'range_limit':'failed',state.language)});state.recovery=details.recovery;state.error=[details.title,details.reason,details.code,details.requestId].filter(Boolean).join(' · ');scheduleRender();}
+function presentFailure(error){const details=errorPresentation(error,{language:state.language,errorCatalog:state.contracts.guide.errors,actionCatalog:state.contracts.guide.actions,fallback:ui(error.code==='cache_budget'?'range_limit':error.code==='empty_range'?'empty_range':'failed',state.language)});state.recovery=details.recovery;state.error=[details.title,details.reason,details.code,details.requestId].filter(Boolean).join(' · ');}
+function fail(error){state.errorObject=error;presentFailure(error);scheduleRender();}
 function available(operation){if(!state.contracts.has(operation)){announce(ui('unavailable',state.language));return false;}return true;}
 function withinBudget(next) {const values={list:state.list.pages,sessions:state.sessions.pages,conversation:state.conversation,graph:state.graph?.pages||[],snapshots:state.snapshots,analysis:state.analysis,...next};if(byteLength(values)>16*1024*1024){const error=new Error(ui('range_limit',state.language));error.code='cache_budget';throw error;}}
 function scopeFromInputs(){
@@ -154,7 +155,7 @@ async function copyPart(pane,full) {
   state.copying=pane;scheduleRender();
   try {
   const text=full?await loadCompleteText(reader,'step',{signal:controller.signal}):reader.loadedText();controller.signal.throwIfAborted();
-  try {await navigator.clipboard.writeText(text);announce(ui('copied',state.language));}catch{announce(ui('copy_failed',state.language));}
+  try {await navigator.clipboard.writeText(text);announce(ui('copied',state.language)+(full?' · '+[...text].length+' '+ui('characters',state.language):''));}catch{announce(ui('copy_failed',state.language));}
   } finally {if(copyAbort===controller){state.copying=null;scheduleRender();}}
 }
 async function write(operation,body,path={}) {
@@ -270,7 +271,7 @@ async function submitModelReview() {
   try{const body=review.mode==='test'?review.body:{part_ref:review.input.part_ref,profile_id:review.profile_id,chunk_chars:review.chunk_chars,...(review.mode==='translate'?{target_language:review.target_language}:{prompt_profile:review.prompt_profile})};const page=await write(review.mode==='test'?'ui.model.test':`ui.${review.mode}`,body);if(page){if(state.modelReview===review)state.modelReview=null;watchJob(page.data,()=>{});await navigate('jobs');}}catch(error){review.error=state.contracts.guide.errors.find(item=>item.code===error.code)?.messages?.[state.language]||error.code||ui('failed',state.language);throw error;}finally{review.submitting=false;scheduleRender();}
 }
 async function action(name,value,element) {
-  if(name==='analysis-copy-full'){copyAbort?.abort();const abort=new AbortController();copyAbort=abort;state.copying=value;render();try{const text=await completeAnalysisText(state.analysisControllers[value],{signal:abort.signal});abort.signal.throwIfAborted();await navigator.clipboard.writeText(text);announce(ui('copied',state.language)+' · '+[...text].length);}finally{if(copyAbort===abort){state.copying=null;render();}}return;}
+  if(name==='analysis-copy-full'){copyAbort?.abort();const abort=new AbortController();copyAbort=abort;state.copying=value;render();try{const text=await completeAnalysisText(state.analysisControllers[value],{signal:abort.signal});abort.signal.throwIfAborted();await navigator.clipboard.writeText(text);announce(ui('copied',state.language)+' · '+[...text].length+' '+ui('characters',state.language));}finally{if(copyAbort===abort){state.copying=null;render();}}return;}
   if(name==='follow-new'){state.followNew=!state.followNew;render();if(shouldFollow(state,{selection:globalThis.getSelection()?.toString()}))return loadList();return;}
   if(name==='history-back'||name==='history-forward')return navigation?.[name==='history-back'?'back':'forward']();
   if(name==='service-stop'){const page=await stopService({readRuntime:refreshRuntime,review:runtime=>askReview(ui('service_stop_confirm',state.language)+'\n\n'+runtime.instance_id),write});if(page){state.serviceDraining=true;polling.dispose();announce(ui('service_draining',state.language));}return;}
@@ -300,7 +301,7 @@ async function action(name,value,element) {
   if(name==='discovery-cancel')return state.discoveryController.cancel(value);
   if(name==='new-count-retry')return state.discoveryController.count({retry:true});
   if(name==='facet-clear'){state.filters[value]=value==='tool'?'':[];render();return;}
-  if(name==='scope-all-time'){state.filters.since='';state.filters.until='';render();return;}
+  if(name==='scope-all-time'){const source=state.filters.source,range=await readRetainedRange({source,api,contracts:state.contracts,origin:location.origin,signal:new AbortController().signal,watchJob});if(state.filters.source===source){state.filters.since=localDate(new Date(range.since));state.filters.until=localDate(new Date(range.until));render();}return;}
   if(name==='scope-today'){const from=new Date();from.setHours(0,0,0,0);const until=new Date(from);until.setDate(until.getDate()+1);state.filters.since=localDate(from);state.filters.until=localDate(until);render();return;}
   if(name==='scope-day'){const range=recordedDayRange(discoveryItems(state.discovery,'dates')[Number(value)]);if(range){state.filters.source=range.source;state.filters.since=localDate(new Date(range.since));state.filters.until=localDate(new Date(range.until));render();}return;}
   if(name==='clients-refresh')return state.clientsController.load();
@@ -339,7 +340,7 @@ async function action(name,value,element) {
   if(name==='model-result-more')return state.modelResultsController.open(state.modelResults.jobId,{append:true});
   if(name==='model-result-part-more')return state.modelResultsController.more();
   if(name==='model-result-cancel')return state.modelResultsController.cancel();
-  if(name==='model-result-copy-full'||name==='snapshot-copy-full'){copyAbort?.abort();const abort=new AbortController();copyAbort=abort;const snapshot=name==='snapshot-copy-full';state.copying=snapshot?'snapshot':'model-result';render();try{const text=await loadCompleteText(snapshot?state.snapshotController:state.modelResultsController,snapshot?'snapshot':'model',{signal:abort.signal});await navigator.clipboard.writeText(text);announce(ui('copied',state.language));}finally{if(copyAbort===abort){state.copying=null;render();}}return;}
+  if(name==='model-result-copy-full'||name==='snapshot-copy-full'){copyAbort?.abort();const abort=new AbortController();copyAbort=abort;const snapshot=name==='snapshot-copy-full';state.copying=snapshot?'snapshot':'model-result';render();try{const text=await loadCompleteText(snapshot?state.snapshotController:state.modelResultsController,snapshot?'snapshot':'model',{signal:abort.signal});abort.signal.throwIfAborted();await navigator.clipboard.writeText(text);announce(ui('copied',state.language)+' · '+[...text].length+' '+ui('characters',state.language));}finally{if(copyAbort===abort){state.copying=null;render();}}return;}
   if(name==='model-result-copy'){await navigator.clipboard.writeText(state.modelResultsController.text());announce(ui('copied',state.language));return;}
   if(name==='model-review'){const [mode,pane]=value.split(':');return openModelReview(mode,pane);}
   if(name==='model-review-close'){state.modelReview=null;render();return;}
@@ -452,8 +453,8 @@ root.addEventListener('submit',event=>{
   if(event.target.id==='model-review-form'){event.preventDefault();submitModelReview().catch(fail);return;}
   if(event.target.id==='snapshot-search-form'){event.preventDefault();state.snapshotController.list({q:state.snapshotQuery}).catch(fail);return;}
   if(event.target.id==='snapshot-metadata-form'){event.preventDefault();saveSnapshot().catch(fail);return;}
-  event.preventDefault();const task=event.target.id==='scope-form'?(async()=>{const scope=scopeFromInputs();Object.values(channels).forEach(channel=>channel.cancel());state.scope=scope;preferenceSaver?.save();state.discoveryController.baseline(null);state.discoveryController.facets(scope).catch(fail);state.graph=null;state.openTurns=[];state.conversationStatus='idle';state.conversationTarget=null;state.list=list();state.sessions=list();state.conversation=null;for(const controller of Object.values(state.analysisControllers))controller.clear();state.analysisBranch=null;if(Object.hasOwn(analysisOperations,state.view))await runAnalysis(state.view);else await loadList(state.view==='sessions'?'sessions':'list');})():event.target.id==='session-search-form'?(async()=>{state.sessionQuery=state.sessionSearch.trim();state.sessions.status='idle';await loadList('sessions');})():event.target.id==='line-form'?(async()=>{const page=await write('ui.lines.save',{upstream_url:state.upstreamDraft,origin_kind:'manual'});if(page){if(!state.lines.some(line=>line.line_id===page.data.line_id))state.lines.push(page.data);state.upstreamDraft='';await refreshRuntime();}})():null;
-  Promise.resolve(task).catch(fail);
+  event.preventDefault();const task=event.target.id==='scope-form'?(async()=>{const scope=scopeFromInputs();Object.values(channels).forEach(channel=>channel.cancel());state.scope=scope;preferenceSaver?.save();state.discoveryController.baseline(null);state.discoveryController.facets(scope).catch(fail);state.graph=null;state.openTurns=[];state.conversationStatus='idle';state.conversationTarget=null;state.list=list();state.sessions=list();state.conversation=null;for(const controller of Object.values(state.analysisControllers))controller.clear();state.analysisBranch=null;if(Object.hasOwn(analysisOperations,state.view))await runAnalysis(state.view);else await loadList(state.view==='sessions'?'sessions':'list');}):event.target.id==='session-search-form'?(async()=>{state.sessionQuery=state.sessionSearch.trim();state.sessions.status='idle';await loadList('sessions');}):event.target.id==='line-form'?(async()=>{const page=await write('ui.lines.save',{upstream_url:state.upstreamDraft,origin_kind:'manual'});if(page){if(!state.lines.some(line=>line.line_id===page.data.line_id))state.lines.push(page.data);state.upstreamDraft='';await refreshRuntime();}}):null;
+  Promise.resolve(['scope-form','session-search-form'].includes(event.target.id)?navigation.perform(task):task?.()).catch(fail);
 });
 document.addEventListener('keydown',event=>{
   if(workspaceKey(event,{state,root,history:navigation,action:(...args)=>action(...args).catch(fail),review:askReview,t:key=>ui(key,state.language)}))return;

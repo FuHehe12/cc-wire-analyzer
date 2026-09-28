@@ -1,5 +1,6 @@
 // feature_ids: APP-02, PRO-05, SEQ-03, SEQ-05, REC-09
 export const readingRows = {
+  empty_range:['此来源没有留存记录','No retained records in this source','このソースには保存済み記録がありません'],
   api_browser:['接口浏览与帮助','API browser and help','API 閲覧とヘルプ'],
   follow_new:['跟随新录制','Follow new recordings','新しい記録を追跡'],
   history_back:['后退','Back','戻る'],history_forward:['前进','Forward','進む'],keyboard_help:['Ctrl/Cmd+K：聚焦搜索；Alt+左/右：后退/前进；Ctrl/Cmd+Enter：提交当前表单；Esc：关闭最上层或返回临时定位；列表方向键：移动焦点，Enter：打开。','Ctrl/Cmd+K: focus search; Alt+Left/Right: back/forward; Ctrl/Cmd+Enter: submit current form; Esc: close the top layer or return from temporary location; list arrows: move focus, Enter: open.','Ctrl/Cmd+K：検索へ、Alt+左右：戻る・進む、Ctrl/Cmd+Enter：現在のフォームを送信、Esc：最上位の表示を閉じる・一時移動から戻る、一覧の方向キー：フォーカス移動、Enter：開く。'],

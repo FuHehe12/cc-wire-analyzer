@@ -119,6 +119,16 @@ test('known local error title wins while the server reason and request id remain
   const unsafe = new ApiError(errorEnvelope('revision_conflict', {kind: 'refresh_state', params: {url: 'https://attacker.test'}}), 409);
   assert.equal(errorPresentation(unsafe, {language: 'zh', errorCatalog: catalog.errors, actionCatalog: catalog.actions, fallback: '失败'}).recovery, null);
 });
+
+test('a default server translation is not repeated as a foreign-language reason', () => {
+  const catalog=guide(),value=errorEnvelope();
+  value.error.message=catalog.errors.find(item=>item.code===value.error.code).messages.zh;
+  const error=new ApiError(value,409);
+  for(const language of ['en','ja','zh']){
+    const view=errorPresentation(error,{language,errorCatalog:catalog.errors,actionCatalog:catalog.actions,fallback:'Failed'});
+    assert.equal(view.reason,null);
+  }
+});
 test('expired delete preview blocks and approved targets cannot be replaced by later scope', () => {
   const registry = createContracts(guide([operation('ui.storage.delete', 'POST', '/api/ui/storage/delete', {audience: 'ui', input_schema: object({preview_token: {type: 'string'}})})]));
   const preview = {preview_token: 'approved-source-and-dates', expires_at: '2026-09-27T00:01:00Z'};

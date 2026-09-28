@@ -28,7 +28,8 @@ function safeParameter(key, value) {
 export function errorPresentation(error, {language, errorCatalog, actionCatalog, fallback}) {
   if (!(error instanceof ApiError)) return {title: fallback, reason: null, code: error.code || 'client_error', requestId: null, recovery: null};
   const {error: body, request_id: requestId} = error.envelope;
-  const local = errorCatalog.find(item => item.code === body.code)?.messages?.[language];
+  const translations = errorCatalog.find(item => item.code === body.code)?.messages || {};
+  const local = translations[language];
   const title = local || body.message || fallback;
   const action = body.action;
   const definition = actionCatalog.find(item => item.kind === action?.kind);
@@ -37,5 +38,5 @@ export function errorPresentation(error, {language, errorCatalog, actionCatalog,
     const parameters = Object.entries(action.params);
     if (parameters.every(([key, value]) => definition.params.includes(key) && safeParameter(key, value))) recovery = freezeJson({kind: action.kind, params: action.params, label: definition.labels?.[language] || action.kind});
   }
-  return {title, reason: local && body.message && body.message !== local ? body.message : null, code: body.code, requestId, details: body.details, recovery};
+  return {title, reason: local && body.message && !Object.values(translations).includes(body.message) ? body.message : null, code: body.code, requestId, details: body.details, recovery};
 }

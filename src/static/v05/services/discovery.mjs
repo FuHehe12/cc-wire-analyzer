@@ -3,6 +3,28 @@ import {createAnalysisController,analysisItems} from './analysis.mjs';
 import {createReadChannel,continuation,mergeFacetPages,updateVocabulary} from './query.mjs';
 import {freezeJson} from '../core/json.mjs';
 import {ContractError} from './schema.mjs';
+import {readPrepared} from './prepared-query.mjs';
+
+export async function readRetainedRange({source,...options}) {
+  let request={params:{source:'all',limit:100,max_bytes:262144}},snapshot=null,since=Infinity,last=-Infinity;
+  const seen=new Set();
+  while(true){
+    const page=await readPrepared({...options,operation:'sources.list',options:request});
+    if(!page.coverage.complete||(snapshot&&snapshot!==page.snapshot_id))throw new ContractError('Retained source bounds are incomplete or changed');
+    snapshot=page.snapshot_id;
+    for(const row of page.data.items){
+      if(source!=='all'&&(source==='local'?!row.local:row.source_id!==source))continue;
+      if(row.first_seen===null&&row.last_seen===null)continue;
+      const range=recordedDayRange(row);if(!range)throw new ContractError('Retained source bounds are invalid');
+      since=Math.min(since,Date.parse(range.since));last=Math.max(last,Date.parse(range.until));
+    }
+    if(!page.next.page)break;
+    if(seen.has(page.next.page))throw new ContractError('Retained source pagination did not advance');
+    seen.add(page.next.page);request=continuation(options.contracts,'sources.list',page.next.page,options.origin);
+  }
+  if(!Number.isFinite(since)||!Number.isFinite(last))throw Object.assign(new Error('No retained records'),{code:'empty_range'});
+  return {source,since:new Date(since).toISOString(),until:new Date(last).toISOString()};
+}
 export function createDiscoveryController({api,contracts,origin,watchJob,authorized=false,onChange=()=>{},onError=()=>{}}){
   let state=freezeJson({sources:null,dates:null,facets:null,vocabulary:null,counts:null}),baseline=null,disposed=false;const channels={counts:createReadChannel(),vocabulary:createReadChannel()};
   const publish=patch=>{if(!disposed){state=freezeJson({...state,...patch});onChange(state);}};
