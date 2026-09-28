@@ -37,7 +37,8 @@ def test_client_reads_and_local_history_restore_do_not_expose_credentials(server
     isolated_env.assert_untouched()
 
 
-def test_force_kill_interrupts_connection_then_restart_restores_owned_config(server, serve_factory, fake_upstream, isolated_env):
+@pytest.mark.parametrize("occupied_previous_port", [False, True], ids=["same-port", "port-reassigned"])
+def test_force_kill_interrupts_connection_then_restart_restores_owned_config(server, serve_factory, fake_upstream, isolated_env, occupied_previous_port):
     path = Path(isolated_env.env["CCWA_V05_CLAUDE_SETTINGS"])
     original = path.read_bytes()
     token = server.exchange()["ui_token"]
@@ -58,14 +59,28 @@ def test_force_kill_interrupts_connection_then_restart_restores_owned_config(ser
         with pytest.raises(httpx.HTTPError):
             pending.result(timeout=6)
     assert json.loads(path.read_bytes())["env"]["ANTHROPIC_BASE_URL"] == selected["proxy_url"]
+    if occupied_previous_port:
+        from support.environment import IsolatedEnvironment
+        other_environment = IsolatedEnvironment.create(isolated_env.root/"other-instance")
+        other = serve_factory(isolated=other_environment, port=server.ready["port"])
+        assert other.ready["port"] == server.ready["port"]
     restarted = serve_factory(port=server.ready["port"])
     assert path.read_bytes() == original
     assert runtime(restarted)["previous_exit"]["reason"] == "unclean"
     assert runtime(restarted)["recording_sessions"] == []
     page = eventually(restarted, "/api/steps?limit=5", lambda value: bool(value["data"]["items"]))
     assert page["data"]["items"][0]["capture_state"] == "partial"
+    fresh_token = restarted.exchange()["ui_token"]
+    active = restarted.request("GET", "/api/ui/lines", headers={"X-CCWA-UI-Token": fresh_token}).json()["data"]["items"]
+    restored = next(item for item in active if item["line_id"] == selected["line_id"])
+    if occupied_previous_port:
+        assert restarted.ready["port"] != server.ready["port"]
+        assert restored["proxy_url"] != selected["proxy_url"]
     with httpx.Client(trust_env=False, timeout=5) as client:
-        reply = client.post(selected["proxy_url"]+"/v1/messages", json={"messages": []})
+        if occupied_previous_port:
+            # The previous port now belongs to another verified, isolated service.
+            assert client.post(selected["proxy_url"]+"/v1/messages", json={"messages": []}).status_code == 404
+        reply = client.post(restored["proxy_url"]+"/v1/messages", json={"messages": []})
         assert reply.status_code == 200
 
 
