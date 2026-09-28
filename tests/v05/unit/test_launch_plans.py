@@ -292,3 +292,14 @@ def test_dsh_dependency_change_and_windows_environment_limit_are_not_silent(fact
     with error_code("input_too_large"):
         run(planner.prepare(spec))
     assert not routes.lines
+
+
+def test_launch_files_have_durable_ownership_before_dispatch(factory):
+    events = []
+    make, _, _, _, _ = factory
+    planner, spec = make("dsh", artifact_event=lambda plan, event: events.append(event))
+    preview = run(planner.prepare(spec))
+    run(planner.start(preview["plan_id"], "ui-owner"))
+    assert events == ["prepared", "dispatching", "started"]
+    run(planner.poll(preview["plan_id"]))
+    assert events[-1] == "removed"

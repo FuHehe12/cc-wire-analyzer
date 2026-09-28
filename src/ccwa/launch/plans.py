@@ -159,7 +159,7 @@ class LaunchPlanner:
     """
     def __init__(self, root, listen_port, *, inspect_client, check_target, register_line,
                  retire_line, private_write, spawn, poll_process, begin_capture=None,
-                 end_capture=None, verified=VERIFIED, monotonic=time.monotonic, clock=time.time):
+                 end_capture=None, artifact_event=None, verified=VERIFIED, monotonic=time.monotonic, clock=time.time):
         self.root, self.listen_port = Path(root).resolve(), listen_port
         if type(listen_port) is not int or not 1 <= listen_port <= 65535:
             raise ValueError("Invalid bound service port")
@@ -168,6 +168,7 @@ class LaunchPlanner:
         self.spawn, self.poll_process = spawn, poll_process
         self.begin_capture, self.end_capture = begin_capture, end_capture
         self.verified, self.monotonic, self.clock = frozenset(verified), monotonic, clock
+        self.artifact_event = artifact_event
         self.plans = {}
         self._lock = asyncio.Lock()
 
@@ -254,17 +255,23 @@ class LaunchPlanner:
                 if plan.directory.resolve().parent != self.root:
                     raise AppError("client_config_invalid")
                 plan.directory.mkdir(parents=True, exist_ok=False, mode=0o700)
+                if self.artifact_event:
+                    await call(self.artifact_event, plan, "prepared")
                 for name, content in plan.files.items():
                     await call(self.private_write, plan.directory / name, content)
             if plan.spec["capture"]:
                 plan.capture_token = await call(self.begin_capture, registered, control)
             environment = dict(plan.inspected.environment) | dict(plan.env_overlay)
+            if self.artifact_event and plan.files:
+                await call(self.artifact_event, plan, "dispatching")
             spawn_attempted = True
             options = {"terminal_dir": plan.directory} if plan.inspected.platform == "darwin" else {}
             handle = await call(self.spawn, list(plan.argv), cwd=plan.inspected.cwd, env=environment, shell=False, **options)
             if not isinstance(handle, ProcessHandle) or type(handle.pid) is not int or handle.pid <= 0 or not handle.process_started_at:
                 raise AppError("outcome_unknown")
             plan.handle = handle
+            if self.artifact_event and plan.files:
+                await call(self.artifact_event, plan, "started")
             plan.state = "running_unobserved"
             plan.traffic_deadline = self.monotonic()+120
             return plan.record()
@@ -338,6 +345,8 @@ class LaunchPlanner:
                 errors.append(error)
         if not errors:
             self._remove_files(plan)
+            if self.artifact_event and plan.files:
+                await call(self.artifact_event, plan, "removed")
         else:
             raise AppError("storage_unavailable", details={"reason": "launch_cleanup_incomplete", "failed_items": len(errors)})
 

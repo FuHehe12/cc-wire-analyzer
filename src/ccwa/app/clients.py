@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ccwa.app.client_discovery import ClientDiscovery
 from ccwa.app.client_inputs import ClientInputs
+from ccwa.app.launch_artifacts import LaunchArtifacts
 from ccwa.app.client_process import spawn, poll
 from ccwa.app.directories import Directories
 from ccwa.app.files import write_bytes
@@ -28,6 +29,8 @@ class Clients:
         self.inputs = ClientInputs(self.config, self.discovery, self.directories)
         self.history = UpstreamHistory(capture.guard, self.config.home / "upstream-history",
             write=lambda path, data: write_bytes(path, data, capture.sid), clock=utc_now) if capture.guard else None
+        self.artifacts = LaunchArtifacts(self.config.home / "launches", capture.sid)
+        self.last_reap = 0
         self.planner = LaunchPlanner(self.config.home / "launches", self.runtime.port,
             inspect_client=lambda spec: asyncio.to_thread(self.inputs.inspect, spec),
             check_target=capture.check_line,
@@ -35,7 +38,8 @@ class Clients:
             private_write=lambda path, data: asyncio.to_thread(write_bytes, path, data, capture.sid),
             spawn=lambda *args, **kwargs: asyncio.to_thread(spawner, *args, **kwargs),
             poll_process=lambda handle: asyncio.to_thread(poller, handle),
-            begin_capture=self.begin, end_capture=self.end)
+            begin_capture=self.begin, end_capture=self.end,
+            artifact_event=lambda plan, event: asyncio.to_thread(self.artifacts.event, plan, event))
         self.restoring = False
         self.last_error = None
         self.start_revisions = {}
@@ -115,6 +119,13 @@ class Clients:
                 "capability": "supported", "coverage": {"configuration": False, "live_client": False, "network_probe": False}}
 
     async def maintain(self):
+        if time.monotonic() - self.last_reap >= 60:
+            self.last_reap = time.monotonic()
+            remaining = await asyncio.to_thread(self.artifacts.reap)
+            if remaining:
+                self.last_error = "launch_cleanup_unresolved"
+            elif self.last_error == "launch_cleanup_unresolved":
+                self.last_error = None
         if self.history and not self.restoring and not self.capture.guard_lock.locked():
             try:
                 async with self.capture.guard_lock:
