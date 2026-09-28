@@ -20,10 +20,14 @@ def refs(value):
 def status(record, normalized):
     if not record.get("transport_end"):
         return "pending"
+    if record["transport_end"] == "cancelled":
+        return "cancelled"
     if record["transport_end"] != "normal":
         return "network_error"
     if (record.get("status_code") or 0) >= 400 or (normalized and normalized["response"]["errors"]):
         return "upstream_error"
+    if normalized and "protocol_terminal_missing" in normalized["coverage"].get("reasons", ()):
+        return "interrupted"
     return "ok" if normalized and normalized["coverage"]["state"] == "complete" else "unknown"
 
 

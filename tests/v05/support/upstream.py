@@ -61,6 +61,8 @@ class FakeUpstream:
                     status, frames = 429, [encoded({"error": {"message": "synthetic throttling"}})]
                 elif mode == "stream-error":
                     frames = [frames[0], stream_error(protocol)]
+                elif mode == "no-terminal" and stream:
+                    frames = frames[:-1]
                 if self.headers.get("X-Fixture-Encoding") == "gzip":
                     frames = [gzip.compress(b"".join(frames), mtime=0)]
                     encoding = "gzip"

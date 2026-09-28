@@ -13,7 +13,7 @@ from ccwa.core.ids import DayRef, parse_uuid
 
 REQUEST_KINDS = ("main", "subagent", "title", "compact", "security", "count_tokens",
                  "quota_probe", "hook_eval", "notify_eval", "self_prompt", "other")
-STATUS_VALUES = ("ok", "upstream_error", "network_error", "pending", "unknown")
+STATUS_VALUES = ("ok", "upstream_error", "network_error", "cancelled", "interrupted", "pending", "unknown")
 REPEATED_FIELDS = frozenset({"client", "protocol", "provider", "model", "kind", "status"})
 SCOPE_FIELDS = REPEATED_FIELDS | frozenset({"source", "since", "until", "session",
                                           "exclude_session", "client_session_id", "tool", "star"})

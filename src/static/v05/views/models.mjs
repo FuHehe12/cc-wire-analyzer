@@ -10,7 +10,7 @@ export function operationAvailability(contracts, operationId, {uiSession = false
 }
 export function requestRow(step, language = 'zh') {
   const changes = step.changes.parameters;
-  const statusKey = ['pending', 'ok', 'upstream_error', 'network_error'].includes(step.status) ? step.status : 'unknown';
+  const statusKey = ['pending', 'ok', 'upstream_error', 'network_error', 'cancelled', 'interrupted'].includes(step.status) ? step.status : 'unknown';
   return freezeJson({ref: objectRef({source_id: step.source_id, type: 'step', id: step.step_id}),
     ingestSeq: step.ingest_seq, startedAt: step.started_at, client: step.client, model: step.model,
     status: {key: step.status, label: t(statusKey, language)}, captureState: step.capture_state, parseState: step.parse_state,
