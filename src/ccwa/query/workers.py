@@ -95,7 +95,7 @@ class ReplayWorkers:
                             and info["versions"].get("timeline") in (None, RULE_VERSION)):
                         self.completed[key] = next(v["commit_seq"] for v in root["raw_watermarks"]
                             if (v["source_id"], v["day"]) == key)
-        pending = [item for item in watermarks if self.completed.get((item["source_id"], item["day"])) != item["commit_seq"]]
+        pending = await asyncio.to_thread(self.changed_days, watermarks)
         self.health["pending_days"] = len(pending)
         staged, failed = [], False
         try:
@@ -134,6 +134,20 @@ class ReplayWorkers:
             except AppError as error:
                 if error.code not in {"busy", "day_busy"}:
                     raise
+
+    def changed_days(self, watermarks):
+        # Closing a recorder appends a normal run-end fact. It changes no
+        # exchange, so keep the existing valid root instead of rebuilding the
+        # entire tool conversation at every restart. Recovery/headers/body and
+        # every other fact remain inputs that require replay.
+        with FactReadSession(self.raw) as facts:
+            for item in watermarks:
+                key = item["source_id"], item["day"]
+                previous = self.completed.get(key)
+                if previous is not None and previous < item["commit_seq"]:
+                    if not facts.exchange_changes(DayRef(*key), previous, item["commit_seq"]):
+                        self.completed[key] = item["commit_seq"]
+        return [item for item in watermarks if self.completed.get((item["source_id"], item["day"])) != item["commit_seq"]]
 
     def publish_available(self, staged):
         """Publish protocol without heating cold history; never claim full timeline."""

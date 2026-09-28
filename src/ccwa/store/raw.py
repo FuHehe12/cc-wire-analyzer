@@ -280,6 +280,15 @@ class RawDay:
             self.commit([("interrupt", CaptureHandle(ExchangeKey(source_id, row[0]), ""), {}) for row in ids])
         return len(ids)
 
+    def exchange_changes(self, after, through):
+        """Normal run-end facts do not change any exchange projection."""
+        for table in FACT_TABLES:
+            extra = " AND kind!='normal_end'" if table == "capture_run_events" else ""
+            if self.connection.execute(f"SELECT 1 FROM {table} WHERE commit_seq>? AND commit_seq<=?{extra} LIMIT 1",
+                                       (after, through)).fetchone():
+                return True
+        return False
+
     def end_run(self):
         if not self.run_id or self.connection.execute("SELECT 1 FROM capture_run_events WHERE run_id=? AND kind='normal_end'", (self.run_id,)).fetchone():
             return
