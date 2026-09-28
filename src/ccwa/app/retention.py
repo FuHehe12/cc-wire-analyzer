@@ -17,7 +17,7 @@ class RetentionPolicy:
         self.repository = Retention(management.bundles)
         # Day retention follows the capture timezone, not the desktop's zone.
         # Around local midnight these dates can differ by a full calendar day.
-        zone = ZoneInfo(management.raw.capture_timezone)
+        zone = None if management.raw.capture_timezone == "local" else ZoneInfo(management.raw.capture_timezone)
         self.today, self.monotonic = today or (lambda: datetime.now(zone).date()), monotonic
         self.next_check, self.last_job, self.last_error = 0, None, None
 

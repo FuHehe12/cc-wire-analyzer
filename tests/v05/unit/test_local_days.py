@@ -37,3 +37,11 @@ def test_usage_uses_the_same_local_calendar_for_retention(tmp_path, monkeypatch)
         usage.queue.join()
         assert usage.view()['recent'][0]['day'] == '2026-09-28'
     finally:usage.close();artifacts.close()
+
+
+def test_retention_policy_accepts_production_local_capture_zone():
+    from types import SimpleNamespace
+    from ccwa.app.retention import RetentionPolicy
+    raw = SimpleNamespace(capture_timezone='local', catalog=None)
+    policy = RetentionPolicy(None, SimpleNamespace(raw=raw, bundles=SimpleNamespace(store=raw)))
+    assert policy.today() == datetime.now().date()
