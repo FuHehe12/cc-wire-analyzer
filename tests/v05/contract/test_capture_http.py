@@ -166,3 +166,20 @@ def test_storage_failure_keeps_forwarding_and_reports_health(server, fake_upstre
         time.sleep(.02)
     assert health["recording"] == "degraded"
     assert health["capture"]["failed_count"] >= 1
+
+
+
+def test_ipv6_self_targets_reject_and_real_ipv6_gateway_forwards(server):
+    from support.upstream import FakeUpstream
+    token=server.exchange()["ui_token"]
+    for host in ("::1","::ffff:127.0.0.1","::ffff:0.0.0.0"):
+        response=command(server,"/api/ui/lines",{"upstream_url":f"http://[{host}]:{server.ready['port']}"},token)
+        assert response.json()["error"]["code"] == "self_target"
+    with FakeUpstream(host="::1") as upstream:
+        selected=line(server,upstream.url,token)
+        assert selected["provider_hint"] == "ipv6"
+        assert start(server,[selected["line_id"]],token).status_code == 200
+        with httpx.Client(trust_env=False,timeout=5) as client:
+            result=client.post(selected["proxy_url"]+"/v1/messages",json={"model":"synthetic","messages":[]})
+        assert result.status_code == 200
+        assert upstream.received.get(timeout=2)["target"] == "/v1/messages"

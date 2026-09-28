@@ -83,7 +83,7 @@ def parse_line(spec: dict, *, line_id: str | None = None) -> Line:
             raise ValueError
     except ValueError:
         raise bad_parameter("upstream_url", "invalid_http_target") from None
-    hint = spec.get("provider_hint") or url.hostname
+    hint = spec.get("provider_hint") or ("ipv6" if ":" in url.hostname else url.hostname)
     if re.fullmatch(r"[A-Za-z0-9._-]{1,128}", hint) is None:
         raise bad_parameter("provider_hint", "invalid_path_component")
     origin = spec.get("origin_kind", "manual")

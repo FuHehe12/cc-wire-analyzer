@@ -93,3 +93,31 @@ def test_release_refuses_active_request_or_recording():
     routes.capture([line.line_id], "owner", "session")
     with pytest.raises(AppError):
         routes.retire(line.line_id)
+
+
+@pytest.mark.parametrize("host", ["::1", "::ffff:127.0.0.1", "::ffff:0.0.0.0"])
+def test_ipv6_and_mapped_ipv4_reject_own_listener_but_allow_other_gateway(host):
+    own = parse_line({"upstream_url":f"http://[{host}]:5143", "provider_hint":"ipv6"})
+    with pytest.raises(AppError) as caught:
+        asyncio.run(check_target(own, [("127.0.0.1",5143)]))
+    assert caught.value.code == "self_target"
+    assert asyncio.run(check_target(own, [("127.0.0.1",5144)])) == ("loopback_upstream",)
+
+
+def test_dns_mapped_loopback_is_rejected_before_forwarding():
+    async def scenario():
+        from unittest.mock import patch
+        loop = asyncio.get_running_loop()
+        async def resolve(*args,**kwargs):
+            return [(0,0,0,"",("::ffff:127.0.0.1",5143,0,0))]
+        with patch.object(loop,"getaddrinfo",resolve):
+            with pytest.raises(AppError) as caught:
+                await check_target(parse_line({"upstream_url":"http://synthetic.invalid:5143"}),[("127.0.0.1",5143)])
+            assert caught.value.code == "self_target"
+    asyncio.run(scenario())
+
+
+def test_ipv6_manual_line_without_optional_provider_hint_uses_safe_route_component():
+    line = parse_line({"upstream_url":"http://[::1]:8123/v1"})
+    assert line.host == "::1" and line.provider_hint == "ipv6"
+    assert line.target(line.prefix+"/v1/messages") == ("http://[::1]:8123",b"/v1/messages")

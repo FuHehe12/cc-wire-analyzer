@@ -14,7 +14,9 @@ from .protocol_samples import PATHS, complete_body, encoded, stream_error, strea
 
 
 class FakeUpstream:
-    def __init__(self):
+    def __init__(self, host="127.0.0.1"):
+        assert host in {"127.0.0.1", "::1"}
+        self.host = host
         self.received = queue.Queue()
         self.headers_sent = threading.Event()
         self.upload_first = threading.Event()
@@ -107,14 +109,23 @@ class FakeUpstream:
                 finally:
                     self.close_connection = True
 
-        sock = reserve_port()
+        if self.host == "::1":
+            sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+            try:
+                sock.bind((self.host, 0))
+                sock.listen()
+            except BaseException:
+                sock.close()
+                raise
+        else:
+            sock = reserve_port()
         self.server = ThreadingHTTPServer(sock.getsockname(), Handler, bind_and_activate=False)
         self.server.socket.close()
         self.server.socket = sock
         self.server.server_address = sock.getsockname()
         self.server.server_activate()
         self.port = sock.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.url = f"http://[{self.host}]:{self.port}" if ":" in self.host else f"http://{self.host}:{self.port}"
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         self.thread.start()
         return self
