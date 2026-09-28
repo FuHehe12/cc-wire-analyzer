@@ -76,15 +76,30 @@ class FactReadSession:
             raise AppError("bad_parameter", details={"field": "limit"})
         watermarks = {(item["source_id"], item["day"]): item["commit_seq"] for item in context["commit_seq"]}
         result = []
-        for item in self.raw.catalog.list_locations(limit=limit, before_ingest_seq=before_ingest_seq,
+        while len(result) < limit:
+            candidates = self.raw.catalog.list_locations(limit=max(100, limit-len(result)), before_ingest_seq=before_ingest_seq,
                 catalog_revision=context["catalog_revision"], resolved_days=context["resolved_days"],
                 client_session_id=context.get("member_predicate", {}).get("client_session_id"),
-                membership_revision=context.get("membership_catalog_revision")):
-            location = (item["source_id"], item["day"])
-            if location not in watermarks:
-                raise AppError("bad_parameter", details={"reason": "missing_snapshot_watermark"})
-            result.append(self._record(ExchangeKey(item["source_id"], item["exchange_id"]),
-                DayRef(*location), item["ingest_seq"], watermarks[location]))
+                membership_revision=context.get("membership_catalog_revision"))
+            if not candidates:
+                break
+            for item in candidates:
+                location = (item["source_id"], item["day"])
+                if location not in watermarks:
+                    raise AppError("bad_parameter", details={"reason": "missing_snapshot_watermark"})
+                try:
+                    row = self._record(ExchangeKey(item["source_id"], item["exchange_id"]),
+                        DayRef(*location), item["ingest_seq"], watermarks[location])
+                except AppError as error:
+                    if error.code != "not_found" or error.details.get("reason") != "after_watermark":
+                        raise
+                    # A later catalog observation can include commits newer than
+                    # the frozen raw vector. Skip only proven future records.
+                    continue
+                result.append(row)
+                if len(result) == limit:
+                    return result
+            before_ingest_seq = candidates[-1]["ingest_seq"]
         return result
 
     def iter_wire(self, step_id, direction, as_of_commit_seq=None):

@@ -325,6 +325,9 @@ class CaptureStore:
                     self._recovery.remember([(kind, handle, data, 0)], handle.abandoned)
                     continue
                 if kind == "begin":
+                    # reserve publishes a ready day; its empty fact database
+                    # must already exist for readers racing the first commit.
+                    self._open_day(day)
                     data["ingest_seq"] = self.catalog.reserve(handle.key, day)
                     self._fault("after_reserve", handle)
                 usable.append((kind, handle, data))
@@ -457,17 +460,9 @@ class CaptureStore:
         return self.catalog.days()
 
     def list_records_at(self, context, *, limit=100, before_ingest_seq=None):
-        if type(limit) is not int or not 1 <= limit <= 1000:
-            raise AppError("bad_parameter", details={"field": "limit"})
-        watermarks = {(item["source_id"], item["day"]): item["commit_seq"] for item in context["commit_seq"]}
-        records = []
-        for item in self.catalog.list_locations(limit=limit, before_ingest_seq=before_ingest_seq,
-                                                catalog_revision=context["catalog_revision"], resolved_days=context["resolved_days"]):
-            key = (item["source_id"], item["day"])
-            if key not in watermarks:
-                raise AppError("bad_parameter", details={"reason": "missing_snapshot_watermark"})
-            records.append(self.get_exchange(ExchangeKey(item["source_id"], item["exchange_id"]), as_of_commit_seq=watermarks[key]))
-        return records
+        from ccwa.store.read_session import FactReadSession
+        with FactReadSession(self) as facts:
+            return facts.list_records_at(context, limit=limit, before_ingest_seq=before_ingest_seq)
 
     def project_at(self, step_id, context):
         key = decode_step_id(step_id) if isinstance(step_id, str) else step_id

@@ -187,6 +187,9 @@ class RawDay:
         seq = self.watermark if as_of_commit_seq is None else as_of_commit_seq
         row = self.connection.execute("SELECT * FROM exchanges WHERE exchange_id=? AND commit_seq<=?", (str(exchange_id), seq)).fetchone()
         if row is None:
+            later = self.connection.execute("SELECT commit_seq FROM exchanges WHERE exchange_id=?", (str(exchange_id),)).fetchone()
+            if later and later[0] > seq:
+                raise AppError("not_found", details={"reason":"after_watermark"})
             raise AppError("not_found")
         record = dict(row)
         events = [dict(event) | {"payload": json.loads(event["payload_json"])} for event in self.connection.execute(
