@@ -44,3 +44,15 @@ test('runtime errors remain visible while forwarding is active and instances do 
     const html=renderRuntime({runtime,system:{data:{home:'<unsafe>',logs:'log',discovery_home:'discovery',platform:'test',python_version:'3',sqlite_version:'3',instances:[{instance_id:'other',status:'unchecked',port:5001,version:null}],truncated:true}}},t);assert.ok(html.includes(t('system_unchecked')));assert.ok(html.includes(t('system_truncated')));assert.ok(!html.includes('<unsafe>'));
   }
 });
+
+test('current recording alerts clear after recovery while restore and client failures remain visible',()=>{
+  for(const language of ['zh','en','ja']){
+    const t=key=>ui(key,language);
+    const healthy={health:{recording:'healthy',capture:{failed_count:3,dropped_count:1,last_error:null}}};
+    assert.equal(recordingWarning(healthy,t),'');
+    const restore=recordingWarning({health:{...healthy.health,restore:{status:'external_change'}}},t);
+    assert.ok(restore.length>0&&!restore.includes('external_change'));
+    const client=recordingWarning({health:{...healthy.health,clients:{last_error:'client_config_invalid'}}},t);
+    assert.ok(client.length>0&&!client.includes('client_config_invalid'));
+  }
+});

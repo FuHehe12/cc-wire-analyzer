@@ -72,6 +72,7 @@ def runtime_schema() -> dict:
                                                  "clients": {"type": "object"},
                                                  "retention": {"type": "object"},
                                                  "restore": {"type": ["object", "null"]},
+                                                 "upstreams": {"type":"array", "items":{"type":"object"}},
                                                  "runtime": {"type": "object", "additionalProperties": False,
                                                              "required": ["python_version", "sqlite_version"],
                                                              "properties": {"python_version": text, "sqlite_version": text}}}},

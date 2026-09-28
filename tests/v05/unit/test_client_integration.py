@@ -79,7 +79,7 @@ def test_health_never_claims_credentials_verified_or_leaks_them():
     assert "private" not in json.dumps(report)
     local = claude_health({"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:6000"}}, {},
         [("localhost", 5150)], revision="test", checked_at="now")
-    assert local["findings"][0]["code"] == "local_gateway_unprobed"
+    assert local["findings"][0]["code"] == "loopback_upstream"
     assert not any(row["severity"] == "error" for row in local["findings"])
 
 
@@ -127,6 +127,10 @@ def test_registered_launch_observation_and_exit_only_stop_its_own_recording(setu
         async def save():
             return None
         capture._save_lines = save
+        async def check_line(line):
+            from ccwa.proxy.guards import check_target
+            return await check_target(line,capture.listeners())
+        capture.check_line = check_line
         spawned = []
         def spawn(argv, **kwargs):
             spawned.append((argv, kwargs))

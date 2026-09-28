@@ -2,6 +2,7 @@
 """Assemble registered client discovery, file health, plans and safe restore."""
 import asyncio
 import os
+import time
 from pathlib import Path
 
 from ccwa.app.client_discovery import ClientDiscovery
@@ -15,7 +16,6 @@ from ccwa.launch.config_patch import document
 from ccwa.launch.health import claude_health
 from ccwa.launch.plans import LaunchPlanner
 from ccwa.launch.upstream_history import UpstreamHistory, revision
-from ccwa.proxy.guards import check_target
 
 
 class Clients:
@@ -30,7 +30,7 @@ class Clients:
             write=lambda path, data: write_bytes(path, data, capture.sid), clock=utc_now) if capture.guard else None
         self.planner = LaunchPlanner(self.config.home / "launches", self.runtime.port,
             inspect_client=lambda spec: asyncio.to_thread(self.inputs.inspect, spec),
-            check_target=lambda line: check_target(line, capture.listeners()),
+            check_target=capture.check_line,
             register_line=self.register, retire_line=self.retire,
             private_write=lambda path, data: asyncio.to_thread(write_bytes, path, data, capture.sid),
             spawn=lambda *args, **kwargs: asyncio.to_thread(spawner, *args, **kwargs),
@@ -96,11 +96,22 @@ class Clients:
                 "coverage": {"configuration": False, "live_client": False, "network_probe": False}}
         try:
             raw = self.capture.guard._read()
-            return claude_health(document(raw)[1], self.environ, self.capture.listeners(), revision=revision(raw), checked_at=utc_now())
+            config = document(raw)[1]
+            lease = self.capture.guard.lease
+            if lease and isinstance(config.get("env"), dict) and config["env"].get("ANTHROPIC_BASE_URL") == lease["patched_value"]:
+                config = config | {"env":dict(config.get("env", {}))}
+                if lease["original_present"]:
+                    config["env"]["ANTHROPIC_BASE_URL"] = lease["original_value"]
+                else:
+                    config["env"].pop("ANTHROPIC_BASE_URL", None)
+            from ccwa.app.client_health import local_listener, oauth_summary
+            return claude_health(config, self.environ, self.capture.listeners(), revision=revision(raw), checked_at=utc_now(),
+                local_port_open=local_listener(config, self.environ),
+                oauth=oauth_summary(self.capture.guard.path.with_name(".credentials.json")), now_ms=time.time()*1000)
         except AppError as error:
             return {"client": client, "observed_config_revision": None, "checked_at": utc_now(),
                 "scope": "configuration_file", "findings": [{"code": error.code, "severity": "error", "message_key": error.code,
-                    "evidence_safe": {}, "remediation_action": None, "requires_restart": True}],
+                    "evidence_safe": {}, "remediation_action": {"kind":"inspect_config", "params":{}}, "requires_restart": True}],
                 "capability": "supported", "coverage": {"configuration": False, "live_client": False, "network_probe": False}}
 
     async def maintain(self):
@@ -134,7 +145,7 @@ class Clients:
                 if report["capability"] != "supported" or any(item["severity"] == "error" for item in report["findings"]):
                     raise AppError("client_config_invalid")
             for line_id in settings["line_ids"]:
-                await check_target(self.capture.routes.resolve(line_id), self.capture.listeners())
+                await self.capture.check_line(self.capture.routes.resolve(line_id))
             await self.capture.execute("recording.start", {"_body": {"mode": settings["default_mode"],
                 "line_ids": settings["line_ids"], "expected_runtime_revision": self.runtime.revision}, "_context": {"owner": owner}})
             self.last_error = None

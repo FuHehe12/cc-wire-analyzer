@@ -22,6 +22,7 @@ class Capture:
         self.artifacts = None
         self.forwarder = None
         self.line_specs = {}
+        self.line_warnings = {}
         self.known_listeners = ()
         self.guard = None
         self.pending_detach = set()
@@ -219,7 +220,30 @@ class Capture:
                            "clients": {"last_error": self.clients.last_error if self.clients else None},
                            "retention": {"last_error": self.retention.last_error if self.retention else None,
                                          "last_job": self.retention.last_job if self.retention else None},
-                           "restore": self.guard.last_result if self.guard else None}}
+                           "restore": self.guard.last_result if self.guard else None,
+                           "upstreams": self.upstream_warnings()}}
+
+    def upstream_warnings(self):
+        values = []
+        for line in self.routes.lines.values():
+            if line.state != "active":
+                continue
+            warnings = self.line_warnings.get(line.line_id)
+            if warnings is None:
+                try:
+                    warnings = inspect_target(line, self.listeners())
+                except AppError as error:
+                    warnings = (error.code,)
+            if warnings:
+                values.append({"line_id":line.line_id, "warnings":list(warnings)})
+        if self.guard and self.guard.lease and self.guard.lease.get("warnings"):
+            values.append({"line_id":None, "warnings":self.guard.lease["warnings"]})
+        return values
+
+    async def check_line(self, line):
+        warnings = await check_target(line, self.listeners())
+        self.line_warnings[line.line_id] = warnings
+        return warnings
 
     def detach(self, owner):
         self.auto_owners.discard(owner)
@@ -297,7 +321,7 @@ class Capture:
         owner = context["owner"]
         if operation == "ui.lines.save":
             line = parse_line(body)
-            await check_target(line, self.listeners())
+            await self.check_line(line)
             self.routes.register(line)
             self.line_specs[line.line_id] = body
             try:

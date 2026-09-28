@@ -72,10 +72,11 @@ class Takeover:
                 raw = self._read()
                 original = field_value(raw)
                 self._old_owner(original)
+                warnings = []
                 if original is not MISSING:
                     if not isinstance(original, str):
                         raise AppError("client_config_invalid")
-                    self.target_check(original)
+                    warnings = list(self.target_check(original) or ())
                 patched_bytes = patch_field(raw, FIELD, original, patched)
                 lease_id = str(uuid4())
                 self.lease = {"lease_id": lease_id, "control_session_id": owner,
@@ -83,7 +84,7 @@ class Takeover:
                     "config_identity": identity, "original_present": original is not MISSING,
                     "original_value": None if original is MISSING else original,
                     "env_present": "env" in document(raw)[1], "patched_value": patched,
-                    "backup_id": lease_id, "state": "prepared"}
+                    "backup_id": lease_id, "state": "prepared", "warnings":warnings}
                 self.root.mkdir(parents=True, exist_ok=True)
                 self.write(self.root / f"backup-{lease_id}.json", raw)
                 self._persist()
@@ -98,6 +99,7 @@ class Takeover:
                     raise AppError("config_changed")
                 self.lease["state"] = "active"
                 self._persist()
+                self.last_result = None
                 # Only owned backups are retained; never enumerate/delete client data.
                 backups = sorted(self.root.glob("backup-*.json"), key=lambda item: item.stat().st_mtime_ns, reverse=True)
                 for item in backups[5:]:

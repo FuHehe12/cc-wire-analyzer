@@ -30,6 +30,13 @@ def start(server, ids, token=None, key=None):
         "expected_runtime_revision": runtime(server)["runtime_revision"]}, token, key)
 
 
+def test_other_loopback_gateway_warning_reaches_runtime_over_http(server, fake_upstream):
+    token = server.exchange()["ui_token"]
+    selected = line(server, fake_upstream.url, token)
+    warnings = runtime(server)['health'].get('upstreams', [])
+    assert any(item['line_id'] == selected['line_id'] and 'loopback_upstream' in item['warnings'] for item in warnings)
+
+
 def test_commands_require_capability_and_durable_idempotency(server, fake_upstream):
     assert command(server, "/api/ui/lines", {"upstream_url": fake_upstream.url}).status_code == 403
     token = server.exchange()["ui_token"]

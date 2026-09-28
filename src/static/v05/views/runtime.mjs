@@ -1,14 +1,20 @@
 // feature_ids: REC-09, APP-03, NFR-04, NFR-10
 import {escapeText as e,button} from './html.mjs';
+import {faultText} from '../i18n/faults.mjs';
 export function recordingLabel(runtime,t) {
   if(!runtime)return t('offline');
   const state=runtime.recording_state;
   return t(['starting','stopping','faulted'].includes(state)?`recording_${state}`:state==='recording'?'recording':'stopped');
 }
 export function recordingWarning(runtime,t) {
-  const capture=runtime?.health?.capture||{};
-  if(runtime?.health?.recording!=='degraded'&&!capture.failed_count&&!capture.dropped_count)return '';
-  return `<div class="error" role="alert"><strong>${t('recording_degraded')}</strong> ${t('failed_records')} ${capture.failed_count??'—'} · ${t('dropped_records')} ${capture.dropped_count??'—'}${capture.last_error?`<p>${t('last_error')} · ${e(typeof capture.last_error==='string'?capture.last_error:JSON.stringify(capture.last_error))}</p>`:''}</div>`;
+  const health=runtime?.health||{},capture=health.capture||{},messages=[];
+  if(health.recording==='degraded')messages.push(`<strong>${t('recording_degraded')}</strong> ${t('failed_records')} ${capture.failed_count??'—'} · ${t('dropped_records')} ${capture.dropped_count??'—'}${capture.last_error?`<p>${e(faultText(capture.last_error,t))}</p>`:''}`);
+  if(['external_change','retry_required'].includes(health.restore?.status))messages.push(t(`restore_${health.restore.status}`));
+  if(health.clients?.last_error)messages.push(`${t('client_start_failed')} · ${e(faultText(health.clients.last_error,t))}`);
+  const warnings=(health.upstreams||[]).flatMap(item=>item.warnings||[]);
+  const error=messages.length?`<div class="error" role="alert">${messages.map(text=>`<div>${text}</div>`).join('')}${button(t('inspect_connection'),'view','connect','class="raised"')}</div>`:'';
+  const warning=warnings.includes('loopback_upstream')?`<div class="notice" role="status">${t('fault_loopback_upstream')}</div>`:'';
+  return error+warning;
 }
 export function renderRuntime(state,t) {
   const runtime=state.runtime,system=state.system?.data;

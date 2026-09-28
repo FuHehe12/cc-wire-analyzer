@@ -5,13 +5,14 @@ import {retentionRows} from './retention.mjs';
 import {clientRows} from './clients.mjs';
 import {evidenceRows} from './evidence.mjs';
 import {analysisRows} from './analysis.mjs';
+import {faultRows} from './faults.mjs';
 const rows = {
   turn_predecessor_unresolved:['前驱关系尚不确定','Predecessor relationship is uncertain','前の関係は未確定です'],
   unassigned_steps:['辅助请求与未归轮报文','Auxiliary and unassigned requests','補助リクエストと未分類のメッセージ'],
   unassigned_notice:['这些报文仍可打开；证据不足时不强行归入某一轮。','These messages remain available. Insufficient evidence leaves their turn unassigned.','メッセージは開けます。証拠が不足する場合、ターンは未確定のままです。'],
   job_unfinished:['任务未完成，请在任务页查看原因','The job did not finish; see Jobs for the reason','タスクが完了しませんでした。タスク画面で理由を確認してください'],
   review_action:['确认操作','Review action','操作の確認'],review_accept:['确认','Confirm','確認'],review_name_required:['请输入1至256个字符的名称','Enter a name of 1–256 characters','1〜256文字の名前を入力してください'],
-  ...readingRows, ...updateRows, ...analysisRows, ...evidenceRows, ...clientRows, ...retentionRows,
+  ...readingRows, ...updateRows, ...analysisRows, ...evidenceRows, ...clientRows, ...retentionRows, ...faultRows,
   capture: ['录制工作台', 'Capture workspace', '記録ワークスペース'],
   connect: ['接入', 'Connect', '接続'], settings: ['设置', 'Settings', '設定'], jobs: ['任务', 'Jobs', 'タスク'],
   requests: ['请求', 'Requests', 'リクエスト'], sessions: ['会话与时序', 'Conversations & timeline', '会話と時系列'],

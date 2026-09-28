@@ -21,7 +21,7 @@ def register_clients(registry, handler):
     finding = object_schema({"code": text, "severity": {"enum": ["info", "warning", "error"]},
         "message_key": text, "evidence_safe": {"type": "object"}, "remediation_action": {"type": ["object", "null"]}, "requires_restart": flag})
     health = object_schema({"client": text, "observed_config_revision": nullable, "checked_at": text,
-        "scope": {"const": "configuration_file"}, "findings": {"type": "array", "items": finding},
+        "scope": {"enum": ["configuration_file", "local_configuration"]}, "findings": {"type": "array", "items": finding},
         "capability": {"enum": ["supported", "unsupported_checks"]}, "coverage": {"type": "object"}})
     history = object_schema({"history_id": uuid, "recorded_at": text, "upstream_host": nullable,
         "model": nullable, "credential_configured": flag, "fields": {"type": "array", "items": text}})
