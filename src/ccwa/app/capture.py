@@ -65,7 +65,7 @@ class Capture:
         await asyncio.to_thread(self.settings.start)
         from ccwa.store import CaptureStore
         from ccwa.store.artifacts import ArtifactStore
-        self.store = CaptureStore(self.config.home)
+        self.store = CaptureStore(self.config.home, capture_timezone="local")
         await asyncio.to_thread(self.store.start)
         self.artifacts = ArtifactStore(self.config.home)
         await asyncio.to_thread(self.artifacts.start)

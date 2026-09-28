@@ -1,6 +1,6 @@
 # feature_ids: APP-06, NFR-07, NFR-08
 """Bounded metadata-only access records. Query values and raw URLs never enter."""
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta
 import json
 import queue
 import threading
@@ -20,7 +20,7 @@ class UsageStore:
         self.pruned_day = None
 
     def _today(self):
-        return datetime.fromtimestamp(self.artifacts.clock_us()/1_000_000, timezone.utc).date()
+        return datetime.fromtimestamp(self.artifacts.clock_us()/1_000_000).date()
 
     def _prune(self, connection):
         today = self._today()

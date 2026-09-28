@@ -53,7 +53,7 @@ class CaptureStore:
         from zoneinfo import ZoneInfo
         import socket
         self.source_host = self.source_host if self.source_host is not None else socket.gethostname()
-        self._timezone = timezone.utc if self.capture_timezone == "UTC" else ZoneInfo(self.capture_timezone)
+        self._timezone = None if self.capture_timezone == "local" else timezone.utc if self.capture_timezone == "UTC" else ZoneInfo(self.capture_timezone)
         self.source_id = self.catalog.start(self.source_id)
         from ccwa.store.bundle import BundleManager
         from ccwa.store.artifacts import ArtifactStore
@@ -350,8 +350,11 @@ class CaptureStore:
 
     def _open_day(self, day):
         if day not in self._days:
+            zone = self.capture_timezone
+            if zone == "local":
+                zone += datetime.fromisoformat(day+"T12:00:00").astimezone().strftime("%z")
             self._days[day] = RawDay(self.root/"local"/day/"raw.sqlite", source_id=self.source_id, day=day,
-                capture_timezone=self.capture_timezone, run_id=self._run_id, source_host=self.source_host)
+                capture_timezone=zone, run_id=self._run_id, source_host=self.source_host)
         return self._days[day]
 
     def _recover_failures(self):
