@@ -20,6 +20,7 @@ def test_usage_http_privacy_and_registry_metadata(server):
     assert all("ui." not in item["operation_id"] for item in view["recent"])
     invalid = next(item for item in view["recent"] if item["status"] == 400)
     assert invalid["parameter_names"] == ["<unknown>"]
+    assert any(row["signal"] == "unsupported_parameter" for row in view["suggestions"])
     assert all(secret.encode() not in file.read_bytes() for file in server.isolated.home.glob("usage.sqlite*"))
     guide = server.request("GET", "/api/ai-guide", params={"topic": "ui.upload"}).json()["data"]
     operation = guide["operations"][0]

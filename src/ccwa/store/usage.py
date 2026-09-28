@@ -82,14 +82,27 @@ class UsageStore:
                 raise RuntimeError("Usage writer did not stop")
 
     def view(self, *, limit=50):
+        cutoff = (self._today()-timedelta(days=self.keep_days-1)).isoformat()
         with opened(self.path, readonly=True) as connection:
-            rows = [dict(row) for row in connection.execute("SELECT * FROM access_events ORDER BY ordinal DESC LIMIT ?", (limit,))]
+            rows = [dict(row) for row in connection.execute("SELECT * FROM access_events WHERE day>=? ORDER BY ordinal DESC LIMIT ?", (cutoff, limit))]
             totals = [dict(row) for row in connection.execute("""SELECT operation_id,count(*) AS calls,
                 sum(status>=400) AS errors,sum(truncated) AS truncated_responses,
                 sum(response_bytes) AS response_bytes,cast(avg(elapsed_ms) AS INTEGER) AS mean_elapsed_ms
-                FROM access_events GROUP BY operation_id ORDER BY calls DESC,operation_id""")]
+                FROM access_events WHERE day>=? GROUP BY operation_id ORDER BY calls DESC,operation_id""", (cutoff,))]
         for row in rows:
             row["parameter_names"] = json.loads(row["parameter_names"])
             row["truncated"] = bool(row["truncated"])
         return {"retention_days": self.keep_days, "operations": totals, "recent": rows,
                 "health": {"failed_count": self.failed_count, "dropped_count": self.dropped_count}}
+
+    def iter_events(self):
+        """One retained read snapshot, streamed in ordinal order without a UI limit."""
+        cutoff = (self._today()-timedelta(days=self.keep_days-1)).isoformat()
+        with opened(self.path, readonly=True) as connection:
+            cursor = connection.execute("SELECT * FROM access_events WHERE day>=? ORDER BY ordinal", (cutoff,))
+            while batch := cursor.fetchmany(256):
+                for item in batch:
+                    row = dict(item)
+                    row["parameter_names"] = json.loads(row["parameter_names"])
+                    row["truncated"] = bool(row["truncated"])
+                    yield row

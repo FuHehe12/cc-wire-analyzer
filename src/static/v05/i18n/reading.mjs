@@ -1,5 +1,10 @@
 // feature_ids: APP-02, PRO-05, SEQ-03, SEQ-05, REC-09
 export const readingRows = {
+  suggest_unsupported_parameter:['出现未登记参数被拒绝；未知参数名不留存。请补充字段说明与纠错示例。','Unregistered parameters were rejected; their names are not retained. Improve field documentation and correction examples.','未登録パラメータが拒否されました。名前は保存しません。項目の説明と修正例を改善してください。'],
+  suggest_unknown_operation:['调用了未登记的接口；原始路径不留存。请检查默认帮助和接口发现入口。','An unregistered endpoint was called; its raw path is not retained. Review default help and operation discovery.','未登録の API が呼ばれました。元のパスは保存しません。ヘルプと API の探し方を確認してください。'],
+  suggest_truncated_then_content:['截断后短时间出现同类正文读取；不能证明同一对象或已取到全文。请检查内联预算与续读入口。','Content was read shortly after a truncated response in the same family. This does not prove the same object or a complete read. Review inline budgets and continuation links.','切り詰め後に同種の本文取得がありました。同一対象や全文取得の証拠ではありません。応答容量と続読リンクを確認してください。'],
+  suggest_multiple_operations:['同一问题编号下短时间切换多个接口；不能证明同一任务或调用者，也可能是正常分步查询。请复核能否一次回答。','Several operations for a shared question were used close together. This does not prove one task or caller and may be normal exploration. Check whether one response could answer it.','同じ質問番号の複数 API が続けて使われました。同一タスクや利用者の証拠ではなく、通常の調査かもしれません。一度で回答できるか確認してください。'],
+  suggest_content_reads:['反复调用正文读取入口；不能证明在下载不同对象。请检查概览、聚合和续读是否足够。','Repeated content reads do not prove that different objects were downloaded. Review summaries, aggregates, and continuation.','本文が繰り返し取得されましたが、異なる対象の証拠ではありません。概要・集計・続読を確認してください。'],
   translation_default_note:['翻译默认使用此语言；与界面语言独立。每次发送前仍可调整。','Default translation target, independent of the interface language. You can change it before each request.','表示言語とは独立した翻訳先の既定値です。送信前にも変更できます。'],
   empty_range:['此来源没有留存记录','No retained records in this source','このソースには保存済み記録がありません'],
   api_browser:['接口浏览与帮助','API browser and help','API 閲覧とヘルプ'],
