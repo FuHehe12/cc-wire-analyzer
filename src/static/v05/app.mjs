@@ -279,7 +279,7 @@ async function action(name,value,element) {
   if(name==='preferences-restore'){if(preferenceSaver?.restore())loadList(state.view==='sessions'?'sessions':'list').catch(fail);return;}
   if(name==='column-move'){editDisplay(state,'move',Number(element.dataset.offset),value);preferenceSaver?.save();render();return;}
   if(name==='view')return navigate(value);
-  if(name==='recover'&&state.recovery){const kind=state.recovery.kind,view={open_settings:'settings',open_client_setup:'connect',open_storage:'data',inspect_job:'jobs',review_outcome:'jobs'}[kind];state.recovery=null;if(view)return navigate(view);if(kind==='refresh_state')return refreshRuntime();if(['restart_query','retry_later'].includes(kind))return action('refresh','',element);if(kind==='adjust_range'){document.getElementById('since')?.focus();return;}if(kind==='split_input')return navigate('settings');}
+  if(name==='recover'&&state.recovery){const kind=state.recovery.kind,handledError=state.error,view={open_settings:'settings',open_client_setup:'connect',open_storage:'data',inspect_job:'jobs',review_outcome:'jobs'}[kind];state.recovery=null;if(view)return navigate(view);if(kind==='refresh_state'){await refreshRuntime();if(state.error===handledError)state.error=null;render();return;}if(['restart_query','retry_later'].includes(kind))return action('refresh','',element);if(kind==='adjust_range'){document.getElementById('since')?.focus();return;}if(kind==='split_input')return navigate('settings');}
   if(name==='annotation-open')return state.annotationController.open(state.selected.id);
   if(name==='annotation-close')return state.annotationController.hide();
   if(name==='special-part'){const options=continuation(state.contracts,'steps.part',value,location.origin);return selectContentPart(state.controllers,state.cache,{stepId:options.path.id,partId:options.path.part,field:options.params.field,snapshotId:options.params.snapshot_id});}
@@ -415,7 +415,7 @@ async function action(name,value,element) {
   if(name==='stop'){
     const reviewedRevision=state.runtime?.runtime_revision,review=(state.runtime?.recording_sessions||[]).map(session=>`${session.control_session_id}: ${session.line_ids.length} ${ui('lines',state.language)}`).join('\n');
     if(!state.authorized||!await askReview(`${ui('stop_confirm',state.language)}\n\n${review}`))return;
-    const result=await write('recording.stop',{expected_runtime_revision:reviewedRevision});if(result){state.runtime=result.data;render();}return;
+    const handledError=state.error,result=await state.connectionsController.stopAll(reviewedRevision);if(result){if(state.error===handledError){state.error=null;state.recovery=null;}render();}return;
   }
   if(name==='start-line'){
     const result=await write('recording.start',{mode:'manual',line_ids:[value],expected_runtime_revision:state.runtime.runtime_revision});if(result){state.runtime=result.data.runtime;await refreshRuntime();}return;
