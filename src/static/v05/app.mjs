@@ -347,6 +347,7 @@ async function action(name,value,element) {
   if(name==='usage-refresh')return loadManagement('usage');
   if(name==='storage-refresh')return loadManagement('storage');
   if(name==='storage-more')return loadManagement('storage',true);
+  if(name==='storage-rebuild'){const selected=storageSelection(state);if(selected)return state.managementController.rebuild(selected);return;}
   if(name==='storage-export'||name==='storage-delete'){const selected=storageSelection(state);if(selected)return name==='storage-export'?state.managementController.export('storage',selected):state.managementController.previewDelete('storage',selected);return;}
   if(name==='upload-pause')return state.managementController.pauseUpload();
   if(name==='upload-resume')return state.managementController.resumeUpload();

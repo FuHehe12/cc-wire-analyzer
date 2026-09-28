@@ -67,6 +67,8 @@ const rows = {
   discard_draft: ['此快照有未保存修改。放弃修改并打开另一份？', 'Discard unsaved snapshot edits and open another?', '未保存の変更を破棄して別のスナップショットを開きますか？'],
   import_file: ['选择文件导入', 'Choose import file', 'インポートファイルを選択'],
   export_selected: ['导出选中项', 'Export selection', '選択項目をエクスポート'],
+  rebuild_selected: ['重建选中日期的索引','Rebuild selected indexes','選択した日付のインデックスを再構築'],
+  rebuild_running: ['正在重建索引，可到作业页查看进度。','Rebuilding indexes. Track progress in Jobs.','インデックスを再構築中です。ジョブ画面で進行状況を確認できます。'],
   export_snapshot: ['导出此快照', 'Export snapshot', 'スナップショットをエクスポート'],
   download: ['保存文件', 'Save file', 'ファイルを保存'], upload: ['上传文件', 'Upload file', 'ファイルをアップロード'],
   pause: ['暂停', 'Pause', '一時停止'], resume: ['继续 / 重试', 'Resume / retry', '再開・再試行'],

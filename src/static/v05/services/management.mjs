@@ -55,6 +55,17 @@ export function createManagementController({api,contracts,write,watchJob,onChang
     })();return pendingDownload;
   }
   return Object.freeze({snapshot:()=>state,
+    async rebuild(body) {
+      if(!contracts.has('ui.storage.rebuild'))throw new ContractError('Rebuild capability is unavailable');
+      if(state.rebuildState==='running')return;
+      publish({rebuildState:'running',error:null});
+      try {
+        const page=await write('ui.storage.rebuild',body);
+        if(!page){publish({rebuildState:'idle'});return;}
+        watchJob(page.data,async job=>{if(disposed)return;publish({rebuildState:'complete'});await onFinished('storage','rebuild',job);},
+          job=>{if(!disposed)publish({rebuildState:'error',error:{code:job?.error?.code||'preparation_failed'}});});
+      } catch(error) {publish({rebuildState:'error'});fail(error);throw error;}
+    },
     async importFile(domain,file) {
       if(!['storage','snapshots'].includes(domain)||!contracts.has(`ui.${domain}.import.preview`))throw new ContractError('Import capability is unavailable');
       const epoch=++importEpoch;upload?.dispose();publish({uploadDomain:domain,phase:'uploading',preview:null,previewJob:null,error:null});
