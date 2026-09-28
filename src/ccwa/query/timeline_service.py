@@ -225,12 +225,9 @@ class TimelineService:
                 if call is None:
                     raise AppError("not_found")
                 items = [r for r in results if r["occurrence_id"] in call["result_occurrences"]]
-                from ccwa.query.tool_preview import preview
-                input_value = preview(self, context, call["step_id"], call["input_ref"])
-                def project(selected):
-                    return {"call": call, "input": input_value,
-                        "results": [r | {"content": preview(self, context, r["step_id"], r["content_ref"])} for r in selected],
-                        "result_return_gaps": [self.gap(call, r) for r in selected], "observed_only": True}
+                from ccwa.query.tool_preview import detail
+                def project(selected, budget=0):
+                    return detail(self, context, call, selected, self.gap, budget)
         elif operation == "steps.list" and extras.get("fields") in {"timing", "changes"}:
             calls, results = self.calls(entries, context)
             items = entries
@@ -272,6 +269,14 @@ class TimelineService:
                 parts = [value["read_link"] for value in [data["input"]]+[r["content"] for r in data["results"]]
                          if not value["is_last"]]
             output = ReadService.envelope(data, context, stats, link, parts)
+            if operation == "tools.get" and len(canonical(output)) < page.max_bytes:
+                # Metadata and continuation links consume the same public byte
+                # budget as content. Reserve only offset digit growth.
+                remaining = max(0, page.max_bytes-len(canonical(output))-32*(take+1))
+                data = project(items[offset:end], remaining)
+                parts = [value["read_link"] for value in [data["input"]]+[r["content"] for r in data["results"]]
+                         if not value["is_last"]]
+                output = ReadService.envelope(data, context, stats, link, parts)
             if len(canonical(output)) <= page.max_bytes:
                 return output
             if take <= 1:
@@ -328,8 +333,9 @@ class TimelineService:
         return list(turns.values())
 
     @staticmethod
-    def part_link(step_id, ref, snapshot):
-        return f"/api/steps/{step_id}/parts/{quote(ref['part_id'], safe='')}?"+urlencode({"field": ref["field"], "snapshot_id": snapshot})
+    def part_link(step_id, ref, snapshot, *, offset=0):
+        return f"/api/steps/{step_id}/parts/{quote(ref['part_id'], safe='')}?"+urlencode(
+            {"field": ref["field"], "snapshot_id": snapshot, "offset_chars": offset})
 
     def calls(self, entries, context):
         results = [r | {"read_link": self.part_link(r["step_id"], r["content_ref"], context["snapshot_id"])}

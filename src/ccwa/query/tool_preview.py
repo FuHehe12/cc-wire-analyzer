@@ -1,19 +1,40 @@
 # feature_ids: TOOL-01, APP-04, NFR-11
 """Bounded inline tool evidence; complete contents retain frozen read links."""
 from ccwa.core.ids import decode_step_id, DayRef
+from ccwa.query.cursors import canonical
 
 
-def preview(service, context, step_id, ref, *, budget=2048):
+def preview(service, context, step_id, ref, *, budget):
     key = decode_step_id(step_id)
     day, _ = service.raw.catalog.locate(key)
     root = next(item["generation_ref"] for item in context["cache_generation"]
                 if item["source_id"] == str(day.source_id) and item["day"] == day.day.isoformat())
     size = ref["unicode_chars"]
-    length = min(size, budget//4) if size is not None else 0
-    # Four bytes per Unicode scalar guarantees an upper bound independent of
-    # language. Large results use the same frozen part reader as all other UI.
+    length = min(size, max(0, budget)) if size is not None else 0
+    # Every Unicode scalar takes at least one serialized byte. Read only that
+    # bounded candidate, then account for UTF-8 and JSON escaping exactly.
     value = service.derived.read_content(DayRef(day.source_id, day.day), ref["read_ref"], root, 0, length)
-    return {"text": value["text"], "total_chars": value["total_chars"],
-            "is_last": len(value["text"]) == value["total_chars"],
+    text = value["text"]
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low+high+1)//2
+        if len(canonical(text[:middle]))-2 <= budget:
+            low = middle
+        else:
+            high = middle-1
+    text = text[:low]
+    return {"text": text, "total_chars": value["total_chars"],
+            "is_last": len(text) == value["total_chars"],
             "content_hash": value["content_hash"],
-            "read_link": service.part_link(step_id, ref, context["snapshot_id"])}
+            "read_link": service.part_link(step_id, ref, context["snapshot_id"], offset=len(text))}
+
+
+def detail(service, context, call, selected, gap, budget=0):
+    def inline(step_id, ref):
+        nonlocal budget
+        value = preview(service, context, step_id, ref, budget=budget)
+        budget = max(0, budget-(len(canonical(value["text"]))-2))
+        return value
+    return {"call": call, "input": inline(call["step_id"], call["input_ref"]),
+        "results": [r | {"content": inline(r["step_id"], r["content_ref"])} for r in selected],
+        "result_return_gaps": [gap(call, r) for r in selected], "observed_only": True}
