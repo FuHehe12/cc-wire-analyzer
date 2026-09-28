@@ -20,6 +20,7 @@ import {loadContracts, loadUiBootstrap} from './services/bootstrap.mjs';
 import {createApiClient, createWriteIntent} from './services/http.mjs';
 import {createCache} from './services/cache.mjs';
 import {createDetailsController} from './services/details.mjs';
+import {openPanorama} from './services/panorama.mjs';
 import {createReadChannel, continuation} from './services/query.mjs';
 import {createPoller} from './services/polling.mjs';
 import {createJobWatcher} from './services/job-watch.mjs';
@@ -107,13 +108,12 @@ async function loadList(kind='list',append=false,resume=null) {
     const pages=append?[...previous.pages,page]:[page];withinBudget({[kind]:pages});state[kind]={status:page.coverage.complete?'ready':'partial',pages,next:page.next.page};if(kind==='list'&&!append)state.discoveryController?.baseline(page.snapshot_id);if(!append){resetScroll.add(kind==='list'?'requests':'session-list');if(kind==='list')state.tableScroll=0;}scheduleRender();
   },error=>{previous.status='error';fail(error);});
 }
-async function selectStep(ref,{full=false,snapshotId=null}={}) {
+async function selectStep(ref,{full=false,snapshotId=null,fresh=false}={}) {
   if(state.annotation?.id!==ref.id){if(state.annotation?.dirty&&!await askReview(ui('discard_note',state.language)))return;state.annotationController?.clear();}
   const epoch=++selectionEpoch;
   if(full&&!state.full)savedScroll={...savedScroll,...Object.fromEntries([...root.querySelectorAll('[data-scroll]')].map(el=>[el.dataset.scroll,{top:el.scrollTop,left:el.scrollLeft}]))};
   copyAbort?.abort();state.selected=ref;state.full=full;state.error=null;
-  if(full){render();let outline=state.controllers.preview.snapshot();if(outline.ref?.id!==ref.id||!outline.outlineKey||(snapshotId&&state.cache.get(outline.outlineKey)?.snapshot_id!==snapshotId)){await state.controllers.preview.open(ref,{snapshotId});if(epoch!==selectionEpoch)return;outline=state.controllers.preview.snapshot();}const page=state.cache.get(outline.outlineKey);if(!page)return;
-    await Promise.all(['request','response'].map(async pane=>{await state.controllers[pane].open(ref,{direction:pane,snapshotId:page.snapshot_id});if(epoch===selectionEpoch)await selectFirst(pane);}));}
+  if(full){render();await openPanorama({controllers:state.controllers,cache:state.cache,ref,snapshotId,fresh,current:()=>epoch===selectionEpoch,selectFirst});}
   else {render();await state.controllers.preview.open(ref,{snapshotId});if(epoch===selectionEpoch)await selectFirst('preview');}
 }
 async function selectFirst(pane){const reader=state.controllers[pane].snapshot();const part=preferredPart(state.cache.get(reader.outlineKey)?.data.parts||[],pane);if(part)await state.controllers[pane].select(part.part_id,part.field);}
@@ -361,7 +361,7 @@ async function action(name,value,element) {
   if(name==='snapshot-export-batch'||name==='snapshot-delete-batch'){const ids=state.snapshotSelection||[];if(ids.length)return name==='snapshot-export-batch'?state.managementController.export('snapshots',{ids}):state.managementController.previewDelete('snapshots',{ids});return;}
   if(name==='snapshot-instructions'){const reader=state.controllers[value],ref=reader.snapshot().ref;while(reader.snapshot().outlineNext){const before=reader.snapshot();if(before.outlineStatus==='loading')throw Object.assign(new Error('Directory is still loading'),{code:'busy'});await reader.moreOutline();const after=reader.snapshot();if(after.error||after.outlineStatus==='cancelled'||after.ref.id!==ref.id)return;if(after.outlineNext===before.outlineNext)throw new Error('Directory did not progress');}const parts=state.cache.get(reader.snapshot().outlineKey).data.parts.filter(part=>['instructions','tools'].includes(part.group)).map(({part_id,field})=>({part_id,field}));if(!parts.length){announce(ui('no_parts',state.language));return;}const name=await askReview(ui('snapshot_name',state.language),{prompt:true});if(name===null)return;const page=await write('ui.snapshots.create',{step_id:ref.id,parts,name,note:'',tags:[]});if(page)await snapshotChanged(page);return;}
   if(name==='snapshot-export')return state.managementController.export('snapshots',{ids:[value]});
-  if(name==='refresh')return Object.hasOwn(analysisOperations,state.view)?runAnalysis(state.view):loadList(state.view==='sessions'?'sessions':'list');
+  if(name==='refresh'){if(state.full)return selectStep(state.selected,{full:true,fresh:true});return Object.hasOwn(analysisOperations,state.view)?runAnalysis(state.view):loadList(state.view==='sessions'?'sessions':'list');}
   if(name==='list-more')return loadList('list',true);
   if(name==='load-session-directory')return loadList('sessions');
   if(name==='sessions-more')return loadList('sessions',true);

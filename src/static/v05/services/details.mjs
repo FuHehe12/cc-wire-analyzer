@@ -7,7 +7,8 @@ import {ContractError} from './schema.mjs';
 
 export function createDetailsController({api, contracts, cache, origin, onChange = () => {}}) {
   const channel = createReadChannel(), outlineChannel = createReadChannel();
-  let state = freezeJson({ref: null, status: 'idle', outlineKey: null, outlineNext: null, outlineStatus: 'idle', outlineOperation: 'steps.get', part: null, pageKeys: [], readChars: 0, totalChars: null, contentHash: null, complete: false, next: null, error: null});
+  const empty = {ref: null, status: 'idle', outlineKey: null, outlineNext: null, outlineStatus: 'idle', outlineOperation: 'steps.get', part: null, pageKeys: [], readChars: 0, totalChars: null, contentHash: null, complete: false, next: null, error: null};
+  let state = freezeJson(empty);
   let release = [], disposed = false;
   const publish = patch => { state = freezeJson({...state, ...patch}); onChange(state); };
   const clear = () => { release.forEach(fn => fn()); release = []; };
@@ -18,7 +19,7 @@ export function createDetailsController({api, contracts, cache, origin, onChange
     else if (!cache.set(key, page, {kind, tags: [`source:${state.ref.source_id}`]})) throw new ContractError('Reader cache budget reached; use bounded download');
     release.push(cache.pin(key)); return key;
   }
-  const fail = error => publish({status: 'error', error: {code: error.code || 'connection_unavailable', message: error.envelope?.error.message || error.message || null, reason: error.reason ?? null, requestId: error.envelope?.request_id || error.requestId || null}});
+  const fail = error => publish({status: 'error', error: {code: error.code || 'connection_unavailable', message: error.envelope?.error.message || error.message || null, reason: error.reason ?? null, requestId: error.envelope?.request_id || error.requestId || null, envelope:error.envelope||null, status:error.status||null}});
   function keepOutline(page, params) {
     const key = keep(page, state.outlineOperation, params);
     const pin = release.pop();
@@ -43,6 +44,7 @@ export function createDetailsController({api, contracts, cache, origin, onChange
   }
   return Object.freeze({
     snapshot: () => state,
+    reset() { channel.cancel(); outlineChannel.cancel(); clear(); publish(empty); },
     restore(saved) {
       if(disposed||!saved?.outlineKey||![saved.outlineKey,...saved.pageKeys].every(key=>cache.get(key)))return false;
       channel.cancel();outlineChannel.cancel();clear();

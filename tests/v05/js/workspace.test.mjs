@@ -7,7 +7,7 @@ import {createContracts} from '../../../src/static/v05/services/contracts.mjs';
 import {createDetailsController} from '../../../src/static/v05/services/details.mjs';
 import {createCache} from '../../../src/static/v05/services/cache.mjs';
 import {compileSchema} from '../../../src/static/v05/services/schema.mjs';
-import {renderWorkspace} from '../../../src/static/v05/views/workspace.mjs';
+import {renderWorkspace,reader} from '../../../src/static/v05/views/workspace.mjs';
 import {guide, operation, object, envelope} from './support.mjs';
 import {rowWindow} from '../../../src/static/v05/views/window.mjs';
 import {graphModel,renderTimeline,nodeLabel} from '../../../src/static/v05/views/timeline.mjs';
@@ -80,6 +80,13 @@ test('three readers share identical pinned request pages while response content 
   await Promise.all(readers.slice(1).map(async(reader,index)=>{const direction=['request','response'][index];await reader.open(ref,{direction,snapshotId:'qs_sample'});await reader.select(direction,'content');assert.equal(reader.snapshot().error,null);}));
   assert.equal(readers[0].snapshot().pageKeys[0],readers[1].snapshot().pageKeys[0]);assert.notEqual(readers[1].snapshot().pageKeys[0],readers[2].snapshot().pageKeys[0]);
   assert.equal(readers[1].loadedText(),'abc');assert.equal(readers[2].loadedText(),'xyz');readers.forEach(reader=>reader.dispose());
+});
+test('a newly selected request cannot render or copy the previous request body',()=>{
+  const stale={ref:{id:'st_old',source_id:'source'},outlineKey:'old',status:'ready',part:{part_id:'part',field:'text'},complete:true};
+  const state={selected:{id:'st_new',source_id:'source'},readers:{request:stale},cache:{get:()=>({snapshot_id:'old',data:{parts:[]}})},controllers:{request:{loadedText:()=> 'OLD_BODY_MUST_NOT_APPEAR'}},contracts:createContracts(guide())};
+  const html=reader(state,'request',key=>ui(key));
+  assert.ok(!html.includes('OLD_BODY_MUST_NOT_APPEAR'));
+  assert.ok(!html.includes('data-action="copy"'));
 });
 test('formal workspace renders every language without interpreting recorded markup', () => {
   const hostile='<img src=x onerror="alert(1)">';

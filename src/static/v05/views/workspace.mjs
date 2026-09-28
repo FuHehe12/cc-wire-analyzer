@@ -48,6 +48,7 @@ function requests(state, t) {
 }
 export function reader(state, pane, t) {
   const detail=state.readers[pane];
+  if(detail?.ref&&state.selected&&(detail.ref.id!==state.selected.id||detail.ref.source_id!==state.selected.source_id))return `<section class="reader-sheet"><div class="empty">${t('loading')}</div></section>`;
   if(!detail?.ref)return `<section class="reader-sheet"><div class="empty">${t('choose')}</div></section>`;
   const outline=state.cache.get(detail.outlineKey); const parts=outline?.data.parts||[];
   const directory=visibleParts(parts,state.partSearch?.[pane]||'',state.language);
