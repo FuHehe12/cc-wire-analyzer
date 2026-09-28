@@ -109,3 +109,36 @@ def test_saved_autostart_is_consumed_on_service_restart(server, serve_factory, f
     fresh = restarted.exchange()
     restarted.request("POST", "/internal/ui-session/detach", json={}, headers={"X-CCWA-UI-Token": fresh["ui_token"]})
     assert runtime(restarted)["recording_state"] == "recording"
+
+
+def test_partial_external_json_is_retried_without_manual_stop(server, fake_upstream, isolated_env):
+    path = Path(isolated_env.env["CCWA_V05_CLAUDE_SETTINGS"])
+    original = path.read_bytes()
+    token = server.exchange()["ui_token"]
+    selected = command(server, "/api/ui/lines", {"upstream_url": fake_upstream.url,
+        "origin_kind": "takeover", "client": "claude"}, token).json()["data"]
+    def begin():
+        return command(server, "/api/recording/start", {"mode": "takeover", "line_ids": [selected["line_id"]],
+            "expected_runtime_revision": runtime(server)["runtime_revision"]}, token)
+    assert begin().status_code == 200
+    owned = path.read_bytes()
+    try:
+        path.write_bytes(b'{"env":')
+        until = time.monotonic() + 8
+        while runtime(server)["recording_state"] != "stopped" and time.monotonic() < until:
+            time.sleep(.1)
+        assert runtime(server)["recording_state"] == "stopped"
+        assert (isolated_env.home / "takeover/lease.json").exists()
+        path.write_bytes(owned)  # External editor completes its still-owned value.
+        until = time.monotonic() + 8
+        while path.read_bytes() != original and time.monotonic() < until:
+            time.sleep(.1)
+        assert path.read_bytes() == original
+        assert not (isolated_env.home / "takeover/lease.json").exists()
+        response = begin()
+        assert response.status_code == 200, response.text
+    finally:
+        # Only this test's synthetic file is ever repaired by the fixture.
+        if path.read_bytes() == b'{"env":':
+            path.write_bytes(owned)
+        server.request("POST", "/internal/ui-session/detach", json={}, headers={"X-CCWA-UI-Token": token})

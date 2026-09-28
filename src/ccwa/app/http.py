@@ -108,9 +108,12 @@ def make_application(services):
             result = envelope(result)
         output_format = request.query.get("format", "json")
         request["usage_truncated"] = result["truncated"]
+        data = result["data"]
+        job = data.get("job") if isinstance(data, dict) else None
+        if isinstance(data, dict) and (data.get("pending") is True or isinstance(job, dict)
+                and job.get("state") in {"queued", "running", "cancelling"}):
+            response_status = 202
         if output_format == "json":
-            if isinstance(result["data"], dict) and result["data"].get("pending") is True:
-                response_status = 202
             return web.json_response(result, dumps=dumps, status=response_status)
         if output_format == "html":
             return browser.response(request, result, operation_id=spec.operation_id, status=response_status)

@@ -7,7 +7,7 @@ import json
 import secrets
 import time
 
-from ccwa.core.errors import AppError
+from ccwa.core.errors import AppError, ErrorAction
 
 
 def canonical(value) -> bytes:
@@ -38,7 +38,8 @@ class Cursors:
             if set(value) != {"o", "s", "p", "h", "e", "b"} or not isinstance(value["e"], (int, float)):
                 raise ValueError
         except (ValueError, TypeError, UnicodeError):
-            raise AppError("cursor_expired") from None
+            raise AppError("bad_parameter", details={"field": "cursor", "reason": "invalid_cursor"},
+                           action=ErrorAction("restart_query")) from None
         if value["e"] <= self.clock():
             raise AppError("cursor_expired")
         if value["o"] != operation:

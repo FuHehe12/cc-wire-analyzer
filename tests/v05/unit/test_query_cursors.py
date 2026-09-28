@@ -21,11 +21,14 @@ def test_cursor_integrity_expiry_and_bindings():
         cursors.decode(token, "sessions.list")
     with pytest.raises(AppError):
         Cursors(clock=lambda: 100).decode(token, "steps.list")
-    with pytest.raises(AppError):
+    with pytest.raises(AppError) as invalid:
         cursors.decode(token[:-6] + "abcdef", "steps.list")
+    assert invalid.value.code == "bad_parameter" and invalid.value.details["reason"] == "invalid_cursor"
+    assert invalid.value.action.kind == "restart_query"
     now[0] = 110
-    with pytest.raises(AppError):
+    with pytest.raises(AppError) as expired:
         cursors.decode(token, "steps.list")
+    assert expired.value.code == "cursor_expired"
 
 
 def test_one_scope_predicate_handles_group_or_field_and_exclusion():
