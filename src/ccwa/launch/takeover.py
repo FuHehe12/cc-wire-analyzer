@@ -14,10 +14,11 @@ FIELD = ("env", "ANTHROPIC_BASE_URL")
 
 class Takeover:
     def __init__(self, config_path: Path, root: Path, boot_id: str, legacy_homes,
-                 *, lock_factory, private_write, target_check):
+                 *, lock_factory, private_write, target_check, restore_check):
         self.path, self.root, self.boot_id = config_path, root, boot_id
         self.legacy_homes = tuple(legacy_homes)
         self.lock_factory, self.write, self.target_check = lock_factory, private_write, target_check
+        self.restore_check = restore_check
         self.lease = None
         self.lock = None
         self.last_result = None
@@ -123,7 +124,9 @@ class Takeover:
             else:
                 original = lease["original_value"] if lease["original_present"] else MISSING
                 if original is not MISSING:
-                    self.target_check(original)
+                    # Restoring a previously validated value must work offline.
+                    # Still reject literals/known listeners without DNS (C-01).
+                    self.restore_check(original)
                 updated = patch_field(raw, FIELD, lease["patched_value"], original)
                 if not lease["env_present"] and document(updated)[1].get("env") == {}:
                     updated = patch_field(updated, ("env",), {}, MISSING)
@@ -138,9 +141,13 @@ class Takeover:
             if self.lock is not None:
                 self.lock.close()
                 self.lock = None
-        except (OSError, AppError):
+        except (OSError, AppError) as error:
+            result["error"] = error.code if isinstance(error, AppError) else "storage_unavailable"
             lease["state"] = "restore_pending"
-            self._persist()
+            try:
+                self._persist()
+            except OSError:
+                result["error"] = "storage_unavailable"
         self.last_result = result
         return result
 

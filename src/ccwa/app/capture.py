@@ -8,7 +8,7 @@ from ccwa.app.files import HomeLock, read_json, write_bytes, write_json
 from ccwa.app.recording import Recording
 from ccwa.core.errors import AppError
 from ccwa.proxy.forward import Forwarder
-from ccwa.proxy.guards import check_target
+from ccwa.proxy.guards import check_target, inspect_target
 from ccwa.proxy.routes import Routes, parse_line
 from ccwa.launch.takeover import Takeover
 
@@ -124,7 +124,8 @@ class Capture:
                     self.listeners()), loop).result(timeout=12)
             self.guard = Takeover(self.config.claude_settings, self.config.home / "takeover",
                 self.runtime.boot_id, self.config.legacy_homes, lock_factory=HomeLock,
-                private_write=lambda path, data: write_bytes(path, data, self.sid), target_check=target_check)
+                private_write=lambda path, data: write_bytes(path, data, self.sid), target_check=target_check,
+                restore_check=lambda address: inspect_target(parse_line({"upstream_url": address}), self.listeners()))
             await asyncio.to_thread(self.guard.recover)
         state = await asyncio.to_thread(read_json, self.config.home / "lines.json") or {"lines": []}
         for item in state["lines"]:
@@ -171,24 +172,37 @@ class Capture:
 
     async def close(self):
         self.recording.stop()
+        failures = []
+        async def close_resource(name, operation, *, threaded=False):
+            try:
+                if threaded:
+                    await asyncio.to_thread(operation)
+                else:
+                    await operation()
+                return True
+            except Exception:
+                failures.append(name)
+                return False
         if self.guard is not None:
-            await asyncio.to_thread(self.guard.close)
-            self.guard = None
+            if await close_resource("restore", self.guard.close, threaded=True):
+                self.guard = None
         if self.forwarder is not None:
-            await self.forwarder.close()
-            self.forwarder = None
-        if self.store is not None:
-            if self.workers is not None:
-                await self.workers.close()
+            if await close_resource("forwarder", self.forwarder.close):
+                self.forwarder = None
+        if self.workers is not None:
+            if await close_resource("workers", self.workers.close):
                 self.workers = None
-            if self.jobs is not None:
-                await asyncio.to_thread(self.jobs.close)
+        if self.jobs is not None:
+            if await close_resource("jobs", self.jobs.close, threaded=True):
                 self.jobs = None
-            await asyncio.to_thread(self.store.close)
-            self.store = None
+        if self.store is not None:
+            if await close_resource("store", self.store.close, threaded=True):
+                self.store = None
         if self.artifacts is not None:
-            await asyncio.to_thread(self.artifacts.close)
-            self.artifacts = None
+            if await close_resource("artifacts", self.artifacts.close, threaded=True):
+                self.artifacts = None
+        if failures:
+            raise AppError("storage_unavailable", details={"shutdown_components": failures})
 
     def view(self):
         active = self.recording.active()
@@ -236,6 +250,8 @@ class Capture:
         if summary != self.last_health:
             self.last_health = summary
             self.runtime.changed()
+        if self.guard is not None and self.guard.lease is not None and self.guard.lease["state"] == "restore_pending":
+            self.pending_detach.add(self.guard.lease["control_session_id"])
         for owner in tuple(self.pending_detach):
             try:
                 await self.restore_owner(owner)
@@ -252,6 +268,8 @@ class Capture:
                                               "status": "retry_required", "error": "client_config_invalid"}
                     if lease:
                         self.recording.stop(lease["control_session_id"])
+                        lease["state"] = "restore_pending"
+                        self.pending_detach.add(lease["control_session_id"])
                     self.runtime.changed()
 
                     return

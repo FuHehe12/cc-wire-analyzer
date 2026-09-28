@@ -36,7 +36,7 @@ def guard(tmp_path, root="one", writer=None):
         target.write_bytes(data)
     return Takeover(path, tmp_path / root, "boot", [tmp_path / "legacy"],
                     lock_factory=HomeLock, private_write=writer or write,
-                    target_check=lambda target: None)
+                    target_check=lambda target: None, restore_check=lambda target: None)
 
 
 def test_release_does_not_overwrite_external_unrelated_changes(tmp_path):
@@ -107,3 +107,26 @@ def test_legacy_owner_is_not_modified(tmp_path):
 def test_duplicate_config_keys_rejected_before_edit():
     with pytest.raises(AppError):
         patch_field(b'{"env":{},"env":{}}', ("env", "ANTHROPIC_BASE_URL"), MISSING, "https://new")
+
+
+def test_restore_original_domain_is_offline_but_still_rejects_self_target(tmp_path):
+    from ccwa.proxy.guards import inspect_target
+    from ccwa.proxy.routes import parse_line
+    subject = guard(tmp_path)
+    subject.restore_check = lambda address: inspect_target(parse_line({"upstream_url": address}),
+                                                          [("127.0.0.1", 6000)])
+    subject.acquire("http://127.0.0.1:6000/r/x", "owner", "recording")
+    def unavailable(address):
+        raise AppError("upstream_unavailable")
+    subject.target_check = unavailable  # DNS became unavailable after takeover.
+    try:
+        assert subject.release()["status"] == "restored"
+        assert field_value(subject.path.read_bytes()) == "https://old"
+        subject.target_check = lambda address: None
+        subject.acquire("http://127.0.0.1:6000/r/x", "owner", "recording")
+        subject.lease["original_value"] = "http://localhost:6000"
+        result = subject.release()
+        assert result["status"] == "retry_required" and result["error"] == "self_target"
+    finally:
+        if subject.lock:
+            subject.lock.close()

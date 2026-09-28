@@ -89,7 +89,8 @@ def test_history_namespace_restore_preserves_unrelated_bytes_and_checks_revision
         if address == "http://127.0.0.1:5150":
             raise AppError("self_target")
     guard = Takeover(config.claude_settings, config.home/"takeover", "boot", (),
-        lock_factory=HomeLock, private_write=lambda path, data: path.write_bytes(data), target_check=check)
+        lock_factory=HomeLock, private_write=lambda path, data: path.write_bytes(data), target_check=check,
+        restore_check=check)
     history = UpstreamHistory(guard, config.home/"history", write=lambda path, data: path.write_bytes(data), clock=lambda: "now")
     original = config.claude_settings.read_bytes()
     history.observe()
