@@ -14,7 +14,8 @@ from ccwa.query.settings_contracts import settings_schema, COLUMNS
 
 
 def defaults():
-    return {"schema_version": 1, "revision": 0, "appearance": "system", "language": "zh", "scale": 100,
+    return {"schema_version": 2, "revision": 0, "appearance": "system", "language": "zh", "scale": 100,
+        "translation": {"target_language": "zh"},
         "display": {"density": "standard", "text_size": 16,
             "columns": {"requests": {"order": list(COLUMNS), "visible": list(COLUMNS), "widths": {}}},
             "layout": {"list_fraction": .42, "part_tree_width": 208}},
@@ -33,6 +34,9 @@ class Settings:
     def start(self):
         with self.lock:
             self.value = read_json(self.path) or defaults()
+            if self.value.get("schema_version") == 1:
+                self.value["schema_version"] = 2
+                self.value["translation"] = {"target_language": "zh"}
             # Preserve the existing column choices; expose the two previously
             # fixed columns when reading the earlier 0.5 settings shape.
             columns = self.value.get("display", {}).get("columns", {}).get("requests", {})

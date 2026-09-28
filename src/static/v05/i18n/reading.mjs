@@ -1,5 +1,6 @@
 // feature_ids: APP-02, PRO-05, SEQ-03, SEQ-05, REC-09
 export const readingRows = {
+  translation_default_note:['翻译默认使用此语言；与界面语言独立。每次发送前仍可调整。','Default translation target, independent of the interface language. You can change it before each request.','表示言語とは独立した翻訳先の既定値です。送信前にも変更できます。'],
   empty_range:['此来源没有留存记录','No retained records in this source','このソースには保存済み記録がありません'],
   api_browser:['接口浏览与帮助','API browser and help','API 閲覧とヘルプ'],
   follow_new:['跟随新录制','Follow new recordings','新しい記録を追跡'],

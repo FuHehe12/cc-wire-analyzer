@@ -7,6 +7,34 @@ from ccwa.app.settings import Settings
 from ccwa.core.errors import AppError
 
 
+def test_translation_language_is_persisted_independently_of_ui_and_v1_upgrades(tmp_path):
+    import json
+    from ccwa.app.settings import defaults
+    value = defaults()
+    value.pop("translation", None)
+    value["schema_version"] = 1
+    value["language"] = "ja"
+    path = tmp_path/"settings.json"
+    path.write_text(json.dumps(value), encoding="utf-8")
+    original = path.read_bytes()
+    settings = Settings(tmp_path, None, lambda: None, writer=lambda p, v, _: p.write_text(json.dumps(v), encoding="utf-8")).start()
+    assert settings.view()["schema_version"] == 2
+    assert settings.view()["translation"] == {"target_language": "zh"}
+    assert path.read_bytes() == original
+    saved = settings.save(0, {"translation": {"target_language": "en"}})
+    assert saved["language"] == "ja"
+    assert Settings(tmp_path, None, lambda: None).start().view()["translation"] == {"target_language": "en"}
+
+
+def test_unknown_settings_version_is_not_silently_migrated(tmp_path):
+    import json
+    from ccwa.app.settings import defaults
+    value = defaults() | {"schema_version": 99}
+    (tmp_path/"settings.json").write_text(json.dumps(value), encoding="utf-8")
+    with pytest.raises(AppError):
+        Settings(tmp_path, None, lambda: None).start()
+
+
 def test_earlier_column_settings_preserve_choices_and_add_former_fixed_columns(tmp_path):
     import json
     from ccwa.app.settings import defaults

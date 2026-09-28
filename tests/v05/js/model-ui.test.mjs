@@ -9,6 +9,13 @@ import {renderModelResults} from '../../../src/static/v05/views/model-results.mj
 import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
 import {guide,operation,object,envelope,deferred} from './support.mjs';
 const hash='a'.repeat(64);
+
+test('translation settings select a saved target independently of the interface language',()=>{
+  const state={language:'ja',authorized:true,contracts:{has:()=>true},settings:{model_profiles:[],translation:{target_language:'en'}}};
+  const html=renderModelSettings(state,key=>ui(key,'ja'));
+  assert.match(html,/id="translation-language"/);
+  assert.match(html,/<option value="en" selected>/);
+});
 const contracts=()=>createContracts(guide([
   operation('ui.model.results','GET','/api/ui/model/results/{id}',{params_schema:object({cursor:{type:'string'},limit:{type:'integer'},max_bytes:{type:'integer'}},[]),output_schema:{type:'object'}}),
   operation('ui.model.result.part','GET','/api/ui/model/results/{id}/parts/{part}',{params_schema:object({sha256:{type:'string'},offset_chars:{type:'integer'},length_chars:{type:'integer'}},['sha256']),output_schema:{type:'object'}}),

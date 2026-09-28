@@ -30,6 +30,7 @@ def settings_schema(*, changes=False):
     ranges = object_schema({"since": {"type": "string", "format": "date-time"},
         "until": {"type": "string", "format": "date-time"}, "timezone": text})
     props = {"appearance": {"enum": ["light", "dark", "system"]}, "language": {"enum": ["zh", "en", "ja"]},
+        "translation": object_schema({"target_language": {"enum": ["zh", "en", "ja"]}}),
         "scale": {"enum": [80, 90, 100, 110, 125, 150, 175]},
         "display": object_schema({"density": {"enum": ["compact", "standard", "comfortable"]}, "text_size": {"enum": [13, 16, 20]},
             "columns": object_schema({"requests": requests}), "layout": object_schema({
@@ -53,7 +54,7 @@ def settings_schema(*, changes=False):
                 "propertyNames": {"pattern": "^[A-Za-z0-9_.:-]{1,256}$"},
                 "additionalProperties": {"type": "string", "maxLength": 8192}}})}}
     if not changes:
-        props = {"schema_version": {"const": 1}, "revision": {"type": "integer", "minimum": 0}, **props}
+        props = {"schema_version": {"const": 2}, "revision": {"type": "integer", "minimum": 0}, **props}
     return object_schema(props, [] if changes else None)
 
 
