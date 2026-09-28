@@ -44,13 +44,12 @@ def aggregate_schema():
         "sample_calls": TEXTS, "coverage": OBJ})
 
 
-def changes_schema():
-    return object_schema({"fields": {"const": "changes"}, "step_id": TEXT, "capture_state": TEXT, "parse_state": TEXT,
-        "reasoning_presence": {"enum": ["present", "absent", "unknown"]},
-        "reasoning_plain_chars": {"type": ["integer", "null"], "minimum": 0},
-        "system_change": {"enum": ["same", "changed", "unknown"]}, "tools_change": {"enum": ["same", "changed", "unknown"]},
-        "parameter_changes": object_schema({"state": {"enum": ["same", "changed", "unknown"]},
-            "changed_names": TEXTS, "compared_step_id": NULLTEXT}), "compared_step_id": NULLTEXT})
+def changes_table_schema():
+    return object_schema({"fields":{"const":"changes"}, "columns":TEXTS,
+        "rows":{"type":"array", "items":{"type":"array", "minItems":10, "maxItems":10,
+            "prefixItems":[COUNT, COUNT, COUNT, COUNT, {"type":["integer","null"]},
+                           COUNT, COUNT, COUNT, TEXTS, {"type":["integer","null"]}]}},
+        "dictionaries":object_schema({"states":TEXTS, "step_ids":TEXTS})})
 
 
 def timing_schema():

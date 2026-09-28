@@ -3,10 +3,24 @@ import assert from 'node:assert/strict';
 import {createAnalysisController} from '../../../src/static/v05/services/analysis.mjs';
 import {createContracts} from '../../../src/static/v05/services/contracts.mjs';
 import {renderAnalysis} from '../../../src/static/v05/views/analysis.mjs';
+import {changesResults,changeRows} from '../../../src/static/v05/views/timing.mjs';
 import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
 import {guide,operation,object,envelope,deferred} from './support.mjs';
 const registry=()=>createContracts(guide([operation('search.list','GET','/api/search',{params_schema:object({cursor:{type:'string'},source:{type:'string'},q:{type:'string'},limit:{type:'integer'},max_bytes:{type:'integer'}},[]),output_schema:{type:'object'}})]));
 const data=(items=[],next=null,snapshot='fixed')=>({...envelope({items}),snapshot_id:snapshot,next:{page:next,parts:[]}});
+test('compact changes decode each page dictionary and retain unknown predecessor',()=>{
+  const columns=['step_id','capture_state','parse_state','reasoning_presence','reasoning_plain_chars','system_change','tools_change','parameter_state','changed_names','compared_step_id'];
+  const first={columns,rows:[[0,0,0,1,null,2,2,2,[],null]],dictionaries:{step_ids:['first'],states:['complete','absent','unknown']}};
+  const second={columns,rows:[[0,0,0,1,20,2,2,2,['<unsafe>'],1]],dictionaries:{step_ids:['second','first'],states:['complete','present','changed']}};
+  assert.equal(changeRows(first)[0].compared_step_id,null);
+  assert.equal(changeRows(second)[0].parameter_changes.compared_step_id,'first');
+  assert.equal(changeRows(second)[0].reasoning_presence,'present');
+  for(const language of ['zh','en','ja']){
+    const html=changesResults({pages:[{data:first},{data:second}]},key=>ui(key,language));
+    assert.ok(html.includes('&lt;unsafe&gt;')&&!html.includes('<unsafe>'));
+    assert.ok(html.includes('second')&&!html.includes('undefined'));
+  }
+});
 test('analysis deferral follows the frozen continuation and cancellation never accepts a late completion',async()=>{
   const waiting=[],seen=[];const controller=createAnalysisController({api:{async read(op,args){seen.push(args);return args.params.cursor?data([{snippet:'ready'}]):{...data([], '/api/search?cursor=ready'),data:{job:{job_id:'job',state:'running'}}};}},contracts:registry(),operation:'search.list',origin:'http://localhost',watchJob:(job,done)=>waiting.push(done)});
   await controller.run({scope:{source:'source'},params:{q:'first'}});assert.equal(controller.snapshot().status,'preparing');assert.equal(controller.snapshot().pages.length,0);

@@ -7,7 +7,7 @@ from ccwa.core.errors import AppError
 from ccwa.core.ids import DayRef
 from ccwa.core.schema import validate_json, json_value
 from ccwa.query.registry import Registry
-from ccwa.query.timeline_contracts import register_timeline, page_schema, timing_schema, changes_schema
+from ccwa.query.timeline_contracts import register_timeline, page_schema, timing_schema, changes_table_schema
 from ccwa.query.timeline_service import TimelineService
 from ccwa.query.timeline_workers import TimelinePublisher
 from ccwa.query.workers import ReplayWorkers
@@ -70,7 +70,7 @@ def read(system, operation="sessions.list", params=None, path=None):
     elif params["fields"] == "timing":
         validate_json(page_schema(timing_schema()), value)
     else:
-        validate_json(page_schema({"type": "object", "properties": {"items": {"type": "array", "items": changes_schema()}}}), value)
+        validate_json(page_schema(changes_table_schema()), value)
     return value
 
 
@@ -144,7 +144,8 @@ def test_content_metadata_roundtrip_and_timing(system):
     data = timing["data"]
     assert data["rows"][0][0] == handle.step_id and data["rows"][0][3] is not None
     changed = read(system, "steps.list", {"client_session_id": "s", "fields": "changes"})
-    assert changed["data"]["items"][0]["system_change"] == "unknown"
+    table = changed["data"]
+    assert table["dictionaries"]["states"][table["rows"][0][table["columns"].index("system_change")]] == "unknown"
     saved = system[0].get_exchange(handle.step_id)
     item = system[3].entity(saved, system[2].get_snapshot(timing["snapshot_id"]))
     assert item["classification"]["rule_version"]

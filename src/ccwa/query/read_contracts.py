@@ -66,7 +66,7 @@ def descriptor_schema():
 
 def register_reads(registry, handler):
     from ccwa.query.special_projection import special_schema
-    from ccwa.query.timeline_contracts import timing_schema, changes_schema
+    from ccwa.query.timeline_contracts import timing_schema, changes_table_schema
     from ccwa.query.job_contracts import job_schema
     parts = {"type": "array", "items": descriptor_schema()}
     outline = object_schema({"step": summary_schema(), "parts": parts,
@@ -75,8 +75,8 @@ def register_reads(registry, handler):
     rows = [
         ("steps.list", "/api/steps", "List captured steps in frozen ingestion order.", ("Q-02", "Q-08", "Q-09"),
          {"fields": {"enum": ["summary", "timing", "changes"]}}, {"oneOf": [
-             object_schema({"items": {"type": "array", "items": {"oneOf": [summary_schema(), changes_schema()]}}}),
-             timing_schema(), object_schema({"job": job_schema()})]}),
+             object_schema({"items": {"type": "array", "items": summary_schema()}}),
+             timing_schema(), changes_table_schema(), object_schema({"job": job_schema()})]}),
         ("steps.get", "/api/steps/{id}", "Read a step outline and its content references.", ("Q-05",), {}, outline),
         ("steps.request", "/api/steps/{id}/request", "Read request content references.", ("Q-05",), {},
          object_schema({"step_id": TEXT, "direction": {"const": "request"}, "parts": parts})),

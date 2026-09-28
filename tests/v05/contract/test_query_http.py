@@ -111,5 +111,5 @@ def test_reported_session_timeline_and_step_projections_over_real_http(server, f
     for fields in ("timing", "changes"):
         result = server.request("GET", "/api/steps?client_session_id=synthetic-session&fields="+fields)
         assert result.status_code == 200, result.text
-        assert result.json()["data"]["fields"] == "timing" if fields == "timing" else all(
-            row["fields"] == "changes" for row in result.json()["data"]["items"])
+        assert result.json()["data"]["fields"] == fields
+        assert result.json()["data"]["rows"]

@@ -78,6 +78,28 @@ def summary_membership(row, timeline):
 TIMING_COLUMNS = ["step_id", "capture_state", "parse_state", "first_content_ms", "reasoning_span_ms",
                   "text_span_ms", "communication_total_ms", "tool_result_return_gaps_ms", "missing_reason_codes"]
 
+CHANGES_COLUMNS = ["step_id", "capture_state", "parse_state", "reasoning_presence", "reasoning_plain_chars",
+                   "system_change", "tools_change", "parameter_state", "changed_names", "compared_step_id"]
+
+
+def changes_table(items):
+    """Page-local dictionaries share identities and states without losing unknowns."""
+    states, identities, rows = [], [], []
+    def code(values, value):
+        if value is None:
+            return None
+        if value not in values:
+            values.append(value)
+        return values.index(value)
+    for item in items:
+        parameters = item["parameter_changes"]
+        rows.append([code(identities, item["step_id"]), code(states, item["capture_state"]),
+            code(states, item["parse_state"]), code(states, item["reasoning_presence"]), item["reasoning_plain_chars"],
+            code(states, item["system_change"]), code(states, item["tools_change"]), code(states, parameters["state"]),
+            parameters["changed_names"], code(identities, item["compared_step_id"])])
+    return {"fields":"changes", "columns":CHANGES_COLUMNS, "rows":rows,
+            "dictionaries":{"states":states, "step_ids":identities}}
+
 
 def timing_table(items):
     """items=(step summary, frozen timeline entity, result-gap value list)."""

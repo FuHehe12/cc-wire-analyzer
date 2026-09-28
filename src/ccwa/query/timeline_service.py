@@ -12,7 +12,7 @@ from ccwa.core.scope import PageRequest, parse_scope_page
 from ccwa.query.cursors import Cursors, canonical
 from ccwa.query.reads import ReadService, restored_scope
 from ccwa.query.filtering import matches, coverage
-from ccwa.query.timeline_projection import summary_membership, timing_table, graph_page
+from ccwa.query.timeline_projection import summary_membership, timing_table, changes_table, graph_page
 from ccwa.timeline.timing import difference
 from ccwa.timeline.types import TimePoint
 from ccwa.protocol.types import to_dict
@@ -69,8 +69,8 @@ class TimelineService:
             if args.get("session", path["id"]) != path["id"]:
                 raise AppError("bad_parameter", details={"field": "session"})
             args["session"] = path["id"]
-        default = 20 if operation == "sessions.list" else 300 if extras.get("fields") == "timing" else 50
-        if extras.get("fields") == "timing":
+        default = 20 if operation == "sessions.list" else 300 if extras.get("fields") in {"timing", "changes"} else 50
+        if extras.get("fields") in {"timing", "changes"}:
             args.setdefault("max_bytes", 32768)
         if args.get("snapshot_id"):
             context = self.derived.get_snapshot(args["snapshot_id"])
@@ -229,11 +229,11 @@ class TimelineService:
                 def project(selected, budget=0):
                     return detail(self, context, call, selected, self.gap, budget)
         elif operation == "steps.list" and extras.get("fields") in {"timing", "changes"}:
-            calls, results = self.calls(entries, context)
             items = entries
             if extras["fields"] == "changes":
-                project = lambda selected: {"items": [e["timeline"]["changes"] for e in selected]}
+                project = lambda selected: changes_table([e["timeline"]["changes"] for e in selected])
             else:
+                calls, results = self.calls(entries, context)
                 def project(selected):
                     values = []
                     for entry in selected:
@@ -249,6 +249,7 @@ class TimelineService:
         take = min(page.limit, len(items)-offset)
         if take < 0:
             raise AppError("cursor_mismatch")
+        low, high, accepted = (1 if take else 0), take, None
         while True:
             end = offset+take
             link = None
@@ -278,10 +279,14 @@ class TimelineService:
                          if not value["is_last"]]
                 output = ReadService.envelope(data, context, stats, link, parts)
             if len(canonical(output)) <= page.max_bytes:
-                return output
-            if take <= 1:
+                accepted, low = output, take+1
+            else:
+                high = take-1
+            if low > high:
+                if accepted is not None:
+                    return accepted
                 raise AppError("input_too_large", details={"field": "max_bytes", "reason": "minimum_page_budget"})
-            take //= 2
+            take = (low+high)//2
 
     @staticmethod
     def sessions(entries):
