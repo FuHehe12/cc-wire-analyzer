@@ -89,6 +89,7 @@ test('formal workspace renders every language without interpreting recorded mark
   const base={contracts:registry,full:false,language:'zh',appearance:'light',scale:100,authorized:false,filters:{since:'2026-09-27T00:00',until:'2026-09-28T00:00',client:'',model:''},list:{status:'ready',pages:[envelope({items:[step]})],next:null},sessions:{status:'ready',pages:[],next:null},readers:{},cache:createCache(),controllers:{},runtime:null,selected:null,sessionSearch:'',sessionQuery:'',openTurns:[],lines:[],jobs:[],error:null,notice:null,upstreamDraft:''};
   for(const language of ['zh','en','ja'])for(const view of ['requests','sessions','connect','settings','jobs']){
     const html=renderWorkspace({...base,language,view});assert.ok(html.includes('CC Wire Analyzer'));assert.ok(!html.includes('<img'));assert.ok(!html.includes('undefined'));if(view==='requests')assert.ok(html.includes('&lt;img'));
+    assert.ok(html.includes('href="/view"'),'The readonly API browser needs a visible entry');
     if(view==='settings'){
       assert.ok(!html.includes('data-action="save-settings"'),'Display preferences must save on change, without a separate submit button');
       const failed=renderWorkspace({...base,language,view,preferenceError:true,preferenceDirty:true});

@@ -1,5 +1,5 @@
 # feature_ids: APP-05, APP-04, NFR-07, NFR-08
-"""Outer read-only HTML adapter; samples only through injected Registry reads."""
+"""Outer read-only HTML adapter; bounded samples use the same query projections."""
 import asyncio
 import re
 from urllib.parse import quote, urlencode
@@ -16,8 +16,8 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'
 
 
 class HtmlBrowser:
-    def __init__(self, registry):
-        self.registry = registry
+    def __init__(self, registry, samples=None):
+        self.registry, self.samples = registry, samples
 
     @staticmethod
     def wants(request):
@@ -80,16 +80,17 @@ class HtmlBrowser:
 
     async def examples(self):
         """Bounded fresh observations, never UI operations, POST or a hidden backend."""
-        sampler = Sampler(self.registry)
+        sampler = Sampler(self.registry, self.samples)
         await sampler.collect()
         return {spec.operation_id: sampler.example(spec) for spec in self.registry.specs()}
 
 
 class Sampler:
-    SEEDS = ("steps.list", "sessions.list", "tools.list", "snapshots.list", "clients.list", "sources.list")
+    SEEDS = ("steps.list", "snapshots.list", "clients.list")
 
-    def __init__(self, registry):
+    def __init__(self, registry, samples=None):
         self.registry, self.observations = registry, {}
+        self.samples = samples
         self.gate = asyncio.Semaphore(2)
 
     async def read(self, operation, params=None, path=None):
@@ -111,7 +112,13 @@ class Sampler:
     async def collect(self):
         try:
             async with asyncio.timeout(2):
-                await asyncio.gather(*(self.read(operation, {"limit": 3, "group_by": "none"}) for operation in self.SEEDS))
+                if self.samples:
+                    try:
+                        self.observations.update(await asyncio.to_thread(self.samples))
+                    except AppError:
+                        pass  # No usable published sample; the catalog labels reference syntax.
+                await asyncio.gather(*(self.read(operation, {"limit": 3}) for operation in self.SEEDS
+                                       if operation not in self.observations))
                 step = self.first("steps.list")
                 snapshot = self.first("snapshots.list")
                 follow = []

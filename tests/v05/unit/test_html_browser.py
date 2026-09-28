@@ -157,6 +157,15 @@ def test_sampling_deadline_returns_partial_observations_honestly():
     assert not sampler.observations
 
 
+def test_directory_sampling_never_starts_full_history_scan_jobs():
+    registry, calls = Registry(), []
+    for name, path in (("steps.list", "/api/steps"), ("sessions.list", "/api/sessions"),
+                       ("tools.list", "/api/tool-calls"), ("sources.list", "/api/sources")):
+        registered(registry, name, path, {"data": {"job": {"job_id": "unwanted-scan"}}}, calls=calls)
+    asyncio.run(HtmlBrowser(registry).examples())
+    assert not {"sessions.list", "tools.list", "sources.list"} & {name for name, _ in calls}
+
+
 def test_catalog_uses_live_registry_and_has_no_write_or_ui_navigation():
     from ccwa.query.html_catalog import catalog
     registry = Registry()

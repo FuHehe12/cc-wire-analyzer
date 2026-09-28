@@ -16,7 +16,8 @@ from ccwa.app.transfers_http import transfer_response
 def make_application(services):
     from aiohttp import web
     from ccwa.app.html_browser import HtmlBrowser
-    browser = HtmlBrowser(services.registry)
+    from ccwa.query.browser_samples import sample_observations
+    browser = HtmlBrowser(services.registry, lambda: sample_observations(services.capture.reads))
 
     @web.middleware
     async def errors(request, handler):
