@@ -1,6 +1,10 @@
 // feature_ids: APP-01, APP-02
 export const updateRows={
-  update_recovery_required:['上次替换尚未完成。请重新启动桌面程序，由更新助手恢复；恢复前暂停新的更新操作。','The previous replacement is unfinished. Restart the desktop app to recover before starting another update.','前回の置き換えが未完了です。デスクトップアプリを再起動して復旧してから更新してください。'],
+  update_recovery_required:['上次替换尚未完成，新的更新操作已暂停。','The previous replacement is unfinished; new updates are paused.','前回の置き換えが未完了のため、新しい更新を停止しています。'],
+  update_manual_recovery:['自动恢复已停止，重启不会反复运行助手。可继续查看数据；请保留更新目录中的备份和故障记录，通过固定发布页重新下载安装包。','Automatic recovery has stopped and will not loop on restart. Data remains accessible. Preserve backups and failure records in the update directory; use the release page to reinstall.','自動復旧は停止し、再起動しても繰り返しません。データは閲覧できます。更新フォルダーのバックアップと記録を保持し、リリースページから再インストールしてください。'],
+  update_recovery_review:['处理此次恢复失败','Review failed recovery','復旧失敗を確認'],
+  update_acknowledge_notice:['确认后归档此次故障记录并允许重新检查更新。不会删除备份或修改程序文件；这不表示原更新成功。','Acknowledgment archives the failure record and permits a new update check. Backups and application files remain intact; this does not mark the failed update as successful.','確認すると障害記録を保管し、更新を再確認できます。バックアップやアプリ本体は変更せず、失敗した更新を成功扱いにはしません。'],
+  update_acknowledge:['确认归档故障记录','Acknowledge and archive failure','障害記録を保管する'],
   update_install_phase:['安装事务状态','Installation state','インストール状態'],
   update_install_completed:['新版本已启动并通过就绪检查','New version started and passed readiness checks','新バージョンの起動と準備完了を確認しました'],
   update_install_rolled_back:['本次更新未完成，已回到原版本','Update did not complete; the previous version was restored','更新が完了せず、元のバージョンに戻しました'],

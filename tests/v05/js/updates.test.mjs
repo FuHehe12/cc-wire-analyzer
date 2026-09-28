@@ -7,6 +7,17 @@ import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
 import {envelope,deferred} from './support.mjs';
 const data={phase:'ready',current_version:'0.5.0',latest_version:'0.5.1',notes:'Synthetic <script>not executed</script>',release_page:'https://example.invalid/release',apply_reason:'',has_update:true,sha256_verified:true,can_apply:true,total_bytes:100,downloaded_bytes:100,asset_name:'synthetic.exe',download_id:'11111111-1111-4111-8111-111111111111',job_id:null,last_error:null};
 const contracts={has:()=>true},idle={runtime_revision:8,recording_state:'idle',recording_sessions:[]};
+test('failed recovery requires explicit acknowledgment review and offers manual recovery guidance',async()=>{
+  const failed={...data,recovery_required:true,install_phase:'recovery_required',install_error:'update_backup_invalid'};
+  const s=setup({api:{async read(){return envelope(failed);}}});await s.controller.load();
+  s.controller.reviewRecovery();assert.equal(s.writes.length,0);
+  for(const language of ['zh','en','ja']){
+    const t=key=>ui(key,language),html=renderUpdates({contracts,updates:s.controller.snapshot(),jobs:[],authorized:true,nativeUpdate:true,runtime:idle},t);
+    assert.ok(html.includes(t('update_manual_recovery')));assert.match(html,/data-action="update-acknowledge"/);
+  }
+  await s.controller.acknowledge();assert.equal(s.writes[0].op,'ui.update.acknowledge');
+  assert.deepEqual(s.writes[0].body,{expected_install_error:'update_backup_invalid'});
+});
 function setup(extra={}){const reads=[],writes=[],installs=[],watches=[];let runtime={...idle};const controller=createUpdatesController({contracts,api:{async read(op){reads.push(op);return envelope(data);}},write:async(op,body,path)=>{writes.push({op,body,path});return envelope({job_id:'job',operation_id:op,state:op==='ui.jobs.cancel'?'cancelling':'queued',cancellable:true,completed_units:0,total_units:100});},watchJob:(...args)=>watches.push(args),getRuntime:()=>runtime,readRuntime:async()=>runtime,native:()=>({install_update:async value=>{installs.push(value);return {ok:true};}}),...extra});return{controller,reads,writes,installs,watches,setRuntime:value=>{runtime=value;}};}
 test('entering updates only reads local status; explicit check/download and cancel use registered jobs',async()=>{
   const s=setup();assert.deepEqual(s.reads,[]);assert.deepEqual(s.writes,[]);await s.controller.load();assert.deepEqual(s.reads,['ui.update.status']);assert.deepEqual(s.writes,[]);await s.controller.check();assert.equal(s.writes[0].op,'ui.update.check');assert.deepEqual(s.writes[0].body,{});await s.controller.check();assert.equal(s.writes.length,1);await s.controller.cancel();assert.equal(s.writes[1].op,'ui.jobs.cancel');assert.equal(s.controller.snapshot().job.state,'cancelling');assert.equal(s.installs.length,0);s.controller.dispose();

@@ -2,9 +2,9 @@
 """Private install intent and bounded phase history, durable before each rename."""
 from datetime import datetime, timezone
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from ccwa.app.files import current_user_sid, read_json, write_json
+from ccwa.app.files import HomeLock, current_user_sid, read_json, write_json, write_bytes
 from ccwa.core.errors import AppError
 
 
@@ -35,6 +35,31 @@ def install_status(home):
             "recovery_required": value["phase"] not in TERMINAL}
     except (OSError, ValueError):
         return {"install_phase": "recovery_required", "install_error": "install_journal_invalid", "recovery_required": True}
+
+
+def acknowledge_recovery(home, expected_error, sid):
+    root = home/"updates"
+    gate = HomeLock(root/"install-supervisor.lock")
+    if not gate.acquire():
+        raise AppError("busy", details={"reason": "update_helper_start_pending"})
+    worker = HomeLock(root/"install-worker.lock")
+    try:
+        if not worker.acquire():
+            raise AppError("busy", details={"reason": "update_worker_active"})
+        state = install_status(home)
+        if state["install_phase"] != "recovery_required" or state["install_error"] != expected_error:
+            raise AppError("revision_conflict", details={"reason": "install_journal_changed"})
+        archive = root/("recovery-"+str(uuid4()))
+        archive.mkdir()
+        for name in ("install-state.json", "install.json"):
+            path = root/name
+            if path.is_file() and not path.is_symlink():
+                write_bytes(archive/name, path.read_bytes(), sid)
+        write_json(root/"install-state.json", {"format": 1, "ticket": str(uuid4()),
+            "phase": "aborted", "error": expected_error, "history": [], "archive": archive.name}, sid)
+    finally:
+        worker.close()
+        gate.close()
 
 
 class InstallJournal:

@@ -104,6 +104,11 @@ class Updates:
             return job
 
     async def execute(self, operation, arguments):
+        if operation == "ui.update.acknowledge":
+            from ccwa.app.update_journal import acknowledge_recovery
+            await asyncio.to_thread(acknowledge_recovery, self.root.parent,
+                arguments["_body"]["expected_install_error"], self.sid)
+            return self.status()
         return await asyncio.to_thread(self.status if operation == "ui.update.status" else self.submit,
             *(() if operation == "ui.update.status" else (operation, arguments)))
 

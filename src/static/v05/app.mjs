@@ -289,7 +289,7 @@ async function action(name,value,element) {
   if(name==='graph-window'&&state.graph){state.graph.windowStart=Number(value);resetScroll.add('graph');render();return;}
   if(name==='analysis-run')return runAnalysis(value);
   if(name==='retention-reload')return state.retentionController.reload();
-  if(name.startsWith('update-')){const method={check:'check',download:'download',review:'review',apply:'apply',dismiss:'dismiss',cancel:'cancel',refresh:'load',releases:'releases'}[name.slice(7)];if(method)return state.updatesController[method]();}
+  if(name.startsWith('update-')){const method={check:'check',download:'download',review:'review',apply:'apply',dismiss:'dismiss',cancel:'cancel',refresh:'load',releases:'releases',acknowledge:'acknowledge','recovery-review':'reviewRecovery'}[name.slice(7)];if(method)return state.updatesController[method]();}
   if(name==='action-review-dismiss'){reviewController.dismiss();render();return;}
   if(name==='retention-confirm')return state.retentionController.confirm();
   if(name==='retention-dismiss')return state.retentionController.dismiss();

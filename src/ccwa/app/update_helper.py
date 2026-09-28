@@ -8,7 +8,7 @@ import sys
 from uuid import uuid4
 
 from ccwa.app.files import HomeLock, current_user_sid, private_file, read_json, write_json
-from ccwa.app.update_journal import InstallJournal, TERMINAL, canonical
+from ccwa.app.update_journal import InstallJournal, TERMINAL, canonical, install_status
 from ccwa.app.update_process import ProcessIdentity
 from ccwa.app.updates import file_digest
 from ccwa.core.errors import AppError
@@ -120,10 +120,22 @@ def recover_pending(config):
     """True hands this startup to a helper; caller exits instead of opening UI."""
     if not getattr(sys, "frozen", False):
         return False
-    state = read_json(config.home/"updates"/"install-state.json")
-    if not state or state.get("phase") in TERMINAL:
+    state = None
+    try:
+        state = read_json(config.home/"updates"/"install-state.json")
+        if not state or state.get("phase") in TERMINAL or state.get("phase") == "recovery_required":
+            return False
+        journal = InstallJournal(config.home, state["ticket"])
+    except (AppError, OSError, ValueError, KeyError) as error:
+        # A broken journal must not prevent users from opening the recovery UI.
+        reason = error.details.get("reason", error.code) if isinstance(error, AppError) else "install_journal_invalid"
+        if state:
+            try:
+                write_json(config.home/"updates"/"install-state.json",
+                    state | {"phase": "recovery_required", "error": reason}, current_user_sid())
+            except (OSError, AppError):
+                pass
         return False
-    journal = InstallJournal(config.home, state["ticket"])
     if _permitted_new_gui(journal):
         identity = ProcessIdentity(os.getpid())
         try:
@@ -133,7 +145,8 @@ def recover_pending(config):
             identity.close()
         return False
     if Path(sys.executable).resolve() != journal.target:
-        raise AppError("integrity_failed", details={"reason": "install_target_changed"})
+        journal.mark("recovery_required", error="install_target_changed")
+        return False
     gate = HomeLock(journal.root/"install-supervisor.lock")
     if not gate.acquire():
         return True
@@ -153,7 +166,7 @@ def recover_pending(config):
 def mark_desktop_ready(config):
     """Called only after the trusted native page loaded, not when Popen returns."""
     ticket = os.environ.get("CCWA_V05_UPDATE_TICKET")
-    if not ticket:
+    if not ticket or install_status(config.home)["install_phase"] == "recovery_required":
         return
     journal = InstallJournal(config.home, ticket)
     if journal.state["phase"] in TERMINAL:

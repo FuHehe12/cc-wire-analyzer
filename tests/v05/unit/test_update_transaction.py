@@ -17,6 +17,7 @@ from ccwa.core.errors import AppError
 @pytest.fixture
 def install_fixture(tmp_path, monkeypatch):
     monkeypatch.setattr(update_journal, "write_json", lambda path, data, sid: path.write_text(json.dumps(data)))
+    monkeypatch.setattr(update_journal, "write_bytes", lambda path, data, sid: path.write_bytes(data))
     root = tmp_path/"home"/"updates"
     root.mkdir(parents=True)
     target = tmp_path/"application.exe"
@@ -207,6 +208,53 @@ def test_new_gui_startup_and_loaded_are_distinct_private_receipts(install_fixtur
     assert receipt["ticket"] == journal.ticket and receipt["process"]["created"]
     journal.mark("completed")
     update_helper.mark_desktop_ready(config)  # A subsequent webview reload is harmless.
+
+
+@pytest.mark.parametrize("damage", ["recovery_required", "missing_plan", "invalid_journal"])
+def test_unrecoverable_update_allows_repeated_desktop_startup(install_fixture, monkeypatch, damage):
+    config, journal, _, _ = install_fixture
+    import sys
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(journal.target))
+    monkeypatch.setattr(update_helper, "launch_helper", lambda *a, **k: pytest.fail("No endless helper restart"))
+    if damage == "recovery_required":
+        journal.mark("recovery_required", error="update_backup_invalid")
+    elif damage == "missing_plan":
+        (journal.root/"install.json").unlink()
+    else:
+        journal.path.write_text("{")
+    for _ in range(3):
+        assert update_helper.recover_pending(config) is False
+        state = install_status(config.home)
+        assert state["recovery_required"] and state["install_error"]
+
+
+def test_rejected_prepare_does_not_copy_helper(install_fixture, monkeypatch):
+    config, journal, _, _ = install_fixture
+    import sys
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(update_helper, "prepare_helper", lambda *a: pytest.fail("Prepare was not accepted"))
+    response = SimpleNamespace(status_code=409, json=lambda: {"error": {"code": "revision_conflict"}})
+    session = SimpleNamespace(config=config, origin="http://127.0.0.1:12345", bootstrap=lambda url: {"ui_token": "synthetic"},
+        client=SimpleNamespace(post=lambda *args, **kwargs: response))
+    with pytest.raises(AppError) as error:
+        desktop_update.apply(session, {"download_id": journal.plan["download_id"], "expected_runtime_revision": 0})
+    assert error.value.code == "revision_conflict"
+
+
+def test_acknowledging_failed_update_preserves_files_and_journal(install_fixture):
+    from ccwa.app.update_journal import acknowledge_recovery
+    config, journal, old, new = install_fixture
+    with pytest.raises(AppError):
+        acknowledge_recovery(config.home, "update_backup_invalid", journal.sid)
+    journal.mark("recovery_required", error="update_backup_invalid")
+    with pytest.raises(AppError):
+        acknowledge_recovery(config.home, "outdated_reason", journal.sid)
+    acknowledge_recovery(config.home, "update_backup_invalid", journal.sid)
+    assert not install_status(config.home)["recovery_required"]
+    assert journal.target.read_bytes() == old
+    assert (journal.root/(journal.plan["download_id"]+".verified")).read_bytes() == new
+    assert list(journal.root.glob("recovery-*/install-state.json"))
 
 
 def test_packaged_entry_dispatches_private_helper_before_desktop(monkeypatch):

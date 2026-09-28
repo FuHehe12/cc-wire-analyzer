@@ -4,6 +4,22 @@ from uuid import uuid4
 from test_capture_http import command, line, runtime
 
 
+def test_acknowledge_failed_recovery_is_private_and_preserves_evidence(server, isolated_env):
+    import json
+    root = isolated_env.home/"updates"
+    (root/"install-state.json").write_text(json.dumps({"ticket":str(uuid4()),"phase":"recovery_required","error":"update_backup_invalid"}))
+    body = {"expected_install_error":"update_backup_invalid"}
+    assert command(server,"/api/ui/update/acknowledge",body).status_code == 403
+    token = server.exchange()["ui_token"]
+    key = str(uuid4())
+    first = command(server,"/api/ui/update/acknowledge",body,token,key)
+    assert first.status_code == 200, first.text
+    assert not first.json()["data"]["recovery_required"]
+    repeated = command(server,"/api/ui/update/acknowledge",body,token,key)
+    assert repeated.json()["data"] == first.json()["data"]
+    assert len(list(root.glob("recovery-*/install-state.json"))) == 1
+
+
 def test_update_status_is_private_and_source_cannot_replace(server):
     assert server.request("GET", "/api/ui/update").status_code == 403
     token = server.exchange()["ui_token"]

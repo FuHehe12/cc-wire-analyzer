@@ -211,7 +211,6 @@ def apply(session, args):
     if not getattr(sys, "frozen", False):
         raise AppError("capability_unavailable", details={"reason": "installed_application_required"})
     from ccwa.app.update_helper import prepare_helper, launch_helper
-    helper = prepare_helper(session.config)
     token = session.bootstrap(session.origin+"/v05/?desktop=1")["ui_token"]
     response = session.client.post(session.origin+"/api/ui/update/prepare", json=args,
         headers={"X-CCWA-UI-Token": token, "Idempotency-Key": str(uuid4())})
@@ -222,10 +221,12 @@ def apply(session, args):
     journal = InstallJournal(session.config.home, reply["data"]["ticket"])
     witness = ProcessIdentity(os.getpid())
     try:
-        journal.mark("prepared", helper=helper, original_gui=witness.record())
+        journal.mark("prepared", original_gui=witness.record())
     finally:
         witness.close()
     try:
+        helper = prepare_helper(session.config)
+        journal.mark("prepared", helper=helper)
         process = launch_helper(session.config, journal, os.getpid())
         deadline = time.monotonic()+20
         while time.monotonic() < deadline:
@@ -235,7 +236,7 @@ def apply(session, args):
             if process.poll() is not None:
                 break
             time.sleep(.1)
-    except OSError:
+    except (OSError, AppError):
         pass
     # A launch failure happened after the service accepted draining. Restore the
     # old service and a fresh leased UI without touching any executable bytes.
