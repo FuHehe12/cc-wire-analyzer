@@ -183,6 +183,9 @@ class Updates:
                 raise AppError("integrity_failed", details={"reason": "verified_update_changed"})
             if install_status(self.root.parent)["recovery_required"]:
                 raise AppError("busy", details={"reason": "installation_pending"})
+            from ccwa.app.update_cleanup import cleanup_terminal
+            if not cleanup_terminal(self.root.parent):
+                raise AppError("busy", details={"reason": "update_cleanup_pending"})
             ticket = str(uuid4())
             executable = Path(sys.executable).resolve()
             plan = {**self.ready, "ticket": ticket, "boot_id": boot_id, "target": str(executable),

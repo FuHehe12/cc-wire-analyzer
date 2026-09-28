@@ -21,28 +21,38 @@ def prepare_helper(config):
     root = config.home/"updates"
     root.mkdir(parents=True, exist_ok=True)
     name = "helper-"+str(uuid4())
-    if sys.platform == "win32":
-        helper = root/(name+".exe")
-        with source.open("rb") as incoming, helper.open("xb") as outgoing:
-            private_file(helper, current_user_sid())
-            shutil.copyfileobj(incoming, outgoing, 1024*1024)
-            outgoing.flush()
-            os.fsync(outgoing.fileno())
-    elif sys.platform == "darwin":
-        bundle = source.parents[2]
-        if bundle.suffix != ".app" or source.parent.name != "MacOS" or "/AppTranslocation/" in str(bundle):
-            raise AppError("capability_unavailable", details={"reason": "application_bundle_required"})
-        copied = root/(name+".app")
-        copied.mkdir(mode=0o700)
-        subprocess.run(["/usr/bin/ditto", str(bundle), str(copied)], check=True, capture_output=True, timeout=120)
-        copied.chmod(0o700)
-        helper = copied/source.relative_to(bundle)
-    else:
-        raise AppError("capability_unavailable")
-    digest = file_digest(source)
-    if file_digest(helper) != digest:
-        raise AppError("integrity_failed", details={"reason": "update_helper_changed"})
-    return {"path": str(helper), "sha256": digest}
+    created = None
+    try:
+        if sys.platform == "win32":
+            helper = root/(name+".exe")
+            with source.open("rb") as incoming, helper.open("xb") as outgoing:
+                created = helper
+                private_file(helper, current_user_sid())
+                shutil.copyfileobj(incoming, outgoing, 1024*1024)
+                outgoing.flush()
+                os.fsync(outgoing.fileno())
+        elif sys.platform == "darwin":
+            bundle = source.parents[2]
+            if bundle.suffix != ".app" or source.parent.name != "MacOS" or "/AppTranslocation/" in str(bundle):
+                raise AppError("capability_unavailable", details={"reason": "application_bundle_required"})
+            copied = root/(name+".app")
+            copied.mkdir(mode=0o700)
+            created = copied
+            subprocess.run(["/usr/bin/ditto", str(bundle), str(copied)], check=True, capture_output=True, timeout=120)
+            copied.chmod(0o700)
+            helper = copied/source.relative_to(bundle)
+        else:
+            raise AppError("capability_unavailable")
+        digest = file_digest(source)
+        if file_digest(helper) != digest:
+            raise AppError("integrity_failed", details={"reason": "update_helper_changed"})
+        return {"path": str(helper), "sha256": digest}
+    except BaseException:
+        if created is not None:
+            from ccwa.app.update_install import _remove_stage
+            _remove_stage(created)
+        raise
+
 
 
 def helper_path(journal):
@@ -123,7 +133,11 @@ def recover_pending(config):
     state = None
     try:
         state = read_json(config.home/"updates"/"install-state.json")
-        if not state or state.get("phase") in TERMINAL or state.get("phase") == "recovery_required":
+        if state and state.get("phase") in TERMINAL:
+            from ccwa.app.update_cleanup import cleanup_terminal
+            cleanup_terminal(config.home)
+            return False
+        if not state or state.get("phase") == "recovery_required":
             return False
         journal = InstallJournal(config.home, state["ticket"])
     except (AppError, OSError, ValueError, KeyError) as error:

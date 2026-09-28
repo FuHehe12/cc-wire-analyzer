@@ -172,6 +172,8 @@ def perform_install(config, journal, gui, *, native=None, recovering=False, gui_
             journal.mark("starting_gui")
             native.start_gui()
             journal.mark("completed")
+            from ccwa.app.update_cleanup import cleanup_backups
+            cleanup_backups(journal)
             return
     except Exception as error:
         reason = error.details.get("reason", error.code) if isinstance(error, AppError) else "update_install_failed"

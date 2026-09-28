@@ -143,7 +143,7 @@ def test_transaction_verifies_ui_or_automatically_restarts_old(install_fixture, 
         assert journal.state["error"]
     else:
         assert native.events == [("service", "9.1.0", False), ("gui", 1)]
-        assert journal.sibling("old").read_bytes() == old
+        assert not journal.sibling("old").exists()
     assert not install_status(config.home)["recovery_required"]
 
 
@@ -351,3 +351,61 @@ def test_only_trusted_loaded_native_page_marks_update_ready(monkeypatch):
     bridge._window.get_current_url = lambda: "external"
     bridge._loaded()
     assert events == [config, "closed", "destroyed"]
+
+
+def test_completed_startup_cleans_verified_helper_and_backup(install_fixture, monkeypatch):
+    config, journal, old, new = install_fixture
+    install_plan(config.home, journal.ticket, "previous-boot", executable=journal.target, frozen=True, journal=journal)
+    helper = journal.root / ("helper-" + str(uuid4()) + ".exe")
+    helper.write_bytes(old)
+    journal.mark("completed", helper={"path": str(helper), "sha256": journal.plan["target_sha256"]})
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    assert update_helper.recover_pending(config) is False
+    assert not helper.exists() and not journal.sibling("old").exists()
+    assert journal.target.read_bytes() == new
+
+
+def test_completed_cleanup_defers_locked_helper_and_preserves_changed_backup(install_fixture, monkeypatch):
+    config, journal, old, _ = install_fixture
+    helper = journal.root / ("helper-" + str(uuid4()) + ".exe")
+    helper.write_bytes(old)
+    journal.sibling("old").write_bytes(b"unrelated backup")
+    journal.mark("completed", helper={"path": str(helper), "sha256": journal.plan["target_sha256"]})
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    gate = HomeLock(journal.root / "install-worker.lock")
+    assert gate.acquire()
+    try:
+        assert update_helper.recover_pending(config) is False
+        assert helper.exists()
+    finally:
+        gate.close()
+    assert update_helper.recover_pending(config) is False
+    assert journal.sibling("old").read_bytes() == b"unrelated backup"
+    assert journal.refresh().get("cleanup_error") == "update_cleanup_changed"
+
+
+def test_helper_copy_failure_removes_only_created_partial(install_fixture, monkeypatch):
+    config, journal, _, _ = install_fixture
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(update_helper.sys, "executable", str(journal.target))
+    monkeypatch.setattr(update_helper, "private_file", lambda *args: None)
+    def failed_copy(source, target, *args):
+        target.write(b"partial")
+        raise OSError("injected copy failure")
+    monkeypatch.setattr(update_helper.shutil, "copyfileobj", failed_copy)
+    with pytest.raises(OSError):
+        update_helper.prepare_helper(config)
+    assert list(journal.root.glob("helper-*")) == []
+
+
+def test_cleanup_failure_does_not_rollback_healthy_new_version(install_fixture, monkeypatch):
+    config, journal, old, new = install_fixture
+    def locked(path):
+        raise PermissionError("synthetic occupied old file")
+    monkeypatch.setattr("ccwa.app.update_cleanup._remove_stage", locked)
+    native = Native(config, journal)
+    desktop_update.perform_install(config, journal, Gui(), native=native)
+    assert journal.state["phase"] == "completed"
+    assert journal.state["cleanup_error"] == "update_cleanup_pending"
+    assert journal.target.read_bytes() == new and journal.sibling("old").read_bytes() == old
+    assert ("stop",) not in native.events
