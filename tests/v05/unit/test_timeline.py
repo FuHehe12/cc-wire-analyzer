@@ -97,7 +97,9 @@ def test_copied_history_two_predecessors_never_choose_latest():
     assert set(ctx.predecessors) == {first.step_id, copied.step_id}
     assert ctx.reason == "ambiguous_history"
     assert all(r.state == "candidate" for r in ctx.relations)
-    assert all(third.step_id not in t.step_ids for t in out.turns)
+    turn = next(t for t in out.turns if third.step_id in t.step_ids)
+    assert turn.step_ids == (third.step_id,) and turn.boundary == "unresolved"
+    assert "predecessor_unresolved" in turn.coverage
 
 
 def cumulative_steps(count=6):

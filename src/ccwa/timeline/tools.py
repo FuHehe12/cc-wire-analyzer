@@ -103,6 +103,9 @@ def pair(steps, memberships, contexts, reader):
             same_session = member.session_id is not None and member.session_id == owner.session_id
             if same_actor or same_branch or same_session:
                 candidates.append(call)
+        branch = [call for call in candidates if prior(call.step_id)]
+        if branch:
+            candidates = branch
         ids = tuple(call.tool_call_id for call in candidates)
         state = "paired" if len(ids) == 1 else "ambiguous" if ids else "unmatched"
         if not ids:

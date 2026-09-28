@@ -2,7 +2,7 @@
 """Turns and retry groups retain member rows in the work index, not tuples."""
 from ccwa.timeline.content import fingerprint, user_parts
 from ccwa.timeline.kinds import origin
-from ccwa.timeline.turns import request_key
+from ccwa.timeline.turns import request_key, retry_scope, turn_inputs, turn_coverage
 from ccwa.timeline.types import Turn, RetryGroup, Evidence, ObjectRef, identity
 
 
@@ -12,7 +12,10 @@ def build(work, reader):
         member, context = work.get("members", sid), work.get("contexts", sid)
         if context.reason == "content_unavailable":
             continue
-        scoped = (step.source_id, step.identity_scope, member.actor_id or member.session_id or sid)
+        if work.get("classes", sid).kind in {"count_tokens", "security", "title", "compact", "hook_eval", "notify_eval", "quota_probe"}:
+            continue
+        scoped = retry_scope(step, member)
+        inputs = turn_inputs(step, context, reader)
         key = request_key(step, reader)
         digest = fingerprint(key)
         latest, count, common, same = None, 0, None, True
@@ -45,21 +48,18 @@ def build(work, reader):
                 continue
             boundary = "reported"
         else:
-            if context.reason not in {None, "initial_input"}:
-                continue
-            if not context.new_input_part_ids:
-                if len(context.predecessors) == 1:
+            if not inputs:
+                if context.reason is None and len(context.predecessors) == 1:
                     prior_turn = work.get("step_turn", context.predecessors[0])
                     if prior_turn:
                         append(work, prior_turn, step)
                 continue
-            tid = identity("turn", step.source_id, sid, list(context.new_input_part_ids))
-            boundary = "inferred"
-        inputs = user_parts(step.parsed, context.new_input_part_ids)
-        who, basis = origin(step, inputs, reader)
+            tid = identity("turn", step.source_id, sid, [p.part_id for p in inputs])
+            boundary = "inferred" if context.reason in {None, "initial_input"} else "unresolved"
+        who, basis = origin(step, inputs, reader, work.get("signals", sid))
         branch = member.actor_id or member.candidate_group_id or identity("branch", sid)
         turn = Turn(tid, branch, tuple(ObjectRef("part", p.part_id) for p in inputs), who, basis,
-            boundary, (), coverage=("start_inferred",) if boundary == "inferred" else ())
+            boundary, (), coverage=turn_coverage(context, boundary))
         work.put("turns", tid, turn)
         append(work, tid, step)
 

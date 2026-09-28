@@ -1,6 +1,7 @@
 # feature_ids: SEQ-01, SEQ-02
 """Sole classification rules: explicit priority, verified clients, evidence."""
 from urllib.parse import urlsplit
+import re
 
 from ccwa.core.scope import REQUEST_KINDS
 from ccwa.timeline.content import parameters, system_texts, user_parts, read_text
@@ -64,7 +65,8 @@ def classify(step, signals, context, reader):
     if "true" in subagents:
         evidence.extend(Evidence("billing_subagent", (s.source_ref,)) for s in signals if s.type == "subagent")
         return result("subagent", "cc_billing_subagent", "reported")
-    if inputs and any(new_text.startswith(prefix) for prefix in SELF_PROMPTS):
+    if inputs and all(any(read_text(p.payload.get("content"), reader).startswith(prefix)
+                          for prefix in SELF_PROMPTS) for p in inputs):
         evidence.append(Evidence("new_input_template", new_refs))
         return result("self_prompt", "cc_new_input_template")
     if "stop-condition hook" in system and not tools:
@@ -81,9 +83,20 @@ def classify(step, signals, context, reader):
     return result("other", "unclassified", "unresolved", "insufficient_evidence")
 
 
-def origin(step, new_parts, reader):
+def is_sidecar(step, part, reader):
+    if step.client not in {"claude", "claude_code"} or step.client_version not in VERIFIED:
+        return False
+    text = read_text(part.payload.get("content"), reader).strip()
+    return bool(re.fullmatch(r"(?:<system-reminder>[\s\S]*?</system-reminder>\s*)+", text)
+                or re.fullmatch(r"<total_tokens>[\s\S]*?</total_tokens>", text))
+
+
+def origin(step, new_parts, reader, signals=()):
+    if any(s.confidence == "reported" and (s.type == "subagent" and s.value == "true"
+           or s.type in {"parent_session", "parent_executor"}) for s in signals):
+        return "machine", "reported_subagent"
     if step.client in {"claude", "claude_code"} and step.client_version in VERIFIED:
-        text = "\n".join(read_text(p.payload.get("content"), reader) for p in new_parts)
-        if any(text.startswith(prefix) for prefix in SELF_PROMPTS + MACHINE_NOTIFICATIONS):
+        texts = [read_text(p.payload.get("content"), reader).strip() for p in new_parts]
+        if texts and all(any(text.startswith(prefix) for prefix in SELF_PROMPTS + MACHINE_NOTIFICATIONS) for text in texts):
             return "machine", "verified_client_injection"
     return "human", "default_human"

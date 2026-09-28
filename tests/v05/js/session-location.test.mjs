@@ -7,6 +7,15 @@ import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
 import {createContracts} from '../../../src/static/v05/services/contracts.mjs';
 import {guide,operation,object,envelope,deferred} from './support.mjs';
 
+test('uncertain turns and auxiliary or unassigned records stay visible and openable',()=>{
+  for(const language of ['zh','en','ja']){
+    const t=key=>ui(key,language),state={language,sessionSearch:'',sessions:{pages:[],status:'idle'},openTurns:[],conversationStatus:'ready',conversation:{data:{session:{session_id:'s',source_id:'source'},turns:[{turn_id:'t',step_ids:['step1'],origin:'human',end_state:'unknown',coverage:['predecessor_unresolved']}],unresolved_step_ids:['auxiliary1','orphan2']},next:{page:null}}};
+    const html=renderSessions(state,t,()=> '');
+    assert.match(html,/data-value="auxiliary1"/);assert.match(html,/data-value="orphan2"/);
+    assert.ok(html.includes(t('turn_predecessor_unresolved')));assert.ok(html.includes(t('unassigned_steps')));
+  }
+});
+
 test('recording location loads the fixed turn directory beyond 100, then finds the selected node window',async()=>{
   const state={view:'sessions'},calls=[];
   const step={session_id:'session',source_id:'source',turn_id:'turn140',step_id:'step139'};

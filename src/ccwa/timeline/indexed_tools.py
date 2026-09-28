@@ -69,7 +69,8 @@ def pair(work, reader):
                     call = work.get("calls", cid)
                     if eligible(work, step, member, call, direction):
                         candidates.append(cid)
-            ids = tuple(candidates)
+            branch = [cid for cid in candidates if ancestor(work, work.get("calls", cid).step_id, sid)]
+            ids = tuple(branch or candidates)
             state = "paired" if len(ids) == 1 else "ambiguous" if ids else "unmatched"
             if not ids and result.call_id and any(p.payload.get("call_id") == result.call_id for p in work.linked("history", sid)):
                 state = "history_only"

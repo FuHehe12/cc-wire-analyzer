@@ -72,7 +72,7 @@ def rebuild(steps, *, content_reader=None, budget=None, checkpoint=None):
         if not members[sid].session_id and sid in connected:
             members[sid] = replace(members[sid], candidate_group_id=identity("candidate", group(sid)), confidence="inferred")
     usable = tuple(step for step in steps if contexts[step.step_id].reason != "content_unavailable")
-    turns, retries = build_turns(usable, members, contexts, signals, reader)
+    turns, retries = build_turns(usable, members, contexts, signals, reader, classifications)
     pairing = pair(usable, members, contexts, reader)
     from ccwa.timeline.signals.opencode import triggers
     trigger_relations, trigger_reasons = triggers(usable, pairing, members, relations, reader)

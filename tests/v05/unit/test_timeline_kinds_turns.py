@@ -115,6 +115,8 @@ def test_reported_turn_id_is_used_without_inventing_actor():
     # Explicit input IDs are scoped by a known session in realistic adapters.
     members = {sid: replace(member, session_id="shared") for sid, member in members.items()}
     contexts = {s.step_id: ContextCandidates(s.step_id, (), (), (), None, 0, 0, 0) for s in (first, second)}
-    turns, _ = build_turns([first, second], members, contexts, signals, reader_for([first, second]))
+    reader = reader_for([first, second])
+    classifications = {s.step_id: classify(s, signals[s.step_id], contexts[s.step_id], reader) for s in (first, second)}
+    turns, _ = build_turns([first, second], members, contexts, signals, reader, classifications)
     assert len(turns) == 1 and turns[0].boundary == "reported"
     assert all(m.actor_id is None for m in members.values())

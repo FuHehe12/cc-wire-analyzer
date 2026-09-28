@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from ccwa.protocol.types import ContentRef
+from ccwa.protocol.types import ContentRef, to_dict
 
 
 class MissingContent(Exception):
@@ -66,7 +66,14 @@ def normalized_part(part, reader, *, content=True):
     for key in ("content", "arguments", "signature_ref", "location"):
         ref = part.payload.get(key)
         if isinstance(ref, ContentRef):
-            if content:
+            if key == "arguments" and "parsed_arguments" in part.payload and part.payload.get("argument_error") is None:
+                # JSON whitespace/key order differs between streamed tool output
+                # and the client's next request. Preserve raw refs, compare meaning.
+                canonical = json.dumps(to_dict(part.payload["parsed_arguments"]), ensure_ascii=False,
+                                       sort_keys=True, separators=(",", ":"))
+                data = canonical.encode("utf-8")
+                result[key] = canonical if content else (len(data), hashlib.sha256(data).hexdigest())
+            elif content:
                 result[key] = reader(ref).decode("utf-8")
             else:
                 result[key] = (ref.utf8_bytes, ref.content_hash)

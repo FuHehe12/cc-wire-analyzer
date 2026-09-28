@@ -2,8 +2,8 @@
 """Reported turns or unique-branch inferred turns; retries remain separate steps."""
 from dataclasses import replace
 
-from ccwa.timeline.content import sequence, parameters, user_parts, fingerprint, read_text
-from ccwa.timeline.kinds import origin
+from ccwa.timeline.content import sequence, parameters, user_parts, fingerprint, read_text, parts_in
+from ccwa.timeline.kinds import origin, is_sidecar
 from ccwa.timeline.types import Turn, RetryGroup, Evidence, ObjectRef, identity
 
 
@@ -16,13 +16,41 @@ def request_key(step, reader):
             "parameters": parameters(parsed, reader), "history": sequence(parsed, "request", reader)}
 
 
-def build_turns(steps, memberships, contexts, signals, reader):
+def retry_scope(step, member):
+    return (step.source_id, step.identity_scope, step.upstream_scope,
+            member.actor_id or member.session_id or "unreported")
+
+
+def turn_inputs(step, context, reader):
+    if context.reason in {None, "initial_input"}:
+        parts = user_parts(step.parsed, context.new_input_part_ids)
+    else:
+        # A missing predecessor cannot erase visible human input. The final
+        # user container is only a candidate boundary; never reuse all history.
+        pairs = [(box, part) for box, part in parts_in(step.parsed, "request")
+                 if box.parent_id is None and box.role not in {"system", "developer"}]
+        last = pairs[-1][0] if pairs else None
+        parts = [part for box, part in pairs if last and box.container_id == last.container_id
+                 and box.role == "user" and part.kind == "text"]
+    return [part for part in parts if not is_sidecar(step, part, reader)]
+
+
+def turn_coverage(context, boundary):
+    if context.reason not in {None, "initial_input"}:
+        return ("predecessor_unresolved", context.reason)
+    return ("start_inferred",) if boundary == "inferred" else ()
+
+
+def build_turns(steps, memberships, contexts, signals, reader, classifications):
     turns, step_turn, retries = [], {}, []
     request_index = {}
     by_id = {s.step_id: s for s in steps}
     for step in sorted(steps, key=lambda s: s.order()):
         sid, member, context = step.step_id, memberships[step.step_id], contexts[step.step_id]
-        scoped = (step.source_id, step.identity_scope, member.actor_id or member.session_id or sid)
+        if classifications[sid].kind in {"count_tokens", "security", "title", "compact", "hook_eval", "notify_eval", "quota_probe"}:
+            continue
+        scoped = retry_scope(step, member)
+        inputs = turn_inputs(step, context, reader)
         key = request_key(step, reader)
         digest = fingerprint(key)
         previous = request_index.get(scoped + (digest,), [])
@@ -52,20 +80,17 @@ def build_turns(steps, memberships, contexts, signals, reader):
                 continue
             boundary = "reported"
         else:
-            if context.reason not in {None, "initial_input"}:
-                continue
-            if not context.new_input_part_ids:
-                if len(context.predecessors) == 1 and context.predecessors[0] in step_turn:
+            if not inputs:
+                if context.reason is None and len(context.predecessors) == 1 and context.predecessors[0] in step_turn:
                     ti = step_turn[context.predecessors[0]]
                     turns[ti] = replace(turns[ti], step_ids=turns[ti].step_ids + (sid,))
                     step_turn[sid] = ti
                 continue
-            turn_id = identity("turn", step.source_id, sid, list(context.new_input_part_ids))
-            boundary = "inferred"
-        inputs = user_parts(step.parsed, context.new_input_part_ids)
-        who, basis = origin(step, inputs, reader)
+            turn_id = identity("turn", step.source_id, sid, [p.part_id for p in inputs])
+            boundary = "inferred" if context.reason in {None, "initial_input"} else "unresolved"
+        who, basis = origin(step, inputs, reader, signals[sid])
         branch = member.actor_id or member.candidate_group_id or identity("branch", sid)
         turns.append(Turn(turn_id, branch, tuple(ObjectRef("part", p.part_id) for p in inputs), who, basis,
-                          boundary, (sid,), coverage=("start_inferred",) if boundary == "inferred" else ()))
+                          boundary, (sid,), coverage=turn_coverage(context, boundary)))
         step_turn[sid] = len(turns) - 1
     return tuple(turns), tuple(retries)

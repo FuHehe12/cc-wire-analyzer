@@ -46,7 +46,8 @@ def test_mutual_server_reference_cycles_not_used_as_branch():
     out = rebuild([first, second])
     assert all(r.state == "conflict" for r in out.relations)
     assert all(ctx.reason == "relation_conflict" for ctx in out.contexts.values())
-    assert not out.turns
+    assert len(out.turns) == 2
+    assert all(len(t.step_ids) == 1 and "predecessor_unresolved" in t.coverage for t in out.turns)
 
 
 def test_opencode_paired_structured_result_can_trigger_but_body_text_cannot():
