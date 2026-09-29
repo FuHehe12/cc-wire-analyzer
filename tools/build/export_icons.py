@@ -5,6 +5,7 @@
 """Export application icon resources from the approved, unmodified PNG master.
 
 Run from any directory: uv run tools/build/export_icons.py
+The master is drawn by tools/build/app_icon.html and rendered by render_icon.py.
 These versioned runtime assets let a checkout run/build without an image tool.
 Pillow is only needed when changing the artwork, not by the application.
 """
@@ -24,7 +25,11 @@ _MAC_CORNER = 185 / 1024         # 圆角半径比例（约 0.225 × 板宽）
 
 
 def _mac_masked(master: Image.Image) -> Image.Image:
-    """对原画应用 mac 网格遮罩：板外透明。原画（app.png）保持已采纳设计不动。"""
+    """对原画应用 mac 网格遮罩：板外透明。原画（app.png）保持已采纳设计不动。
+    原画自己已按 mac 网格画好、板外透明（260927 起的光谱镜片就是）时原样返回，
+    否则会把画在板外的投影切掉。"""
+    if _corners_transparent(master):
+        return master
     size = master.width
     plate = round(size * _MAC_PLATE)
     off = (size - plate) // 2
@@ -37,6 +42,13 @@ def _mac_masked(master: Image.Image) -> Image.Image:
     return out
 
 
+def _corners_transparent(image: Image.Image) -> bool:
+    """四角各 1/16 边长的方块内全透明。"""
+    alpha, k = image.getchannel("A"), image.width // 16
+    boxes = [(0, 0), (image.width - k, 0), (0, image.height - k), (image.width - k, image.height - k)]
+    return all(alpha.crop((x, y, x + k, y + k)).getextrema()[1] == 0 for x, y in boxes)
+
+
 def main() -> None:
     with Image.open(ICONS / "app.png") as source:
         if source.width != source.height:
@@ -47,11 +59,15 @@ def main() -> None:
             ICONS / f"app-{size}.png", optimize=True)
     master.resize((256, 256), Image.Resampling.LANCZOS).save(
         ICONS / "app.ico", sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)])
-    _mac_masked(master).resize((1024, 1024), Image.Resampling.LANCZOS).save(ICONS / "app.icns")
+    mac = _mac_masked(master)
+    # 守住 260919 的教训：mac 两个出口四角必须透明，否则程序坞里是直角白卡
+    if not _corners_transparent(mac):
+        raise ValueError("mac icon corners are not transparent; Dock would show a square white card")
+    mac.resize((1024, 1024), Image.Resampling.LANCZOS).save(ICONS / "app.icns")
     # 运行时 Dock 图标：desktop.py 经 webview.start(icon=…) 在 mac 上会
     # setApplicationIconImage 覆盖 bundle icns（pywebview cocoa.py 实测行为）——
     # 传不透明原画会把「白卡」在启动瞬间盖回来，故 mac 必须用遮罩版。
-    _mac_masked(master).resize((256, 256), Image.Resampling.LANCZOS).save(ICONS / "app-mac.png")
+    mac.resize((256, 256), Image.Resampling.LANCZOS).save(ICONS / "app-mac.png")
     (ROOT / "site" / "assets" / "favicon.png").write_bytes((ICONS / "app-64.png").read_bytes())
     for size in (192, 512):
         master.resize((size, size), Image.Resampling.LANCZOS).save(

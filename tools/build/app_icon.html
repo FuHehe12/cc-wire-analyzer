@@ -1,0 +1,140 @@
+<!doctype html>
+<!--
+  应用图标的设计源：光谱镜片（260927 选定）。整张图由下面的 Canvas 代码画出，不依赖外部图片和字体。
+  直接用浏览器打开可以看图；改完图案运行 uv run tools/build/render_icon.py 生成原图 src/static/icons/app.png，
+  再运行 uv run tools/build/export_icons.py 导出各平台图标。
+  画布 1024×1024，按 mac 图标网格画：底板占 824/1024 居中，板外透明（只有投影）。
+  板外必须透明：mac 不会替应用裁圆角，板外不透明在程序坞里就是一张直角白卡（260919 踩过）。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>CC Wire Analyzer 应用图标</title>
+<style>
+  body { margin: 0; background: #fff; }
+  canvas { display: block; width: 512px; height: 512px; }
+  pre { display: none; }
+</style>
+</head>
+<body>
+<canvas id="icon" width="1024" height="1024"></canvas>
+<pre id="png"></pre>
+<script>
+const PLATE = { x: 100, y: 100, w: 824, r: 185 };
+// 镜片里的五条带对应报文拆出来的五个部分：系统提示、工具、消息、思考、输出
+const BANDS = ['#7B61FF', '#2E7BFF', '#10B7A4', '#FF8A34', '#FF4F79'];
+
+function hex(h) { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+function shade(h, k) { const [r, g, b] = hex(h); return `rgb(${r * k | 0},${g * k | 0},${b * k | 0})`; }
+function tint(h, k) { const [r, g, b] = hex(h); return `rgb(${r + (255 - r) * k | 0},${g + (255 - g) * k | 0},${b + (255 - b) * k | 0})`; }
+function platePath(ctx, inset = 0) {
+  const { x, y, w, r } = PLATE;
+  ctx.beginPath(); ctx.roundRect(x + inset, y + inset, w - 2 * inset, w - 2 * inset, r - inset);
+}
+
+// 底板：两层投影 + 上白下灰的微渐变 + 上沿内高光
+function drawPlate(ctx) {
+  const { y, w } = PLATE;
+  ctx.save();
+  ctx.shadowColor = 'rgba(24,32,64,.16)'; ctx.shadowBlur = 64; ctx.shadowOffsetY = 26;
+  platePath(ctx); ctx.fillStyle = '#F6F7FA'; ctx.fill();
+  ctx.shadowColor = 'rgba(24,32,64,.14)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
+  const g = ctx.createLinearGradient(0, y, 0, y + w);
+  g.addColorStop(0, '#FFFFFF'); g.addColorStop(1, '#ECEFF5');
+  platePath(ctx); ctx.fillStyle = g; ctx.fill();
+  ctx.restore();
+  ctx.save(); platePath(ctx); ctx.clip();
+  const e = ctx.createLinearGradient(0, y, 0, y + w);
+  e.addColorStop(0, 'rgba(255,255,255,1)'); e.addColorStop(.35, 'rgba(255,255,255,0)');
+  e.addColorStop(.85, 'rgba(255,255,255,0)'); e.addColorStop(1, 'rgba(210,218,235,.9)');
+  ctx.strokeStyle = e; ctx.lineWidth = 10; platePath(ctx, 4); ctx.stroke();
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(30,40,80,.07)'; ctx.lineWidth = 2; platePath(ctx, 1); ctx.stroke();
+}
+
+function drawLens(ctx) {
+  ctx.save(); platePath(ctx); ctx.clip();
+  const O = { x: 512, y: 500 }, R = 262, RIM = 34;
+
+  // 镜片下方的淡紫蓝散射光和接触阴影
+  ctx.save(); ctx.translate(O.x, O.y + R * .72); ctx.scale(1, .32);
+  const gc = ctx.createRadialGradient(0, 0, 0, 0, 0, R * 1.05);
+  gc.addColorStop(0, 'rgba(123,97,255,.26)'); gc.addColorStop(.5, 'rgba(46,123,255,.12)'); gc.addColorStop(1, 'rgba(46,123,255,0)');
+  ctx.fillStyle = gc; ctx.beginPath(); ctx.arc(0, 0, R * 1.05, 0, 7); ctx.fill(); ctx.restore();
+  ctx.save(); ctx.translate(O.x, O.y + R + 36); ctx.scale(1, 30 / (R * .82));
+  const gd = ctx.createRadialGradient(0, 0, 0, 0, 0, R * .82);
+  gd.addColorStop(0, 'rgba(30,40,90,.22)'); gd.addColorStop(1, 'rgba(30,40,90,0)');
+  ctx.fillStyle = gd; ctx.beginPath(); ctx.arc(0, 0, R * .82, 0, 7); ctx.fill(); ctx.restore();
+
+  // 镜框：三层投影托出厚度
+  ctx.save();
+  ctx.shadowColor = 'rgba(30,40,90,.20)'; ctx.shadowBlur = 60; ctx.shadowOffsetY = 30;
+  ctx.beginPath(); ctx.arc(O.x, O.y, R + RIM, 0, 7); ctx.fillStyle = '#EEF1F7'; ctx.fill();
+  ctx.shadowColor = 'rgba(30,40,90,.16)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 8;
+  ctx.fill();
+  ctx.shadowColor = 'rgba(30,40,90,.20)'; ctx.shadowBlur = 3; ctx.shadowOffsetY = 1.5;
+  const gr = ctx.createLinearGradient(0, O.y - R - RIM, 0, O.y + R + RIM);
+  gr.addColorStop(0, '#FFFFFF'); gr.addColorStop(.55, '#E6EAF3'); gr.addColorStop(1, '#C9D1E3');
+  ctx.fillStyle = gr; ctx.fill();
+  ctx.restore();
+  // 镜框顶面的环形高光，上亮下暗
+  const gt = ctx.createLinearGradient(0, O.y - R - RIM, 0, O.y + R + RIM);
+  gt.addColorStop(0, 'rgba(255,255,255,1)'); gt.addColorStop(.5, 'rgba(255,255,255,0)'); gt.addColorStop(1, 'rgba(255,255,255,.7)');
+  ctx.strokeStyle = gt; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(O.x, O.y, R + RIM - 3, 0, 7); ctx.stroke();
+  // 镜框内沿往里收的斜面，上暗下亮
+  const gg = ctx.createLinearGradient(0, O.y - R, 0, O.y + R);
+  gg.addColorStop(0, '#A9B4CC'); gg.addColorStop(.5, '#D5DBE8'); gg.addColorStop(1, '#FFFFFF');
+  ctx.beginPath(); ctx.arc(O.x, O.y, R + 9, 0, 7); ctx.fillStyle = gg; ctx.fill();
+
+  // 镜片：五条彩色横带
+  ctx.save(); ctx.beginPath(); ctx.arc(O.x, O.y, R, 0, 7); ctx.clip();
+  ctx.fillStyle = '#E9EDF4'; ctx.fillRect(O.x - R, O.y - R, 2 * R, 2 * R);
+  const n = BANDS.length, gap = 9, h = (2 * R - gap * (n - 1)) / n, x0 = O.x - R, x1 = O.x + R;
+  BANDS.forEach((c, i) => {
+    const y = O.y - R + i * (h + gap);
+    const g = ctx.createLinearGradient(x0, 0, x1, 0);
+    g.addColorStop(0, shade(c, .86)); g.addColorStop(.5, tint(c, .12)); g.addColorStop(1, shade(c, .86));
+    ctx.fillStyle = g; ctx.fillRect(x0, y, 2 * R, h);
+    // 每条带上沿亮、下沿暗，像一根圆棒
+    const gv = ctx.createLinearGradient(0, y, 0, y + h);
+    gv.addColorStop(0, 'rgba(255,255,255,.34)'); gv.addColorStop(.35, 'rgba(255,255,255,.06)');
+    gv.addColorStop(.7, 'rgba(0,0,0,0)'); gv.addColorStop(1, 'rgba(10,15,50,.14)');
+    ctx.fillStyle = gv; ctx.fillRect(x0, y, 2 * R, h);
+  });
+  // 边缘压暗做出球面深度，上沿压得更重（镜框投进来的影子）
+  const gvg = ctx.createRadialGradient(O.x, O.y + R * .12, R * .5, O.x, O.y, R);
+  gvg.addColorStop(0, 'rgba(10,20,60,0)'); gvg.addColorStop(1, 'rgba(10,20,60,.30)');
+  ctx.fillStyle = gvg; ctx.fillRect(x0, O.y - R, 2 * R, 2 * R);
+  // 上半一层很淡的白雾，更通透
+  const gm = ctx.createLinearGradient(0, O.y - R, 0, O.y + R);
+  gm.addColorStop(0, 'rgba(255,255,255,.22)'); gm.addColorStop(.5, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gm; ctx.fillRect(x0, O.y - R, 2 * R, 2 * R);
+  // 左上一道弯月形反光：两个圆相减，边缘清楚
+  ctx.save();
+  ctx.beginPath(); ctx.arc(O.x, O.y, R * .9, 0, 7);
+  ctx.arc(O.x + R * .12, O.y + R * .16, R * .92, 0, 7, true);
+  ctx.clip('evenodd');
+  const gs = ctx.createLinearGradient(O.x - R * .7, O.y - R * .7, O.x + R * .2, O.y);
+  gs.addColorStop(0, 'rgba(255,255,255,.85)'); gs.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gs; ctx.fillRect(x0, O.y - R, 2 * R, 2 * R);
+  ctx.restore();
+  // 右下一点反射光
+  const gb = ctx.createRadialGradient(O.x + R * .45, O.y + R * .62, 0, O.x + R * .45, O.y + R * .62, R * .38);
+  gb.addColorStop(0, 'rgba(255,255,255,.38)'); gb.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gb; ctx.fillRect(x0, O.y, 2 * R, R);
+  ctx.restore();
+  // 镜片边缘：一圈暗线加一圈亮线
+  ctx.strokeStyle = 'rgba(20,30,70,.18)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(O.x, O.y, R + 1, 0, 7); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(O.x, O.y, R - 2, 0, 7); ctx.stroke();
+  ctx.restore();
+}
+
+const canvas = document.getElementById('icon');
+const ctx = canvas.getContext('2d');
+drawPlate(ctx);
+drawLens(ctx);
+// render_icon.py 从这里取 PNG
+document.getElementById('png').textContent = canvas.toDataURL('image/png');
+</script>
+</body>
+</html>
