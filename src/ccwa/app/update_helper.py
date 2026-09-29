@@ -1,6 +1,7 @@
 # feature_ids: APP-01, APP-02, NFR-02, NFR-07
 """Copied native supervisor survives both GUI exit and one failed installer worker."""
 import os
+import logging
 from pathlib import Path
 import shutil
 import subprocess
@@ -127,6 +128,22 @@ def _permitted_new_gui(journal):
 
 
 def recover_pending(config):
+    """A failed recovery launch must leave the installed desktop accessible."""
+    try:
+        return _recover_pending(config)
+    except (AppError, OSError, ValueError, KeyError, TypeError) as error:
+        reason = error.details.get("reason", error.code) if isinstance(error, AppError) else "update_helper_start_failed"
+        try:
+            path = config.home/"updates"/"install-state.json"
+            state = read_json(path)
+            if state and state.get("phase") not in TERMINAL:
+                write_json(path, state | {"phase": "recovery_required", "error": reason}, current_user_sid())
+        except (AppError, OSError, ValueError, TypeError):
+            logging.getLogger(__name__).error("Update recovery could not persist its failure (%s)", type(error).__name__)
+        return False
+
+
+def _recover_pending(config):
     """True hands this startup to a helper; caller exits instead of opening UI."""
     if not getattr(sys, "frozen", False):
         return False
@@ -165,15 +182,23 @@ def recover_pending(config):
     if not gate.acquire():
         return True
     try:
+        attempts = journal.state.get("recovery_launch_attempts", 0)
+        if type(attempts) is not int or not 0 <= attempts < 3:
+            journal.mark("recovery_required", error="update_helper_start_failed")
+            return False
         helper = journal.state.get("helper") or prepare_helper(config)
         witness = ProcessIdentity(os.getpid())
         try:
-            journal.mark(journal.state["phase"], helper=helper, original_gui=witness.record(), worker_ready=False)
+            journal.mark(journal.state["phase"], helper=helper, original_gui=witness.record(), worker_ready=False,
+                recovery_launch_attempts=attempts+1)
         finally:
             witness.close()
     finally:
         gate.close()
-    launch_helper(config, journal, os.getpid())
+    child = launch_helper(config, journal, os.getpid())
+    if child.poll() is not None:
+        journal.mark("recovery_required", error="update_helper_start_failed")
+        return False
     return True
 
 

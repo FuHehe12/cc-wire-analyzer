@@ -424,3 +424,58 @@ def test_cleanup_failure_does_not_rollback_healthy_new_version(install_fixture, 
     assert journal.state["cleanup_error"] == "update_cleanup_pending"
     assert journal.target.read_bytes() == new and journal.sibling("old").read_bytes() == old
     assert ("stop",) not in native.events
+
+@pytest.mark.parametrize("damage", ["missing_helper", "changed_helper", "copy_failure", "launch_failure"])
+def test_recovery_helper_failure_opens_desktop_repeatedly(install_fixture, monkeypatch, damage):
+    config, journal, old, _ = install_fixture
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(update_helper.sys, "executable", str(journal.target))
+    helper = journal.root / ("helper-"+str(uuid4())+".exe")
+    helper.write_bytes(old if damage != "changed_helper" else b"changed")
+    journal.mark("replacing", helper={"path": str(helper), "sha256": journal.plan["target_sha256"]})
+    if damage == "missing_helper":
+        helper.unlink()
+    if damage == "copy_failure":
+        journal.state.pop("helper")
+        journal.mark("replacing")
+        monkeypatch.setattr(update_helper, "prepare_helper", lambda config: (_ for _ in ()).throw(OSError("disk full")))
+    if damage == "launch_failure":
+        monkeypatch.setattr(update_helper, "launch_helper", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("blocked")))
+    for _ in range(3):
+        assert update_helper.recover_pending(config) is False
+        assert install_status(config.home)["install_phase"] == "recovery_required"
+    assert journal.target.read_bytes() == old
+
+
+def test_repeated_pre_worker_crashes_have_persistent_start_limit(install_fixture, monkeypatch):
+    config, journal, old, _ = install_fixture
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(update_helper.sys, "executable", str(journal.target))
+    journal.mark("replacing", helper={"path": "injected", "sha256": "injected"})
+    calls = []
+    monkeypatch.setattr(update_helper, "launch_helper", lambda *args: calls.append(True) or SimpleNamespace(poll=lambda: None))
+    for _ in range(8):
+        update_helper.recover_pending(config)
+    assert len(calls) == 3
+    assert install_status(config.home)["install_phase"] == "recovery_required"
+    assert journal.target.read_bytes() == old
+
+
+@pytest.mark.parametrize("damage", ["missing", "invalid"])
+def test_completed_cleanup_without_plan_does_not_invalidate_install(install_fixture, monkeypatch, damage):
+    config, journal, old, new = install_fixture
+    install_plan(config.home, journal.ticket, "previous-boot", executable=journal.target, frozen=True, journal=journal)
+    journal.mark("completed")
+    plan = journal.root / "install.json"
+    if damage == "missing":
+        plan.unlink()
+    else:
+        plan.write_text("{")
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    for _ in range(3):
+        assert update_helper.recover_pending(config) is False
+        state = json.loads(journal.path.read_bytes())
+        assert state["phase"] == "completed" and state["cleanup_error"]
+        assert not install_status(config.home)["recovery_required"]
+    assert journal.target.read_bytes() == new
+    assert journal.sibling("old").read_bytes() == old
