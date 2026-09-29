@@ -95,3 +95,55 @@ def test_failure_after_commit_does_not_duplicate_facts_during_recovery(tmp_path)
         assert len([e for e in record["events"] if e["kind"] == "exchange_end"]) == 1
     finally:
         store.close()
+
+@pytest.mark.parametrize("failure_phase", ["begin", "finish"])
+def test_delete_day_cancels_failed_write_recovery_without_reopening(tmp_path, monkeypatch, failure_phase):
+    import threading
+    from ccwa.core.ids import DayRef
+    from ccwa.store.artifacts import ArtifactStore
+    from ccwa.store.bundle import BundleManager
+    from ccwa.store.maintenance import Maintenance
+
+    broken = False
+    prepared, retried = threading.Event(), threading.Event()
+    def fault(stage, value):
+        if stage == "before_raw_commit" and broken:
+            raise OSError(errno.ENOSPC, "synthetic disk full")
+    store = CaptureStore(tmp_path, fault_hook=fault).start()
+    try:
+        broken = failure_phase == "begin"
+        handle = store.begin(ExchangeStart("line", "POST", "/v1/messages", "https://synthetic.invalid"))
+        assert store.flush()
+        broken = True
+        store.append(handle, "response", b"pending tail")
+        store.finish(handle, status_code=200)
+        assert store.flush() and store.health()["pending_recovery"] == 1
+        ref = DayRef(store.source_id, handle.day)
+        original_retry = store._recovery.retry
+        def tracked_retry(*args, **kwargs):
+            try:
+                return original_retry(*args, **kwargs)
+            finally:
+                if prepared.is_set():
+                    retried.set()
+        monkeypatch.setattr(store._recovery, "retry", tracked_retry)
+        def maintenance_fault(stage, value):
+            nonlocal broken
+            if stage == "prepared":
+                broken = False
+                prepared.set()
+                assert retried.wait(3), "Writer must visit retry while deletion owns the day"
+        bundles = BundleManager(store, ArtifactStore(tmp_path).start(), fault_hook=maintenance_fault)
+        result = Maintenance(bundles).delete([ref], expected_catalog_revision=store.catalog.revision)
+        assert result["state"] == "completed"
+        assert store.get_days() == []
+        assert store.flush()
+    finally:
+        store.close()
+    assert not (tmp_path / "local" / handle.day / "raw.sqlite").exists()
+    restarted = CaptureStore(tmp_path).start()
+    try:
+        assert restarted.get_days() == [] and restarted.list_exchanges() == []
+        assert not restarted.health()["degraded"]
+    finally:
+        restarted.close()

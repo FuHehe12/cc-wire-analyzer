@@ -224,7 +224,7 @@ class Maintenance:
                 for item in items:
                     parameters = (item["source_id"], item["day"])
                     connection.execute("DELETE FROM exchange_locations WHERE source_id=? AND day=?", parameters)
-                    connection.execute("UPDATE ingest_receipts SET state='deleted' WHERE source_id=? AND day=? AND state='ready'", parameters)
+                    connection.execute("UPDATE ingest_receipts SET state='deleted' WHERE source_id=? AND day=? AND state IN ('pending','ready')", parameters)
                     connection.execute("DELETE FROM days WHERE source_id=? AND day=?", parameters)
                 if connection.execute("SELECT 1 FROM sqlite_master WHERE name='generation_roots'").fetchone():
                     removed = {(item["source_id"], item["day"]) for item in items}

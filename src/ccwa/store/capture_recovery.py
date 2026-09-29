@@ -50,10 +50,19 @@ class CaptureRecovery:
             elif kind == "finish":
                 entry["finish"] = data
 
-    def retry(self, catalog, open_day, fault):
+    def retry(self, catalog, open_day, fault, *, blocked=()):
         recovered = 0
         for key, entry in list(self.pending.items())[:32]:
             handle = entry["handle"]
+            if (str(handle.key.source_id), handle.day) in blocked:
+                continue
+            state = catalog.recovery_state(handle.key, handle.day)
+            if state == "deleted":
+                self.bytes -= entry["bytes"]
+                del self.pending[key]
+                continue
+            if state == "busy":
+                continue
             raw = open_day(handle.day)
             try:
                 record = raw.record(handle.key.exchange_id)

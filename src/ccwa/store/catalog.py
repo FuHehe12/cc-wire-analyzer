@@ -67,21 +67,32 @@ class Catalog:
 
     def reserve(self, key: ExchangeKey, day: str) -> int:
         with opened(self.path) as connection, transaction(connection):
-            row = connection.execute("SELECT ingest_seq,state FROM ingest_receipts WHERE source_id=? AND exchange_id=? ORDER BY ingest_seq DESC LIMIT 1",
-                                     (str(key.source_id), str(key.exchange_id))).fetchone()
-            if row:
-                if row["state"] == "aborted":
-                    raise AppError("integrity_failed", details={"reason": "aborted_identity_reuse"})
-                return row["ingest_seq"]
             day_row = connection.execute("SELECT storage_class,state FROM days WHERE source_id=? AND day=?",
                                          (str(key.source_id), day)).fetchone()
             if day_row and tuple(day_row) != ("local", "ready"):
                 raise AppError("day_busy")
+            row = connection.execute("SELECT ingest_seq,state FROM ingest_receipts WHERE source_id=? AND exchange_id=? ORDER BY ingest_seq DESC LIMIT 1",
+                                     (str(key.source_id), str(key.exchange_id))).fetchone()
+            if row:
+                if row["state"] in {"aborted", "deleted"}:
+                    raise AppError("integrity_failed", details={"reason": "aborted_identity_reuse"})
+                return row["ingest_seq"]
             connection.execute("INSERT OR IGNORE INTO days VALUES(?,?, 'local','ready',1,?,NULL)",
                                (str(key.source_id), day, now_us()))
             result = connection.execute("INSERT INTO ingest_receipts(source_id,exchange_id,day,state) VALUES(?,?,?,'pending')",
                                         (str(key.source_id), str(key.exchange_id), day))
             return result.lastrowid
+
+    def recovery_state(self, key: ExchangeKey, day: str) -> str:
+        """Check durable deletion before a failed writer opens any fact file."""
+        with opened(self.path, readonly=True) as connection:
+            receipt = connection.execute("SELECT state FROM ingest_receipts WHERE source_id=? AND exchange_id=? ORDER BY ingest_seq DESC LIMIT 1",
+                (str(key.source_id), str(key.exchange_id))).fetchone()
+            if receipt and receipt[0] in {"deleted", "aborted"}:
+                return "deleted"
+            row = connection.execute("SELECT storage_class,state FROM days WHERE source_id=? AND day=?",
+                (str(key.source_id), day)).fetchone()
+            return "writable" if row is None or tuple(row) == ("local", "ready") else "busy"
 
     def confirm(self, key: ExchangeKey) -> int:
         with opened(self.path) as connection, transaction(connection):
@@ -168,6 +179,8 @@ class Catalog:
             rows = connection.execute("SELECT * FROM ingest_receipts WHERE state='pending' ORDER BY ingest_seq").fetchall()
         for row in rows:
             key = ExchangeKey(row["source_id"], row["exchange_id"])
+            if self.recovery_state(key, row["day"]) != "writable":
+                continue
             path = self.path_for(DayRef(key.source_id, row["day"]))
             exists = False
             if path.exists():

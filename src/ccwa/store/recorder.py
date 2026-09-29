@@ -364,7 +364,9 @@ class CaptureStore:
         if not self._recovery.pending:
             return
         try:
-            self._recovery.retry(self.catalog, self._open_day, self._fault)
+            with self._condition:
+                blocked = frozenset(self._blocked_days)
+            self._recovery.retry(self.catalog, self._open_day, self._fault, blocked=blocked)
             with self._condition:
                 self.catalog_revision = self.catalog.revision
                 if not self._recovery.pending:
