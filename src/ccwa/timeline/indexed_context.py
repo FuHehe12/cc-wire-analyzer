@@ -35,7 +35,10 @@ def prepare(work, reader):
             work.link("response", scope(step)+(rid,), step.step_id, step.step_id, ordinal)
         request = sequence(step.parsed, "request", reader, content=False)
         for index in range(len(step.parsed.response.candidates)):
-            full = request+sequence(step.parsed, "response", reader, content=False, candidate=index)
+            response = sequence(step.parsed, "response", reader, content=False, candidate=index)
+            if not response:
+                continue
+            full = request+response
             work.link("prefix", scope(step)+(step.parsed.protocol, len(full), fingerprint(full)),
                 (step.step_id, f"{index:020d}"), (step.step_id, index), ordinal)
 

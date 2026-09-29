@@ -34,7 +34,10 @@ class ContextIndex:
             try:
                 request = sequence(step.parsed, "request", reader, content=False)
                 for i in range(len(step.parsed.response.candidates)):
-                    full = request + sequence(step.parsed, "response", reader, content=False, candidate=i)
+                    response = sequence(step.parsed, "response", reader, content=False, candidate=i)
+                    if not response:
+                        continue  # Error-only attempts are retries, not history predecessors.
+                    full = request + response
                     key = scope + (step.parsed.protocol, len(full), fingerprint(full))
                     self.prefixes[key].append((step, i))
             except MissingContent:

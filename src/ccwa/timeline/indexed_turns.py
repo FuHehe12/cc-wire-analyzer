@@ -1,7 +1,10 @@
 # feature_ids: SEQ-01, SEQ-02, SEQ-03
 """Turns and retry groups retain member rows in the work index, not tuples."""
+from dataclasses import replace
+
 from ccwa.timeline.content import fingerprint, user_parts
 from ccwa.timeline.kinds import origin
+from ccwa.timeline.continuation import continuation_turn, continuation_coverage
 from ccwa.timeline.turns import request_key, retry_scope, turn_inputs, turn_coverage
 from ccwa.timeline.types import Turn, RetryGroup, Evidence, ObjectRef, identity
 
@@ -52,6 +55,13 @@ def build(work, reader):
                 if context.reason is None and len(context.predecessors) == 1:
                     prior_turn = work.get("step_turn", context.predecessors[0])
                     if prior_turn:
+                        append(work, prior_turn, step)
+                else:
+                    prior_turn = continuation_turn(step, context, reader, work.linked("results", sid),
+                        lambda cid: work.get("calls", cid), work.step, lambda previous: work.get("step_turn", previous))
+                    if prior_turn:
+                        turn = work.get("turns", prior_turn)
+                        work.put("turns", prior_turn, replace(turn, coverage=continuation_coverage(turn)))
                         append(work, prior_turn, step)
                 continue
             tid = identity("turn", step.source_id, sid, [p.part_id for p in inputs])

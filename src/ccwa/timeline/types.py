@@ -10,7 +10,7 @@ import hashlib
 from ccwa.core.ids import encode_step_id
 from ccwa.protocol.types import NormalizedExchange, ContentRef, to_dict
 
-RULE_VERSION = "2026-09-28.9"
+RULE_VERSION = "2026-09-29.2"
 
 
 def identity(kind, *values):
@@ -45,6 +45,9 @@ class Step:
     order_utc_us: int | None = None
     status: str = "unknown"
     capture_state: str = "complete"
+    # Request-body capture health alone; response gaps must not block
+    # request-side comparisons (R2-H3).
+    request_capture_state: str = "complete"
     clock_discontinuity: bool = False
 
     @property

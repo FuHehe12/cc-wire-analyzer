@@ -158,12 +158,15 @@ def test_broken_context_with_new_human_input_starts_uncertain_turn(run):
 
 
 def test_failed_request_without_private_identity_is_one_retry_turn(run):
-    steps = loop(headers=(), size=3)
-    failed = replace(steps[0], status="network_error", ended=None)
+    failed = replace(make_step(1, messages=[{"role": "user", "content": "inspect fixture"}],
+        response={"type": "error", "error": {"type": "overloaded_error", "message": "fixture"}},
+        client="claude", version="2.1.280", system="You are Claude Code."), status="upstream_error")
     retry = loop(headers=(), start=10, size=3)[0]
     rows = run([failed, retry, *loop(headers=(), start=10, size=3)[1:]])
     assert rows[0]["turn"]["turn_id"] == rows[1]["turn"]["turn_id"]
     assert len(turn_ids(rows)) == 1
+    assert all(row["turn"] for row in rows)
+    assert all(row["context"]["reason"] is None for row in rows[2:])
 
 
 def test_shared_session_call_id_prefers_unique_context_branch(run):

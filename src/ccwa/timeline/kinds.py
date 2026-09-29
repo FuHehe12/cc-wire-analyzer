@@ -60,7 +60,8 @@ def classify(step, signals, context, reader):
     tools = bool(parsed.request.tools)
     params = parameters(parsed, reader)
     inputs = user_parts(parsed, context.new_input_part_ids if context else ())
-    new_text = "\n".join(read_text(p.payload.get("content"), reader) for p in inputs)
+    visible = [text for p in inputs if (text := input_text(step, p, reader))]
+    new_text = "\n".join(visible)
     new_refs = tuple(ref for p in inputs for ref in p.source_refs)
     if parsed.special and parsed.special.kind == "security":
         evidence.append(Evidence("security_projection", parsed.special.source_refs))
@@ -75,8 +76,7 @@ def classify(step, signals, context, reader):
     if "true" in subagents:
         evidence.extend(Evidence("billing_subagent", (s.source_ref,)) for s in signals if s.type == "subagent")
         return result("subagent", "cc_billing_subagent", "reported")
-    if inputs and all(any(read_text(p.payload.get("content"), reader).startswith(prefix)
-                          for prefix in SELF_PROMPTS) for p in inputs):
+    if visible and all(any(text.startswith(prefix) for prefix in SELF_PROMPTS) for text in visible):
         evidence.append(Evidence("new_input_template", new_refs))
         return result("self_prompt", "cc_new_input_template")
     if "stop-condition hook" in system and not tools:
@@ -93,12 +93,23 @@ def classify(step, signals, context, reader):
     return result("other", "unclassified", "unresolved", "insufficient_evidence")
 
 
-def is_sidecar(step, part, reader):
-    if step.client not in {"claude", "claude_code"} or step.client_version not in VERIFIED:
-        return False
+def input_text(step, part, reader):
+    """Strip only complete non-nested reminder spans in a verified client.
+
+    A reluctant wildcard can backtrack across a closing tag and swallow human
+    text between reminders. Tempered spans cannot cross either tag boundary.
+    Unknown versions and malformed/nested wrappers remain visible input.
+    """
     text = read_text(part.payload.get("content"), reader).strip()
-    return bool(re.fullmatch(r"(?:<system-reminder>[\s\S]*?</system-reminder>\s*)+", text)
-                or re.fullmatch(r"<total_tokens>[\s\S]*?</total_tokens>", text))
+    if step.client in {"claude", "claude_code"} and step.client_version in VERIFIED:
+        text = re.sub(r"<system-reminder>(?:(?!</?system-reminder>)[\s\S])*</system-reminder>", "", text).strip()
+        if re.fullmatch(r"<total_tokens>(?:(?!</?total_tokens>)[\s\S])*</total_tokens>", text):
+            return ""
+    return text
+
+
+def is_sidecar(step, part, reader):
+    return bool(read_text(part.payload.get("content"), reader).strip()) and not input_text(step, part, reader)
 
 
 def origin(step, new_parts, reader, signals=()):
@@ -106,7 +117,7 @@ def origin(step, new_parts, reader, signals=()):
            or s.type in {"parent_session", "parent_executor"}) for s in signals):
         return "machine", "reported_subagent"
     if step.client in {"claude", "claude_code"} and step.client_version in VERIFIED:
-        texts = [read_text(p.payload.get("content"), reader).strip() for p in new_parts]
+        texts = [text for p in new_parts if (text := input_text(step, p, reader))]
         if texts and all(any(text.startswith(prefix) for prefix in SELF_PROMPTS + MACHINE_NOTIFICATIONS) for text in texts):
             return "machine", "verified_client_injection"
     return "human", "default_human"

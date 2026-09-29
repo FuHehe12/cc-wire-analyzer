@@ -70,7 +70,7 @@ def normalized_part(part, reader, *, content=True):
             if key == "arguments" and "parsed_arguments" in part.payload and part.payload.get("argument_error") is None:
                 # JSON whitespace/key order differs between streamed tool output
                 # and the client's next request. Preserve raw refs, compare meaning.
-                canonical = json.dumps(to_dict(part.payload["parsed_arguments"]), ensure_ascii=False,
+                canonical = json.dumps(json_numbers(to_dict(part.payload["parsed_arguments"])), ensure_ascii=False,
                                        sort_keys=True, separators=(",", ":"))
                 data = canonical.encode("utf-8")
                 result[key] = canonical if content else (len(data), hashlib.sha256(data).hexdigest())
@@ -79,6 +79,21 @@ def normalized_part(part, reader, *, content=True):
             else:
                 result[key] = (ref.utf8_bytes, ref.content_hash)
     return result
+
+
+def json_numbers(value):
+    """JSON has a number type, not separate integer/float semantics.
+
+    Canonicalize only exactly integral finite floats. Booleans, strings and
+    non-integral numbers retain their distinct JSON representation.
+    """
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, list):
+        return [json_numbers(item) for item in value]
+    if isinstance(value, dict):
+        return {key: json_numbers(item) for key, item in value.items()}
+    return value
 
 
 def sequence(parsed, direction, reader, *, content=True, candidate=0):

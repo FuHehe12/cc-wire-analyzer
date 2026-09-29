@@ -1,9 +1,11 @@
 # feature_ids: SEQ-01, SEQ-02
 """Reported turns or unique-branch inferred turns; retries remain separate steps."""
 from dataclasses import replace
+from collections import defaultdict
 
 from ccwa.timeline.content import sequence, parameters, user_parts, fingerprint, read_text, parts_in
 from ccwa.timeline.kinds import origin, is_sidecar
+from ccwa.timeline.continuation import continuation_turn, continuation_coverage
 from ccwa.timeline.types import Turn, RetryGroup, Evidence, ObjectRef, identity
 
 
@@ -41,10 +43,14 @@ def turn_coverage(context, boundary):
     return ("start_inferred",) if boundary == "inferred" else ()
 
 
-def build_turns(steps, memberships, contexts, signals, reader, classifications):
+def build_turns(steps, memberships, contexts, signals, reader, classifications, pairing=None):
     turns, step_turn, retries = [], {}, []
     request_index = {}
     by_id = {s.step_id: s for s in steps}
+    results = defaultdict(list)
+    calls = {call.tool_call_id: call for call in pairing.calls} if pairing else {}
+    for result in pairing.results if pairing else ():
+        results[result.step_id].append(result)
     for step in sorted(steps, key=lambda s: s.order()):
         sid, member, context = step.step_id, memberships[step.step_id], contexts[step.step_id]
         if classifications[sid].kind in {"count_tokens", "security", "title", "compact", "hook_eval", "notify_eval", "quota_probe"}:
@@ -85,6 +91,12 @@ def build_turns(steps, memberships, contexts, signals, reader, classifications):
                     ti = step_turn[context.predecessors[0]]
                     turns[ti] = replace(turns[ti], step_ids=turns[ti].step_ids + (sid,))
                     step_turn[sid] = ti
+                else:
+                    ti = continuation_turn(step, context, reader, results[sid], calls.get, by_id.get, step_turn.get)
+                    if ti is not None:
+                        turns[ti] = replace(turns[ti], step_ids=turns[ti].step_ids + (sid,),
+                                            coverage=continuation_coverage(turns[ti]))
+                        step_turn[sid] = ti
                 continue
             turn_id = identity("turn", step.source_id, sid, [p.part_id for p in inputs])
             boundary = "inferred" if context.reason in {None, "initial_input"} else "unresolved"
