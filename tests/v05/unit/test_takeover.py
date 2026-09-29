@@ -130,3 +130,31 @@ def test_restore_original_domain_is_offline_but_still_rejects_self_target(tmp_pa
     finally:
         if subject.lock:
             subject.lock.close()
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("external", ["none", "unrelated", "formatting"])
+def test_absent_config_is_removed_only_when_owned_and_unchanged(tmp_path, restart, external):
+    subject = guard(tmp_path)
+    subject.path.unlink()
+    subject.acquire("http://127.0.0.1:6000/r/x", "owner", "recording")
+    if external == "unrelated":
+        data = json.loads(subject.path.read_bytes())
+        data["theme"] = "user-change"
+        subject.path.write_text(json.dumps(data))
+    elif external == "formatting":
+        subject.path.write_bytes(b"  "+subject.path.read_bytes())
+    if restart:
+        subject.lock.close()
+        subject.lock = None
+        subject.lease = None
+        result = subject.recover()
+    else:
+        result = subject.release()
+    assert result["status"] == "restored"
+    if external == "none":
+        assert not subject.path.exists()
+    else:
+        assert subject.path.exists()
+        if external == "unrelated":
+            assert json.loads(subject.path.read_bytes())["theme"] == "user-change"
+        assert field_value(subject.path.read_bytes()) is MISSING

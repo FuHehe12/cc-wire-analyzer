@@ -70,6 +70,7 @@ class Takeover:
         identity = self._lock()
         try:
             for attempt in range(2):
+                config_present = self.path.exists()
                 raw = self._read()
                 original = field_value(raw)
                 self._old_owner(original)
@@ -84,12 +85,13 @@ class Takeover:
                     "recording_session_id": session_id, "boot_id": self.boot_id, "client": "claude",
                     "config_identity": identity, "original_present": original is not MISSING,
                     "original_value": None if original is MISSING else original,
+                    "config_present": config_present, "patched_sha256": hashlib.sha256(patched_bytes).hexdigest(),
                     "env_present": "env" in document(raw)[1], "patched_value": patched,
                     "backup_id": lease_id, "state": "prepared", "warnings":warnings}
                 self.root.mkdir(parents=True, exist_ok=True)
                 self.write(self.root / f"backup-{lease_id}.json", raw)
                 self._persist()
-                if self._read() != raw:
+                if self._read() != raw or self.path.exists() != config_present:
                     self.lease = None
                     (self.root / "lease.json").unlink(missing_ok=True)
                     if attempt == 0:
@@ -135,7 +137,11 @@ class Takeover:
                     updated = patch_field(updated, ("env",), {}, MISSING)
                 if self._read() != raw:
                     raise AppError("config_changed")
-                self.replace_config(self.path, updated)
+                if (lease.get("config_present") is False and document(updated)[1] == {} and
+                        hashlib.sha256(raw).hexdigest() == lease.get("patched_sha256") and not self.path.is_symlink()):
+                    self.path.unlink()
+                else:
+                    self.replace_config(self.path, updated)
                 if field_value(self._read()) != original:
                     raise AppError("config_changed")
                 result["status"] = "restored"
