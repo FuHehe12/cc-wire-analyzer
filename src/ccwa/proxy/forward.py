@@ -2,6 +2,7 @@
 """Stream wire bytes with network backpressure; recorder calls never await disk."""
 import asyncio
 from datetime import datetime, timezone
+import logging
 import time
 
 from ccwa.core.errors import AppError
@@ -41,7 +42,14 @@ class Forwarder:
             raise AppError("not_found")
         authority, raw_path = line.target(request.raw_path)
         if self.observed is not None:
-            self.observed(line.line_id, user_agent=request.headers.get("User-Agent", ""), path=raw_path.decode("ascii"))
+            # Observation is auxiliary: a broken callback or odd path bytes must
+            # never fail the forwarded request (NFR-04). Diagnostics surface via
+            # clients.last_error as client_observation_failed.
+            try:
+                self.observed(line.line_id, user_agent=request.headers.get("User-Agent", ""),
+                              path=raw_path.decode("ascii", "replace"))
+            except Exception:
+                logging.getLogger(__name__).exception("client observation failed; forwarding continues")
         self.active += 1
         self.routes.connections[line.line_id] += 1
         self.changed()

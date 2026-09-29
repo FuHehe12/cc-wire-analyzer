@@ -1,4 +1,4 @@
-"""A1-04/05: production forwarding over sockets, real captured terminal facts."""
+"""A1-04/05 + R2-L8: production forwarding over sockets, real captured terminal facts."""
 import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -7,6 +7,7 @@ import httpx
 import pytest
 from aiohttp import ClientSession, ClientPayloadError, web
 
+from ccwa.app.clients import Clients
 from ccwa.core.errors import AppError
 from ccwa.proxy.forward import Forwarder
 from ccwa.proxy.routes import Routes, parse_line
@@ -14,14 +15,14 @@ from ccwa.store import CaptureStore
 
 
 @asynccontextmanager
-async def relay(tmp_path, upstream, *, recording=True):
+async def relay(tmp_path, upstream, *, recording=True, observed=None):
     raw = CaptureStore(tmp_path).start()
     routes = Routes()
     line = routes.register(parse_line({"upstream_url": upstream}))
     if recording:
         routes.capture([line.line_id], "synthetic-owner", "synthetic-session")
     listeners = []
-    forward = Forwarder(routes, raw, lambda: listeners, lambda: None)
+    forward = Forwarder(routes, raw, lambda: listeners, lambda: None, observed=observed)
     await forward.start()
     # Test instance only: production defaults stay unchanged.
     forward.client.timeout = httpx.Timeout(connect=.2, read=.2, write=.2, pool=.2)
@@ -72,7 +73,7 @@ async def origin(mode):
         await response.write_eof()
         return response
     app = web.Application()
-    app.router.add_post("/body", handle)
+    app.router.add_post("/{tail:.*}", handle)
     runner = web.AppRunner(app, access_log=None, handler_cancellation=True, shutdown_timeout=1)
     await runner.setup()
     try:
@@ -176,3 +177,59 @@ def test_injected_connect_timeout_preserves_pre_response_boundary(tmp_path):
             assert rows[0]["status_code"] is None
             assert rows[0]["capture_state"] == "partial"
     asyncio.run(run())
+
+
+def test_observation_failure_never_blocks_forwarding(tmp_path):
+    """R2-L8: observation is auxiliary; its failure must not fail the request."""
+    def broken_observer(*args, **kwargs):
+        raise RuntimeError("observer crashed")
+    async def run():
+        async with origin("active") as upstream:
+            async with relay(tmp_path, upstream, observed=broken_observer) as proxy:
+                async with ClientSession(trust_env=False) as client:
+                    async with client.post(proxy.url+"/body", data=b"payload") as response:
+                        assert response.status == 200
+                        assert await response.read() == b"first"+b"more"*12
+                rows = await completed(proxy)
+                assert len(rows) == 1 and rows[0]["capture_state"] == "complete"
+    asyncio.run(run())
+
+
+def test_percent_encoded_non_ascii_path_forwards_verbatim(tmp_path):
+    """R2-L8: raw non-ASCII bytes are rejected by the HTTP parser itself, so the
+    real shape is percent-encoded ASCII; it must forward and record verbatim."""
+    async def run():
+        async with origin("empty") as upstream:
+            async with relay(tmp_path, upstream) as proxy:
+                async with ClientSession(trust_env=False) as client:
+                    async with client.post(proxy.url+"/bo%d1%8ady", data=b"abc") as response:
+                        assert response.status == 200
+                rows = await completed(proxy)
+                assert len(rows) == 1
+                assert rows[0]["request_target_safe"].lower().endswith("/bo%d1%8ady")
+                assert rows[0]["capture_state"] == "complete"
+    asyncio.run(run())
+
+
+def test_clients_observe_records_diagnostic_instead_of_raising():
+    """R2-L8: a broken planner surfaces client_observation_failed, never an exception."""
+    class CrashingPlanner:
+        def observe(self, *args, **kwargs):
+            raise KeyError("plan internals changed")
+    class HealthyPlanner:
+        def observe(self, *args, **kwargs):
+            return None
+    class Runtime:
+        def __init__(self):
+            self.changed_calls = 0
+        def changed(self):
+            self.changed_calls += 1
+    runtime = Runtime()
+    manager = SimpleNamespace(planner=CrashingPlanner(), runtime=runtime, last_error=None)
+    Clients.observe(manager, "line-1", user_agent="agent", path="/v1/messages")
+    assert manager.last_error == "client_observation_failed" and runtime.changed_calls == 1
+    Clients.observe(manager, "line-1", user_agent="agent", path="/v1/messages")
+    assert runtime.changed_calls == 1  # no repeated notifications for the same failure
+    manager.planner = HealthyPlanner()
+    Clients.observe(manager, "line-1", user_agent="agent", path="/v1/messages")
+    assert manager.last_error is None and runtime.changed_calls == 2  # recovery clears the notice

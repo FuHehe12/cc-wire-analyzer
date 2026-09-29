@@ -81,7 +81,18 @@ class Clients:
         self.capture.recording.stop_session(session_id)
 
     def observe(self, line_id, **observation):
-        if self.planner.observe(line_id, **observation):
+        """Traffic observation is auxiliary; forward it to the planner or record
+        client_observation_failed, but never raise into the forwarding path."""
+        try:
+            matched = self.planner.observe(line_id, **observation)
+        except Exception:
+            if self.last_error != "client_observation_failed":
+                self.last_error = "client_observation_failed"
+                self.runtime.changed()
+            return
+        if matched or self.last_error == "client_observation_failed":
+            if self.last_error == "client_observation_failed":
+                self.last_error = None
             self.runtime.changed()
 
     def profile(self, profile_id, client=None):
