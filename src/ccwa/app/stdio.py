@@ -41,5 +41,16 @@ def configure():
             continue
         fd = redirected_fd(number)
         mode = "rb" if number == 0 else "wb"
-        stream = os.fdopen(fd, mode, buffering=0) if fd is not None else open(os.devnull, mode, buffering=0)
+        stream = None
+        if fd is not None:
+            try:
+                stream = os.fdopen(fd, mode, buffering=0)
+            except OSError:
+                # 双击启动时标准句柄是无效的：dup 能成功，但用它读写会报 WinError 6
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        if stream is None:
+            stream = open(os.devnull, mode, buffering=0)
         setattr(sys, name, io.TextIOWrapper(stream, encoding="utf-8", errors="backslashreplace", write_through=True))
