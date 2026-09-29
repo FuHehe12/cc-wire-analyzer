@@ -99,6 +99,7 @@ const rows = {
   suggestions: ['可改进的调用方式', 'Usage suggestions', '呼び出しの改善案'], no_suggestions: ['当前记录未形成改进建议', 'No suggestions from current records', '現在の記録に基づく提案はありません'],
   recent_calls: ['最近调用', 'Recent calls', '最近の呼び出し'], parameter_names: ['参数名', 'Parameter names', 'パラメーター名'],
   suggest_errors: ['核对失败状态和接口说明，补充可执行的错误处理示例。', 'Review failures and document executable recovery examples.', '失敗状態と説明を確認し、実行可能な復旧例を追加してください。'],
+  suggest_question_ids: ['相关核对问题', 'Related checklist questions', '関連チェック項目'],
   suggest_truncated: ['检查续页和完整正文入口，确认调用者沿 next 继续读取。', 'Check pagination and full-content links; follow next links.', 'ページ送りと全文の入口を確認し、next をたどってください。'],
   suggest_pagination: ['近期多次续页，可检查是否需要聚合入口。', 'Repeated pagination may benefit from an aggregate view.', 'ページ送りが繰り返されています。集約表示が有用か確認してください。'],
   suggest_retry_near_error: ['错误后短时间内再次调用，可能来自不同调用者；请核对错误说明与恢复步骤。', 'A retry followed an error; callers may differ. Review recovery guidance.', 'エラー直後に再呼び出しがありました。呼び出し元が異なる可能性もあります。復旧手順を確認してください。'],

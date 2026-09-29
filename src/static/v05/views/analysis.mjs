@@ -7,7 +7,7 @@ import {timingResults,changesResults} from './timing.mjs';
 export const analysisViews=['search','stats','timing','changes','errors','unknowns','instructions'];
 const b=(label,action,value='',extra='')=>button(label,action,value,`class="raised" ${extra}`);
 const value=item=>item===null||item===undefined?'—':typeof item==='object'?JSON.stringify(item,null,2):String(item);
-export function evidence(value_,t){return `<pre class="evidence-text">${e(value(value_))}</pre>`;}
+export function evidence(value_,t){const empty=value_===null||value_===undefined||(typeof value_==='object'&&!Object.keys(value_).length);return empty?'':`<pre class="evidence-text">${e(value(value_))}</pre>`;}
 export function analysisStatus(model,key,t) {
   if(!model)return '';
   const busy=['loading','preparing'].includes(model.status),page=model.pages.at(-1);

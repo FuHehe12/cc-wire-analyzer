@@ -10,6 +10,7 @@ export const faultRows={
   fault_storage_unavailable:['文件或存储暂不可用，请检查目录与磁盘。','Files or storage are unavailable. Check the directory and disk.','ファイルまたはストレージを利用できません。保存先を確認してください。'],
   fault_self_target:['上游地址指向本工具，无法转发；请检查上游或还原历史配置。','The upstream points to this app. Check the upstream or restore a previous configuration.','上流がこのアプリを指しています。上流設定を確認するか履歴を復元してください。'],
   fault_client_config_invalid:['客户端配置无法读取或内容无效，请检查配置文件。','The client configuration is unreadable or invalid. Check its file.','クライアント設定を読み取れないか、内容が無効です。設定ファイルを確認してください。'],
+  fault_client_observation_failed:['流量身份核对中断，不影响转发和录制；重新启动客户端可重建核对。','Traffic identity checks were interrupted; forwarding and recording are unaffected. Restart the client to rebuild them.','通信の識別確認が中断しました。転送と記録への影響はありません。クライアントを再起動すると確認をやり直します。'],
   fault_config_changed:['客户端配置已被其他程序改动，请重新核对后开始录制。','Another program changed the client configuration. Review it before recording again.','他のプログラムが設定を変更しました。確認してから記録を開始してください。'],
   fault_takeover_conflict:['配置仍有未结束的接管或恢复记录，请先检查配置恢复状态。','A configuration takeover or recovery is still pending. Check its recovery status.','設定の管理または復元処理が残っています。復元状態を確認してください。'],
   fault_upstream_unavailable:['无法连接上游，请检查地址与网络。','The upstream is unavailable. Check its address and network.','上流に接続できません。アドレスとネットワークを確認してください。'],

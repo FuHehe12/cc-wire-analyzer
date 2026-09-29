@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ApiError,errorSnapshot} from '../../../src/static/v05/services/errors.mjs';
 import {panelError} from '../../../src/static/v05/views/panel-error.mjs';
+import {faultRows,faultText} from '../../../src/static/v05/i18n/faults.mjs';
 import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
 
 test('panel errors read the actual API envelope and translate again after a language switch',()=>{
@@ -22,4 +23,12 @@ test('unknown panel faults use localized catalog or fallback and escape diagnost
   const html=panelError({code:'<script>alert(1)</script>',reason:'private path'},state,key=>ui(key,'en'));
   assert.ok(html.includes(ui('fault_unknown','en')));
   assert.ok(!html.includes('<script>')&&!html.includes('private path'));
+});
+
+test('R2-L8 observation failure has a localized fault in every language',()=>{
+  for(const language of [0,1,2]){
+    const text=faultText('client_observation_failed',key=>faultRows[key][language]);
+    assert.notEqual(text,faultRows.fault_unknown[language]);
+    assert.ok(text.length>8);
+  }
 });

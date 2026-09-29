@@ -1,5 +1,16 @@
 // feature_ids: APP-02, PRO-05, SEQ-03, SEQ-05, REC-09
 export const readingRows = {
+  turn:['第','Turn','ターン'],
+  termination_normal:['正常结束响应','Response ended normally','応答が正常に終了'],
+  termination_tool_call:['提出工具调用','Tool call proposed','ツール呼び出しを要求'],
+  termination_safety:['因安全限制停止','Stopped by a safety limit','安全上の制限で停止'],
+  termination_interrupted:['响应中断','Response interrupted','応答が中断'],
+  termination_unknown:['结束原因未确定','Termination reason is unknown','終了理由は不明'],
+  storage_state_ready:['可读取','Ready to read','読み取り可能'],
+  storage_state_deleting:['正在删除','Deleting','削除中'],
+  storage_state_importing:['正在导入','Importing','インポート中'],
+  storage_state_quarantined:['已隔离，需检查','Quarantined; review required','隔離済み、確認が必要'],
+  rebuild_complete:['索引重建完成，日期列表已刷新。','Indexes rebuilt; the date list has been refreshed.','インデックスを再構築し、日付一覧を更新しました。'],
   client_compatibility_review:['此客户端版本、平台或适配依赖未经过兼容验证。仍按已知配置结构生成隔离计划，不能保证接入成功；原配置不会被改写。是否继续准备并核对下一页的上游？','This client version, platform, or adapter dependency has not been verified. Prepare an isolated plan using the known configuration format? Integration may fail; original settings stay intact. Review upstreams on the next page.','このバージョン・プラットフォーム・依存関係は未検証です。既知の設定形式で分離した計画を準備しますか。接続は保証されず、元の設定は維持されます。次の画面で接続先を確認してください。'],
   client_client_version_unverified:['本次已确认使用未验证的客户端组合','Unverified client combination acknowledged for this launch','この起動では未検証の組み合わせを確認済み'],
   client_running_no_traffic:['启动后两分钟未收到流量；请在客户端发起请求并核对接入地址。转发线路仍保留。','No traffic within two minutes. Send a client request and check its endpoint. Routes remain available.','起動後 2 分間通信がありません。クライアントでリクエストを送り、接続先を確認してください。経路は維持されます。'],
