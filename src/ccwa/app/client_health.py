@@ -3,10 +3,7 @@
 import errno
 import ipaddress
 import socket
-import os
 import sys
-import subprocess
-from pathlib import Path
 
 from ccwa.app.client_discovery import json_file
 from ccwa.core.errors import AppError
@@ -54,30 +51,54 @@ def local_listener(config, environment):
 
 def windows_listener(addresses, port):
     # Windows may silently drop even local connection attempts. Read the OS
-    # listener table rather than treating a connect timeout as a dead gateway.
-    binary = Path(os.environ.get("SystemRoot", "C:/Windows"))/"System32/netstat.exe"
-    try:
-        reply = subprocess.run([str(binary), "-ano"], capture_output=True, timeout=3,
-            shell=False, creationflags=subprocess.CREATE_NO_WINDOW)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if reply.returncode:
-        return None
-    rows = [line.split() for line in reply.stdout.decode("oem", errors="replace").splitlines()]
-    tcp = [row for row in rows if len(row) >= 5 and row[0] == "TCP"]
-    if not tcp:
-        return None
-    for row in tcp:
-        if row[3] != "LISTENING":
-            continue
-        host, _, number = row[1].rpartition(":")
-        if number != str(port):
-            continue
+    # numeric listener table: netstat's state text depends on the OS language.
+    wanted = [ipaddress.ip_address(address) for address in addresses]
+    unknown = False
+    for family in {address.version for address in wanted}:
         try:
-            bind = ipaddress.ip_address(host.strip("[]"))
-        except ValueError:
-            return None
-        if any(ipaddress.ip_address(address).version == bind.version and
-               (bind.is_unspecified or str(bind) == address) for address in addresses):
-            return True
-    return False
+            for bind, number, state in _windows_rows(family):
+                if number == port and state == 2 and any(address.version == bind.version and
+                        (bind.is_unspecified or bind == address) for address in wanted):
+                    return True
+        except (OSError, ValueError):
+            unknown = True
+    return None if unknown else False
+
+
+def _windows_rows(family):
+    """GetExtendedTcpTable / MIB_TCP[6]ROW_OWNER_PID; numeric LISTEN is 2."""
+    import ctypes
+    dword = ctypes.c_uint32
+    class Row4(ctypes.Structure):
+        _fields_ = [(name, dword) for name in ("state", "local", "port", "remote", "remote_port", "pid")]
+    class Row6(ctypes.Structure):
+        _fields_ = [("local", ctypes.c_ubyte*16), ("scope", dword), ("port", dword),
+            ("remote", ctypes.c_ubyte*16), ("remote_scope", dword), ("remote_port", dword),
+            ("state", dword), ("pid", dword)]
+    api = ctypes.WinDLL("iphlpapi", use_last_error=True).GetExtendedTcpTable
+    api.argtypes = [ctypes.c_void_p, ctypes.POINTER(dword), ctypes.c_int, dword, ctypes.c_int, dword]
+    api.restype = dword
+    row_type = Row4 if family == 4 else Row6
+    af = socket.AF_INET if family == 4 else socket.AF_INET6
+    size = dword(0)
+    result = api(None, ctypes.byref(size), False, af, 3, 0)  # OWNER_PID_LISTENER
+    for _ in range(3):
+        if result != 122 or not 4 <= size.value <= 16*1024*1024:
+            raise OSError("TCP listener table unavailable")
+        table = ctypes.create_string_buffer(size.value)
+        result = api(table, ctypes.byref(size), False, af, 3, 0)
+        if result == 122:
+            continue  # Table grew between size query and read.
+        if result:
+            raise OSError("TCP listener table unavailable")
+        count = dword.from_buffer_copy(table).value
+        stride = ctypes.sizeof(row_type)
+        if 4+count*stride > len(table):
+            raise OSError("Invalid TCP listener table")
+        rows = []
+        for index in range(count):
+            row = row_type.from_buffer_copy(table, 4+index*stride)
+            packed = row.local.to_bytes(4, "little") if family == 4 else bytes(row.local)
+            rows.append((ipaddress.ip_address(packed), socket.ntohs(row.port & 0xffff), row.state))
+        return rows
+    raise OSError("TCP listener table changed repeatedly")

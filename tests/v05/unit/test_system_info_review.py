@@ -25,3 +25,25 @@ def test_other_instance_retains_live_state_and_unreachable_remains_unknown(tmp_p
     assert items[0]["active_lines"] == 2
     assert items[1]["recording_state"] is None
     assert items[1]["active_connections"] is None
+
+
+@pytest.mark.parametrize("state,connections,expected", [
+    ("future_pausing_state", 3, "unknown"), (None, -1, None), ({"invalid": "shape"}, True, None)])
+def test_peer_runtime_extensions_do_not_break_strict_system_output(tmp_path, monkeypatch, state, connections, expected):
+    from ccwa.core.schema import json_value, validate_json
+    from ccwa.query.registry import Registry
+    from ccwa.query.system_contracts import register_system
+    value = {"instance_id": "peer", "boot_id": "boot", "pid": 20, "port": 5150,
+             "version": "next", "started_at": "today"}
+    monkeypatch.setattr(system_info, "records", lambda path: ([value], False))
+    async def verify(record):
+        return {"recording_state": state, "active_connections": connections, "active_lines": connections}
+    monkeypatch.setattr(system_info, "verify", verify)
+    runtime = SimpleNamespace(instance_id="current", resources=SimpleNamespace(python_version="test", sqlite_version="test"))
+    result = asyncio.run(system_info.inspect(SimpleNamespace(home=tmp_path, discovery_home=tmp_path), runtime))
+    registry = Registry()
+    register_system(registry, lambda _: result, lambda _: {})
+    validate_json(json_value(registry.get("ui.system.info").output_schema), result)
+    assert result["instances"][0]["recording_state"] == expected
+    assert result["instances"][0]["active_connections"] == (3 if connections == 3 else None)
+    assert result["instances"][0]["status"] == "online"

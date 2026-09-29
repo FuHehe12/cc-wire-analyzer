@@ -6,6 +6,18 @@ import sys
 
 from ccwa.app.discovery import valid_record, verify
 from ccwa.app.files import read_json
+from ccwa.query.system_contracts import PEER_RECORDING_STATES
+
+
+def peer_state(live):
+    """Keep our DTO strict while reading an independently versioned peer."""
+    state = live.get("recording_state") if live else None
+    result = {"recording_state": state if isinstance(state, str) and state in PEER_RECORDING_STATES
+              else "unknown" if isinstance(state, str) else None}
+    for name in ("active_connections", "active_lines"):
+        value = live.get(name) if live else None
+        result[name] = value if type(value) is int and value >= 0 else None
+    return result
 
 
 def records(directory):
@@ -43,7 +55,7 @@ async def inspect(config, runtime):
             status = "unchecked" if task in pending else "online" if live else "unreachable"
             result.append({**{key: value[key] for key in ("instance_id", "boot_id", "pid", "port")},
                 **{key: value.get(key) if isinstance(value.get(key), str) else None for key in ("version", "started_at")},
-                **{key: live.get(key) if live else None for key in ("recording_state", "active_connections", "active_lines")},
+                **peer_state(live),
                 "status": status, "current": value["instance_id"] == runtime.instance_id})
         return {"home": str(config.home), "logs": str(config.home/"logs"), "discovery_home": str(config.discovery_home),
             "platform": sys.platform, "python_version": runtime.resources.python_version,
