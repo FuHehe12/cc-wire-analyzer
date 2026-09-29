@@ -8,6 +8,28 @@ from ccwa.query.registry import build_registry
 from ccwa.app.runtime import runtime_schema
 
 
+def test_truncated_tool_detail_then_step_part_is_a_cross_operation_hint():
+    from ccwa import entry
+    from ccwa.query.usage import CONTENT
+    registry = entry._registry()
+    rows = [{"ordinal": n, "at": n*1_000_000, "operation_id": operation,
+        "status": 200, "parameter_names": [], "truncated": n == 0}
+        for n, operation in enumerate(("tools.get", "steps.part"))]
+    hints = suggestions({"operations": [], "recent": rows}, registry)
+    assert any(row["signal"] == "truncated_then_content" for row in hints)
+    assert all("不能证明" in row["suggestion"] for row in hints)
+    assert CONTENT <= {spec.operation_id for spec in registry.specs()}
+
+
+def test_unrelated_truncated_operation_does_not_claim_content_continuation():
+    from ccwa import entry
+    rows = [{"ordinal": n, "at": n*1_000_000, "operation_id": operation,
+        "status": 200, "parameter_names": [], "truncated": n == 0}
+        for n, operation in enumerate(("stats.get", "snapshots.part"))]
+    hints = suggestions({"operations": [], "recent": rows}, entry._registry())
+    assert not any(row["signal"] == "truncated_then_content" for row in hints)
+
+
 def test_all_retained_usage_is_analyzed_even_when_recent_display_limit_is_one(tmp_path):
     import asyncio
     from ccwa.query.usage import read_usage

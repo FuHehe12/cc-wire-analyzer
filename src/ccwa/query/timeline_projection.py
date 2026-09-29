@@ -24,6 +24,7 @@ def step_from_record(record, parsed):
             client, version = name, observed_version
     arrivals = tuple((a["arrival_seq"], TimePoint(run, a["observed_mono_ns"]))
                      for a in record.get("arrivals", ()) if a["direction"] == "response")
+    request_state = ((record.get("body") or {}).get("request") or {}).get("capture_state", "complete")
     return Step(parsed, client, version, None,
         identity("upstream", record["source_id"], record["line_id"], record["upstream_safe"]),
         record["request_target_safe"], record["day"],
@@ -31,7 +32,33 @@ def step_from_record(record, parsed):
         point("request_body_end", "request_finished_ns"), point("upstream_send_end", "upstream_send_end_ns"),
         point("response_headers", "response_headers_ns"), point("response_first_byte", "response_first_byte_ns"),
         point("exchange_end", "response_finished_ns"), arrivals, record["started_utc_us"],
-        status(record, parsed.to_dict()), record["capture_state"])
+        status(record, parsed.to_dict()), record["capture_state"], request_state)
+
+
+REQUEST_UNSUPPORTED = frozenset({"unsupported", "malformed"})
+TOOL_EVIDENCE_LOST = frozenset({"tools_not_array", "invalid_tool_definition"})
+
+
+def request_field_support(step):
+    """Which request-side comparisons this step can still support (R2-H3).
+
+    Unknown names keep their data and never block a comparison; only missing
+    evidence does: an unread request body, interrupted request parsing, no
+    request object, dropped tool definitions, or non-text parts inside the
+    system payload. Response-side gaps never block request comparisons.
+    """
+    unsupported = {"system": True, "tools": True, "parameters": True}
+    parsed = step.parsed
+    if parsed.coverage.state in REQUEST_UNSUPPORTED or step.request_capture_state != "complete" \
+            or any(reason.startswith("request:") for reason in parsed.coverage.reasons):
+        return unsupported
+    reasons = {entry.reason_code for entry in parsed.unknowns if entry.source_ref.direction == "request"}
+    if "request_not_object" in reasons:
+        return unsupported
+    wanted = set(parsed.request.instructions)
+    system_parts = [part for box, part in parts_in(parsed, "request") if box.container_id in wanted]
+    return {"system": any(part.kind != "text" for part in system_parts) or (bool(wanted) and not system_parts),
+            "tools": bool(reasons & TOOL_EVIDENCE_LOST), "parameters": False}
 
 
 def changes(step, predecessor, reader):
@@ -45,17 +72,34 @@ def changes(step, predecessor, reader):
         "parse_state": step.parsed.coverage.state, "reasoning_presence": "present" if parts else
         "absent" if step.parsed.coverage.state == "complete" else "unknown", "reasoning_plain_chars": plain,
         "system_change": "unknown", "tools_change": "unknown", "parameter_changes": unknown, "compared_step_id": None}
-    if predecessor is None or any(s.parsed.coverage.state != "complete" for s in (step, predecessor)):
+    if predecessor is None:
         return result
-    def tools(parsed):
-        return [(t.name, t.namespace, read_text(t.description_ref, reader), read_text(t.schema_ref, reader)) for t in parsed.request.tools]
-    systems = [[text for text, _ in system_texts(s.parsed, reader)] for s in (predecessor, step)]
-    result.update(system_change="same" if systems[0] == systems[1] else "changed",
-        tools_change="same" if tools(predecessor.parsed) == tools(step.parsed) else "changed", compared_step_id=predecessor.step_id)
-    first, second = parameters(predecessor.parsed, reader), parameters(step.parsed, reader)
-    names = sorted(name for name in first.keys() | second.keys() if name not in first or name not in second or first[name] != second[name])
-    result["parameter_changes"] = {"state": "changed" if names else "same", "changed_names": names,
-                                   "compared_step_id": predecessor.step_id}
+    # Compare each field only where both sides still hold its evidence; a
+    # partial parse must not blank the whole row into unknowns (R2-H3).
+    support = request_field_support(step)
+    base = request_field_support(predecessor)
+    def comparable(name):
+        return not support[name] and not base[name]
+    def tool_spec(parsed):
+        return [(t.name, t.namespace, read_text(t.description_ref, reader), read_text(t.schema_ref, reader))
+                for t in parsed.request.tools]
+    compared = False
+    if comparable("system"):
+        systems = [[text for text, _ in system_texts(s.parsed, reader)] for s in (predecessor, step)]
+        result["system_change"] = "same" if systems[0] == systems[1] else "changed"
+        compared = True
+    if comparable("tools"):
+        result["tools_change"] = "same" if tool_spec(predecessor.parsed) == tool_spec(step.parsed) else "changed"
+        compared = True
+    if comparable("parameters"):
+        first, second = parameters(predecessor.parsed, reader), parameters(step.parsed, reader)
+        names = sorted(name for name in first.keys() | second.keys()
+                       if name not in first or name not in second or first[name] != second[name])
+        result["parameter_changes"] = {"state": "changed" if names else "same", "changed_names": names,
+                                       "compared_step_id": predecessor.step_id}
+        compared = True
+    if compared:
+        result["compared_step_id"] = predecessor.step_id
     return result
 
 
@@ -161,11 +205,10 @@ def subagent_relations(entries):
         item = entry["timeline"]
         if item["classification"]["kind"] == "subagent":
             member = item["membership"]
-            kind, value = ("executor", member["actor_id"]) if member["actor_id"] else ("session", member["session_id"])
-            if value:
-                subjects[(kind, value)] = {"type": kind, "id": value}
-            else:
-                subjects[("step", item["step_id"])] = {"type": "step", "id": item["step_id"]}
+            # A shared client session is not an executor identity. Keep each
+            # observed request addressable until the client supplies an actor.
+            kind, value = ("executor", member["actor_id"]) if member["actor_id"] else ("step", item["step_id"])
+            subjects[(kind, value)] = {"type": kind, "id": value}
     for edge in edges.values():
         if edge["type"] != "trigger":
             target = edge["to_ref"]

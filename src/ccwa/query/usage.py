@@ -19,7 +19,13 @@ SIGNALS = {
     "truncated": "检查续页与完整正文入口是否容易找到，并验证客户端沿 next 链继续读取。",
 }
 POLLING = {"runtime.get", "jobs.get", "guide.read"}
-CONTENT = {"steps.part", "steps.raw", "tools.result", "snapshots.part", "compare.section"}
+CONTENT = {"steps.part", "steps.raw", "tools.result", "snapshots.part"}
+# These registered response shapes actually provide cross-operation content
+# links. This is a metadata hint, never an inferred object/caller identity.
+CONTENT_CONTINUATIONS = {
+    "tools.get": {"steps.part"}, "tools.result": {"steps.part"},
+    "compare.get": {"steps.part", "snapshots.part"},
+}
 
 
 def suggestions(view, registry, events=None):
@@ -57,7 +63,9 @@ def suggestions(view, registry, events=None):
             before = previous["operation_id"]
             if before == operation and previous["status"] >= 400:
                 count(operation, "retry_near_error")
-            if previous.get("truncated") and operation in CONTENT and before.split(".")[0] == operation.split(".")[0]:
+            if previous.get("truncated") and operation in CONTENT and (
+                    before.split(".")[0] == operation.split(".")[0]
+                    or operation in CONTENT_CONTINUATIONS.get(before, ())):
                 count(operation, "truncated_then_content")
             common = set(question_ids(before)) & set(question_ids(operation)) - {"Q-01"}
             if before != operation and common and previous["status"] < 400 and row["status"] < 400:

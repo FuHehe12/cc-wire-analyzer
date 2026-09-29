@@ -234,9 +234,15 @@ class TimelineService:
             if not summaries:
                 raise AppError("not_found")
             items = self.turns(entries)
-            project = (lambda selected: {"items": selected}) if operation == "sessions.turns" else (
-                lambda selected: {"session": summaries[0], "turns": selected,
-                    "unresolved_step_ids": [e["row"]["step_id"] for e in entries if not e["timeline"]["turn"]]})
+            if operation == "sessions.turns":
+                project = lambda selected: {"items": selected}
+            else:
+                # Both kinds consume the same frozen page budget. Totals remain
+                # in session.turn_count / coverage.unresolved_turn_steps.
+                items += [e["row"]["step_id"] for e in entries if not e["timeline"]["turn"]]
+                project = lambda selected: {"session": summaries[0],
+                    "turns": [item for item in selected if isinstance(item, dict)],
+                    "unresolved_step_ids": [item for item in selected if isinstance(item, str)]}
         elif operation == "sessions.timeline":
             if not entries:
                 raise AppError("not_found")

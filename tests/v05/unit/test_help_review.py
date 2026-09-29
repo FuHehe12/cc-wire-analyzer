@@ -29,6 +29,24 @@ def test_guide_markdown_fits_first_call_budget():
     assert len(registry.render(registry.help(), "markdown").encode()) <= 8192
 
 
+@pytest.mark.parametrize("format_name", ["markdown", "html"])
+def test_wrapped_http_guide_shares_cli_metadata_and_stays_within_budget(format_name):
+    from ccwa.app.runtime import envelope
+    registry = entry._registry()
+    guide = registry.help()
+    text = registry.render(envelope(guide), format_name)
+    assert len(text.encode()) <= 8192
+    from html import unescape
+    visible = unescape(text) if format_name == "html" else text
+    for row in guide["operations"]:
+        assert row["operation_id"] in visible and row["summary"] in visible
+        assert all(question in visible for question in row["question_ids"])
+    if format_name == "markdown":
+        assert text == registry.render(guide, "markdown")
+    else:
+        assert "<script>alert(" not in registry.render(envelope(guide | {"usage": "<script>alert(1)</script>"}), "html")
+
+
 def test_complete_index_keeps_question_ids_and_summaries_inside_budget():
     data = entry._registry().help()
     assert "fallback" not in data["usage"]

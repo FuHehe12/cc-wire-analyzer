@@ -31,6 +31,16 @@ def test_ready_runtime_and_discovery_agree(server, isolated_env):
     assert all(item.get("summary") and "question_ids" in item for item in guide["operations"])
     assert {item["operation_id"] for item in guide["operations"]} <= set(data["capabilities"])
     assert not any(item["operation_id"].startswith("ui.") for item in guide["operations"])
+    from html import unescape
+    from ccwa.query.guide import markdown
+    for format_name in ("markdown", "html"):
+        formatted = server.request("GET", "/api/ai-guide?format="+format_name)
+        assert formatted.status_code == 200 and len(formatted.content) <= 8192
+        visible = unescape(formatted.text) if format_name == "html" else formatted.text
+        assert markdown(guide) in visible
+        for item in guide["operations"]:
+            assert item["summary"] in visible
+            assert all(question in visible for question in item["question_ids"])
     assert {"guide.read", "runtime.get", "recording.start", "recording.stop"} <= set(data["capabilities"])
     assert data["health"]["runtime"]["python_version"] == ".".join(map(str, sys.version_info[:3]))
     assert tuple(map(int, data["health"]["runtime"]["sqlite_version"].split("."))) >= (3, 51, 3)

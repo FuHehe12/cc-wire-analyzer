@@ -1,11 +1,13 @@
 """Q-10 regressions: bounded groups and evidenced parent-call projection."""
 import json
-from ccwa.query.timeline_projection import graph_page
+from dataclasses import replace
+
+from ccwa.query.timeline_projection import graph_page, subagent_relations, changes
 from ccwa.store.timeline_spool import TimelineSpool
 from ccwa.timeline.codec import encode, decode
 from ccwa.timeline.content import reader_for
 from ccwa.timeline.indexed import rebuild, projection
-from test_timeline import make_step
+from test_timeline import make_step, cc_headers
 from test_timeline_tools_timing import tool_response, tool_history
 from test_timeline_store import system, record, publish, read
 
@@ -54,3 +56,81 @@ def test_relation_projection_reports_unresolved_and_omits_ordinary_graph(system)
     assert any(i["kind"] == "unresolved" and i["reason"] == "trigger_not_recorded" for i in data["items"])
     assert page["coverage"]["complete"] and not page["next"]["page"]
     assert len(json.dumps(page).encode()) < 16384
+
+
+def test_actorless_subagent_steps_do_not_borrow_or_merge_on_main_session_identity():
+    entries = [{"timeline": {"step_id": f"step-{n}", "edges": [],
+        "classification": {"kind": "subagent"},
+        "membership": {"actor_id": None, "session_id": "shared-with-main"}}} for n in range(2)]
+    rows = subagent_relations(entries)
+    assert [row["object_ref"] for row in rows] == [
+        {"type": "step", "id": "step-0"}, {"type": "step", "id": "step-1"}]
+    assert all(row["reason"] == "trigger_not_recorded" for row in rows)
+
+
+def test_reported_executor_still_groups_repeated_subagent_requests():
+    entries = [{"timeline": {"step_id": f"step-{n}", "edges": [],
+        "classification": {"kind": "subagent"},
+        "membership": {"actor_id": "reported-executor", "session_id": "shared-with-main"}}} for n in range(2)]
+    assert [row["object_ref"] for row in subagent_relations(entries)] == [
+        {"type": "executor", "id": "reported-executor"}]
+
+
+def unknown_tool(name, description):
+    return {"name": name, "description": description, "input_schema": {"type": "object"}}
+
+
+def cc_pair(second_tools, second_messages, **second_extra):
+    first = make_step(1, client="claude", version="2.1.280", headers=cc_headers(),
+        system="You are Claude Code.", tools=[unknown_tool("Synthesizer", "make fixture sounds")])
+    second = make_step(2, client="claude", version="2.1.280", headers=cc_headers(),
+        system="You are Claude Code.", tools=second_tools, messages=second_messages, **second_extra)
+    return first, second
+
+
+def test_unknown_builtin_tool_name_still_compares_request_changes():
+    """R2-H3: a name outside the verified builtin list keeps its definition.
+
+    The row must report the added tool instead of blanking to unknown."""
+    first, second = cc_pair([unknown_tool("Synthesizer", "make fixture sounds"),
+                             unknown_tool("BrandNewFutureTool", "new capability")],
+        [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hi"},
+         {"role": "user", "content": "again"}])
+    assert first.parsed.coverage.state == "partial" and second.parsed.coverage.state == "partial"
+    row = changes(second, first, reader_for([first, second]))
+    assert row["system_change"] == "same"
+    assert row["tools_change"] == "changed"
+    assert row["parameter_changes"]["state"] == "same"
+    assert row["compared_step_id"] == first.step_id
+
+
+def test_structural_tool_loss_keeps_only_that_field_unknown():
+    """R2-H3: a non-array tools field drops tool evidence, nothing else."""
+    first, second = cc_pair("broken-tools", [{"role": "user", "content": "again"}])
+    row = changes(second, first, reader_for([first, second]))
+    assert row["tools_change"] == "unknown"
+    assert row["system_change"] == "same"
+    assert row["parameter_changes"]["state"] == "same"
+    assert row["compared_step_id"] == first.step_id
+
+
+def test_incomplete_request_capture_keeps_whole_row_unknown():
+    """R2-H3: an unread request body still blocks every request comparison."""
+    first, second = cc_pair([unknown_tool("Synthesizer", "make fixture sounds")], [{"role": "user", "content": "again"}])
+    interrupted = replace(second, request_capture_state="partial")
+    row = changes(interrupted, first, reader_for([first, interrupted]))
+    assert row["system_change"] == "unknown" and row["tools_change"] == "unknown"
+    assert row["parameter_changes"]["state"] == "unknown"
+    assert row["compared_step_id"] is None
+
+
+def test_response_interruption_still_compares_request_fields():
+    """R2-H3: response-side gaps must not block request-side comparisons."""
+    first, second = cc_pair([unknown_tool("Synthesizer", "make fixture sounds")], [{"role": "user", "content": "again"}])
+    broken_response = make_step(3, client="claude", version="2.1.280", headers=cc_headers(),
+        system="You are Claude Code.", tools=[unknown_tool("Synthesizer", "make fixture sounds")],
+        messages=[{"role": "user", "content": "again"}], response=b"not json at all")
+    row = changes(broken_response, first, reader_for([first, broken_response]))
+    assert row["parse_state"] == "partial"
+    assert row["system_change"] == "same" and row["tools_change"] == "same"
+    assert row["parameter_changes"]["state"] == "same"

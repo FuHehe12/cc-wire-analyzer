@@ -45,7 +45,7 @@ test('prepared reads wait for job completion and cancellation stops a pending sh
 
 test('turn directory distinguishes last model stop reason from turn completion in all languages',()=>{
   for(const language of ['zh','en','ja']){
-    const t=key=>ui(key,language),state={language,sessionSearch:'',sessions:{pages:[],status:'idle'},locateOrigin:{},openTurns:['t'],conversationStatus:'ready',conversation:{data:{session:{session_id:'s',source_id:'source'},turns:[{turn_id:'t',ordinal:140,step_ids:[],origin:'human',end_state:'unknown',last_termination:'end_turn',input_preview:'Synthetic'}]},next:{page:null}}};
-    const html=renderSessions(state,t,()=> '');assert.ok(html.includes(t('last_termination')));assert.ok(html.includes(t('termination_end_turn')));assert.ok(html.includes(t('termination_notice')));assert.ok(html.includes(t('located_directory')));assert.ok(!html.includes(t('empty')));
+    const t=key=>ui(key,language),state={language,sessionSearch:'',sessions:{pages:[],status:'idle'},locateOrigin:{},openTurns:['t'],conversationStatus:'ready',conversation:{data:{session:{session_id:'s',source_id:'source'},turns:[{turn_id:'t',ordinal:140,step_ids:[],origin:'human',end_state:'unknown',last_termination:'normal',input_preview:'Synthetic'}]},next:{page:null}}};
+    const html=renderSessions(state,t,()=> '');assert.ok(html.includes(t('last_termination')));assert.ok(html.includes(t('termination_normal')));assert.ok(html.includes(t('termination_notice')));assert.ok(html.includes(t('located_directory')));assert.ok(!html.includes(t('empty')));
   }
 });

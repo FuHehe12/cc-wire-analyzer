@@ -50,6 +50,18 @@ def index(primary, minimal):
 def markdown(data):
     lines = ["# CC Wire Analyzer", "", data["usage"], ""]
     for row in data["operations"]:
+        questions = ",".join(row.get("question_ids", ()))
         lines.append(f"- {row['operation_id']}: {row['method']} {row['path']}" +
+                     (f" [{questions}]" if questions else "") +
                      (f" — {row['summary']}" if row.get("summary") else ""))
     return "\n".join(lines) + "\n"
+
+
+def index_data(data):
+    """Only the small operation directory has a dedicated bounded rendering."""
+    if isinstance(data, dict) and {"data", "coverage", "next", "snapshot_id", "as_of", "truncated"} <= data.keys():
+        data = data["data"]
+    if (isinstance(data, dict) and set(data) == {"schema_version", "operations", "errors", "actions", "usage"}
+            and not data["errors"] and not data["actions"]):
+        return data
+    return None
