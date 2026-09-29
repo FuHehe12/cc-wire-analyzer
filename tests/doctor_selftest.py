@@ -12,8 +12,10 @@
 """
 from __future__ import annotations
 
+import atexit
 import json
 import socket
+import shutil
 import sys
 import tempfile
 import time
@@ -26,6 +28,7 @@ except Exception:
     pass
 
 TMP = Path(tempfile.mkdtemp(prefix="ccwa_doctor_"))
+atexit.register(shutil.rmtree, TMP, ignore_errors=True)  # 断言失败或 sys.exit 也要删
 
 import config as CFG  # noqa: E402
 CFG.CLAUDE_SETTINGS = TMP / "settings.json"

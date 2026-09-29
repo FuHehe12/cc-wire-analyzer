@@ -10,7 +10,9 @@ effort 在 `output_config.effort`、thinking 在 `thinking.type`——
 """
 from __future__ import annotations
 
+import atexit
 import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -23,6 +25,7 @@ except Exception:
 
 import config as CFG  # noqa: E402
 CFG.CONFIG_DIR = Path(tempfile.mkdtemp(prefix="ccwa_diag_"))
+atexit.register(shutil.rmtree, CFG.CONFIG_DIR, ignore_errors=True)  # 断言失败或 sys.exit 也要删
 
 import classifier  # noqa: E402
 import diagnose    # noqa: E402

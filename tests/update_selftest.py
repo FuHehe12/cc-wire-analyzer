@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import io
+import atexit
 import json
 import os
 import shutil
@@ -35,6 +36,7 @@ except Exception:
     pass
 
 TMP = Path(tempfile.mkdtemp(prefix="ccwa_upd_"))
+atexit.register(shutil.rmtree, TMP, ignore_errors=True)  # 断言失败或 sys.exit 也要删
 # 两个变量是一对（开发约定「测危险路径不许动真配置」）：只隔离 CCWA_HOME，settings 那一半仍会指向用户真配置。
 os.environ["CCWA_HOME"] = str(TMP)
 os.environ["CCWA_CLAUDE_SETTINGS"] = str(TMP / "fake_settings.json")
