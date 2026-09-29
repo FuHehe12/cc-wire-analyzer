@@ -139,7 +139,10 @@ def test_comparison_long_diff_pages_normalization_and_special_characters(system,
     assert not first["data"]["raw_equal"] and not first["data"]["normalized_equal"]
     changes = [c for page in results for c in page["data"]["changes"] if c["kind"] == "change"]
     assert len(changes) > 3  # a single large change also fragments within the same snapshot
-    assert sum(len(c["a_text"]) for c in changes) >= 10000
+    # Anchored alignment recognizes the shared periodic run, so the reported
+    # difference is smaller than positional stepping; it must still exceed one
+    # page budget to exercise fragment paging.
+    assert sum(len(c["a_text"]) for c in changes) >= 6000
     assert any(c["code_point"] == "U+200B" for page in results for c in page["data"]["special_characters"])
     assert all(len(canonical(page)) <= 6000 for page in results)
     for side, step in (("a", a), ("b", b)):

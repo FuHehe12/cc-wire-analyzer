@@ -110,7 +110,9 @@ def test_positional_diff_reconstructs_long_adversarial_inputs():
         cursor = change["a_end"]
     pieces.append(a[cursor:])
     assert "".join(pieces) == b
-    assert len(value["changes"]) <= 11
+    # Anchored alignment fragments periodic inputs more than positional stepping;
+    # bounded count and exact reconstruction are what must hold.
+    assert len(value["changes"]) <= 32
 
 
 def test_distant_insertions_do_not_shift_later_alignment_windows():
@@ -119,3 +121,70 @@ def test_distant_insertions_do_not_shift_later_alignment_windows():
     result = compare(a,b,normalize_variables=False)
     assert all(c["operation"] == "insert" for c in result["changes"])
     assert sum(len(c["b_text"]) for c in result["changes"]) == 11
+
+
+def lines(prefix, count):
+    return "".join(f"{prefix} {i:04d} with stable line boundaries.\n" for i in range(count))
+
+
+def reassembles(a, b, changes):
+    """Changes must reconstruct b exactly from a, whatever the algorithm does."""
+    pieces, cursor = [], 0
+    for change in changes:
+        assert a[change["a_start"]:change["a_end"]] == change["a_text"]
+        assert b[change["b_start"]:change["b_end"]] == change["b_text"]
+        pieces.extend((a[cursor:change["a_start"]], change["b_text"]))
+        cursor = change["a_end"]
+    pieces.append(a[cursor:])
+    return "".join(pieces) == b
+
+
+def test_large_delete_keeps_far_edit_local():
+    """R2-M9: deleting ~100K plus a small tail edit must not call the whole text replaced."""
+    kept = lines("Shared rule", 2400)
+    removed = lines("Removed paragraph", 2200)
+    cut = len(kept)//2
+    a, b = kept[:cut]+removed+kept[cut:]+"tail original end\n", kept+"tail edited end\n"
+    changes = compare(a, b)["changes"]
+    assert reassembles(a, b, changes)
+    assert len(changes) <= 3
+    big = max(changes, key=lambda c: max(len(c["a_text"]), len(c["b_text"])))
+    assert big["operation"] == "delete" and 90000 < len(big["a_text"]) < 120000
+    assert "Removed paragraph" in big["a_text"]
+    assert sum(len(c["a_text"])+len(c["b_text"]) for c in changes) < len(removed)+200
+
+
+def test_large_insert_keeps_far_edit_local():
+    """R2-M9: inserting ~96K plus a small tail edit must stay local changes."""
+    kept = lines("Shared rule", 2400)
+    added = lines("New paragraph", 2200)
+    cut = len(kept)//2
+    a, b = kept+"tail original end\n", kept[:cut]+added+kept[cut:]+"tail edited end\n"
+    changes = compare(a, b)["changes"]
+    assert reassembles(a, b, changes)
+    assert len(changes) <= 3
+    big = max(changes, key=lambda c: max(len(c["a_text"]), len(c["b_text"])))
+    assert big["operation"] == "insert" and 90000 < len(big["b_text"]) < 120000
+    assert sum(len(c["a_text"])+len(c["b_text"]) for c in changes) < len(added)+200
+
+
+def test_huge_single_line_edits_stay_local():
+    """R2-M9: local edits in one huge line must not replace the whole line."""
+    body = "".join(f"field-{i:05d}=value;" for i in range(20000))
+    a, b = body+"final=original;", "ab"+body+"final=edited;"
+    changes = compare(a, b)["changes"]
+    assert reassembles(a, b, changes)
+    assert changes and all(max(len(c["a_text"]), len(c["b_text"])) <= 64 for c in changes)
+    assert any(c["operation"] == "insert" and c["b_text"] == "ab" for c in changes)
+    assert sum(len(c["a_text"])+len(c["b_text"]) for c in changes) < 128
+
+
+def test_disjoint_large_texts_still_report_full_extent():
+    """R2-M9: with no shared content the whole region stays reported."""
+    left, right = lines("Alpha only", 3000), lines("Beta only", 3000)
+    changes = compare(left, right)["changes"]
+    assert reassembles(left, right, changes)
+    assert changes and all(c["operation"] == "replace" for c in changes)
+    # The shared line-template tail is correctly left out; everything else is reported.
+    assert sum(len(c["a_text"]) for c in changes) >= len(left) - 100
+    assert sum(len(c["b_text"]) for c in changes) >= len(right) - 100
