@@ -31,22 +31,23 @@ STEPS: list[tuple[str, list[str], str]] = [
     ("运行环境", [PY, "tools/checks/runtime_audit.py", "--self-test"], "Python/SQLite 版本边界的坏样例会失败"),
     ("运行环境", [PY, "tools/checks/runtime_audit.py"], "验证和双平台打包使用固定 Python 与满足门槛的 SQLite"),
     ("语法", [PY, "-m", "compileall", "-q", "src", "tests", "tools"], "全部 Python 文件能编译"),
+    ("功能索引", [PY, "tools/checks/feature_index.py"], "只校验仓库内编号/路径索引，不冒充已核对完整规划"),
+    ("文档分工", [PY, "tests/docs_workspace_selftest.py"], "独立程序和显式工作区两种输入、坏索引和断链边界"),
     ("新架构", [PY, "tools/checks/architecture_audit.py", "--self-test"], "新包反向依赖、动态定位、导入副作用等坏样例必须失败"),
     ("新架构", [PY, "tools/checks/architecture_audit.py"], "新包依赖白名单、功能编号、单一导入身份和500行限制"),
     ("合同生成", [PY, "tools/build/build_contracts.py"], "从实际登记生成并验证 JSON Schema 与 JSDoc"),
     ("合同生成", ["node", "--check", "build/contracts/api.types.js"], "生成的前端类型文件是合法 JavaScript"),
-    ("说明书", [PY, "tools/build/build_docs.py"], "0.5 文档按当前导航完整编译；旧说明书原料已下线"),
+    ("说明书", [PY, "tools/build/build_docs.py"], "只编译仓库内使用和开发说明；不要求本机规划材料"),
     ("说明书", [PY, "tools/checks/docs_links_audit.py", "--self-test"], "生成网页链接检查可抓住改写后的断链和目录逃逸"),
     ("说明书", [PY, "tools/checks/docs_links_audit.py"], "检查生成外壳和 Markdown 渲染后的链接、图片及脚本"),
     ("静态对账", [PY, "tools/checks/design_audit.py", "--self-test"], "规格检查能抓住漏功能、重复接口和坏配图"),
-    ("静态对账", [PY, "tools/checks/design_audit.py"], "开发规格覆盖功能台账、接口登记唯一、SVG可解析且安全"),
 
     ("静态对账", [PY, "tools/checks/doc_audit.py", "--self-test"], "文档检查自己的判据真会响"),
     ("静态对账", [PY, "tools/checks/doc_audit.py"],
      "代码事实 vs 文档说法：端点、CLI、IDX_SCHEMA、语义 token、枚举、开发约定引用；硬差异挡发版"),
     ("静态对账", [PY, "tools/checks/rules_for.py", "--self-test"], "开发规矩检查自己的判据真会响"),
     ("静态对账", [PY, "tools/checks/rules_for.py", "--check"],
-     "开发约定每条规矩四项齐全、功能编号在台账里；顺带列出这次改动碰到的规矩（列表只提示）"),
+     "开发约定每条规矩四项齐全、功能编号在本仓库索引里；顺带列出这次改动碰到的规矩（列表只提示）"),
     ("静态对账", [PY, "tools/checks/check_i18n_js.py"], "index.html 三语键集同步 + <script> 语法"),
     ("静态对账", [PY, "tools/checks/check_render.py"], "DAG 固定高度卡片的内容不被 overflow 裁掉（v0.4.8 同型防线）"),
     ("静态对账", [PY, "tools/checks/check_refs.py"], "index.html 的 JS 调用与 CSS 类引用都能解析（260807 两个真 bug 的防线）"),
@@ -154,10 +155,23 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="改完代码必须跑的全部检查")
     ap.add_argument("--list", action="store_true", help="只列出会跑哪些、各查什么")
     ap.add_argument("--keep-going", action="store_true", help="失败也继续，最后汇总")
+    ap.add_argument("--planning-root", type=Path, help="另核对显式指定的规划材料并构建完整阅读站")
     args = ap.parse_args()
+    steps = list(STEPS)
+    if args.planning_root:
+        planning = str(args.planning_root.resolve())
+        steps += [
+            ("工作区文档", [PY, "tools/checks/feature_index.py", "--planning-root", planning], "生成索引与完整需求台账一致"),
+            ("工作区文档", [PY, "tools/checks/design_audit.py", "--planning-root", planning], "设计正文、覆盖矩阵、接口登记与SVG"),
+            ("工作区文档", [PY, "tools/checks/planning_audit.py", "--planning-root", planning], "规划正文源码路径及开发约定引用逐项检查"),
+            ("工作区文档", [PY, "tools/build/build_docs.py", "--planning-root", planning], "合并程序与规划材料的完整阅读站"),
+            ("工作区文档", [PY, "tools/checks/docs_links_audit.py", "--root", "build/workspace-docs"], "完整站渲染后的链接与资源"),
+        ]
+    else:
+        print("检查范围：程序仓库；未读取或验证 planning 材料。")
 
     if args.list:
-        for i, (stage, cmd, what) in enumerate(STEPS, 1):
+        for i, (stage, cmd, what) in enumerate(steps, 1):
             print(f"{i:2d}. [{stage}] {_label(cmd)}\n      {what}")
         return 0
 
@@ -170,9 +184,9 @@ def main() -> int:
 
     failed: list[str] = []
     started = time.monotonic()
-    for i, (stage, cmd, _) in enumerate(STEPS, 1):
+    for i, (stage, cmd, _) in enumerate(steps, 1):
         label = _label(cmd)
-        print(f"\n===== [{i}/{len(STEPS)}] {stage}：{label}", flush=True)
+        print(f"\n===== [{i}/{len(steps)}] {stage}：{label}", flush=True)
         t = time.monotonic()
         code = subprocess.call(cmd, cwd=ROOT, env={**os.environ, "CCWA_TEST_PYTHON": sys.executable})
         took = time.monotonic() - t
@@ -193,7 +207,7 @@ def main() -> int:
         if not args.keep_going:
             print("后面的没有跑。要一次看全部结果加 --keep-going。")
         return 1
-    print(f"verify_all: 全部 {len(STEPS)} 条通过（共用时 {total:.0f} 秒）")
+    print(f"verify_all: 全部 {len(steps)} 条通过（共用时 {total:.0f} 秒）")
     return 0
 
 

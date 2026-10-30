@@ -20,8 +20,9 @@ import tempfile
 import tokenize
 from pathlib import Path, PurePosixPath
 
+from feature_index import INDEX, load_index, serialize
+
 ROOT = Path(__file__).resolve().parents[2]
-FEATURE = re.compile(r"^##\s+((?:REC|PRO|SEQ|TOOL|CON|APP|NFR)-\d+)\b", re.M)
 # 设计依据：架构总览「代码怎么分」及工程与实施。这里只定义静态导入边，
 # query -> launch 的调用必须由 app 注入，不以反向 import 获取服务。
 ALLOWED = {
@@ -284,10 +285,7 @@ def check_source(path: str, source: str, features: set[str], legacy: set[str]) -
 
 def audit(root: Path) -> dict:
     root = root.resolve()
-    ledgers = list((root / "docs/需求").glob("*.md"))
-    features = set().union(*(set(FEATURE.findall(p.read_text(encoding="utf-8"))) for p in ledgers))
-    if not features:
-        raise ValueError("功能台账为空或标题格式改变，不能跳过 feature_ids 检查")
+    features = set(load_index(root))
     required = [root / "src/main.py", root / "src/ccwa/__init__.py", root / "src/ccwa/entry.py"]
     errors = [{"path": p.relative_to(root).as_posix(), "line": 1, "code": "missing_entry", "message": "A0 新入口缺失"}
               for p in required if not p.is_file()]
@@ -358,8 +356,11 @@ def self_test() -> None:
                "if __name__ != '__main__':\n    open('data')\n", features, set()))
     with tempfile.TemporaryDirectory(prefix="ccwa-architecture-") as temp:
         root = Path(temp)
-        (root / "docs/需求").mkdir(parents=True)
-        (root / "docs/需求/功能.md").write_text("## APP-03 运行\n## APP-04 接口\n", encoding="utf-8")
+        (root / INDEX).parent.mkdir(parents=True)
+        (root / INDEX).write_text(serialize({"schema_version": 1,
+            "sources": [{"path": "docs/需求/功能.md", "sha256": "0" * 64}],
+            "features": [{"id": ident, "document": "docs/需求/功能.md", "paths": []}
+                         for ident in sorted(features)]}), encoding="utf-8")
         (root / "src/ccwa").mkdir(parents=True)
         for relative, body in [("src/ccwa/__init__.py", ""), ("src/ccwa/entry.py", "def main():\n    return 0\n"),
                                ("src/main.py", "from ccwa.entry import main\nif __name__ == '__main__':\n    raise SystemExit(main())\n")]:

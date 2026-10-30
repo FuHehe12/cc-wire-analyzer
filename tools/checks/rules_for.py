@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""按改动的文件，列出台账里管这些文件的需求条目和开发约定里的规矩；顺带核对每条规矩的写法。
+"""按改动的文件，用功能索引定位完整需求条目并列出开发规矩；顺带核对每条规矩的写法。
 
     uv run python tools/checks/rules_for.py                 # 按还没提交的改动（含未登记的新文件）列
     uv run python tools/checks/rules_for.py src/launch/x.py # 按指定文件列
@@ -14,11 +14,11 @@
 规矩的格式见开发约定「每条规矩的写法」：docs/开发/ 下每篇的每个 `## ` 小节是一条规矩，
 开头四项 `- **规矩**：`、`- **防什么**：`、`- **管哪些代码**：`、`- **怎么检查**：`。
 「管哪些代码」里反引号括起的是路径，按前缀匹配（`src/proxy` 同时管 `src/proxy.py` 和 `src/proxy/`）；
-形如 REC-01 的是功能编号，经台账条目「占用」一项里的路径换算成代码路径；「全部改动」表示任何改动都适用，
+形如 REC-01 的是功能编号，经生成的功能索引换算成代码路径；「全部改动」表示任何改动都适用，
 列表时只在末尾提一句，不逐条展开。
 
-`--check` 是硬检查（进 verify_all）：四项齐全、功能编号在台账里存在、每条至少写了一个路径或编号。
-列表本身只是提示，退出码恒为 0。
+`--check` 是硬检查（进 verify_all）：四项齐全、功能编号在本仓库索引里存在、每条至少写了一个路径或编号。
+列表本身只是提示；功能索引缺失或损坏仍报错退出。
 """
 from __future__ import annotations
 
@@ -28,9 +28,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+from feature_index import load_index
+
 ROOT = Path(__file__).resolve().parents[2]
 RULES_DIR = ROOT / "docs" / "开发"
-LEDGER_DIR = ROOT / "docs" / "需求"
 ENTRY = "开发约定.md"
 FIELDS = ("规矩", "防什么", "管哪些代码", "怎么检查")
 EVERYTHING = "全部改动"
@@ -61,23 +62,6 @@ def parse_rules(docs: dict[str, str]) -> list[dict]:
                 "everything": EVERYTHING in scope,
             })
     return rules
-
-
-def ledger_entries(ledger: dict[str, str]) -> dict[str, dict]:
-    """台账条目编号 → {doc, title, paths}。paths 取「占用」一项里反引号括起的路径
-    （没实现的写「计划放在 `src/x/`」，照样算）。"""
-    out = {}
-    for name, text in ledger.items():
-        for m in re.finditer(r"^## ([A-Z]{2,4}-\d{2})[ \t]*(.*?)\n(.*?)(?=^## |\Z)", text, re.M | re.S):
-            occ = _field(m.group(3), "占用") or ""
-            out[m.group(1)] = {"doc": name, "title": m.group(2).strip(),
-                               "paths": [p for p in _TICK.findall(occ) if "/" in p or p.endswith(".py")]}
-    return out
-
-
-def ledger_paths(ledger: dict[str, str]) -> dict[str, list[str]]:
-    """台账条目编号 → 「占用」里的路径。"""
-    return {k: v["paths"] for k, v in ledger_entries(ledger).items()}
 
 
 def ledger_hits(entries: dict[str, dict], files: list[str]) -> list[tuple[str, dict, list[str]]]:
@@ -111,7 +95,7 @@ def check(rules: list[dict], id_paths: dict[str, list[str]]) -> list[str]:
             errs.append(f"{where}「管哪些代码」里既没有路径，也没有功能编号，也不是「{EVERYTHING}」")
         for i in r["ids"]:
             if i not in id_paths:
-                errs.append(f"{where} 写的功能编号 {i} 在台账里没有")
+                errs.append(f"{where} 写的功能编号 {i} 在功能索引里没有")
     titles = {}
     for r in rules:
         titles.setdefault(r["title"], []).append(r["doc"])
@@ -138,7 +122,7 @@ def report(rules, files, id_paths, entries=None) -> str:
         return "没有改动的文件，不用列规矩。"
     req = []
     for i, e, hit in ledger_hits(entries or {}, files):
-        req.append(f"- {i} {e['title']}（《{e['doc'][:-3]}》）"
+        req.append(f"- {i}（planning/{e['doc']}；请读完整台账条目）"
                    f"\n    因为改了 {', '.join(hit[:3])}{' 等' if len(hit) > 3 else ''}")
     lines, hit_everything = [], False
     for r in rules:
@@ -149,7 +133,7 @@ def report(rules, files, id_paths, entries=None) -> str:
         if hit:
             lines.append(f"- 《{r['doc'][:-3]}》「{r['title']}」：{r['fields']['规矩'] or ''}"
                          f"\n    因为改了 {', '.join(hit[:3])}{' 等' if len(hit) > 3 else ''}")
-    head = (f"这次改动（{len(files)} 个文件）碰到的需求（台账条目，在 docs/需求/）：\n"
+    head = (f"这次改动（{len(files)} 个文件）碰到的功能编号（按本仓库索引定位，完整需求在 planning）：\n"
             + ("\n".join(req) if req else "- 没有条目的「占用」写到这些文件。")
             + "\n\n碰到的开发规矩：")
     body = "\n".join(lines) if lines else "- 没有专门管这些文件的规矩。"
@@ -168,12 +152,14 @@ def self_test() -> bool:
                  "## 编号不存在\n- **规矩**：x\n- **防什么**：y\n- **管哪些代码**：ZZZ-99\n- **怎么检查**：z\n\n"
                  "## 好规矩\n- **规矩**：重名\n- **防什么**：y\n- **管哪些代码**：`tests/`\n- **怎么检查**：z\n"),
     }
-    ledger = {"a.md": "## CON-01 一键启动\n- **占用**：未实现（计划放在 `src/launch/`）\n\n"
-                      "## REC-01 录制\n- **占用**：`src/store/`、界面列表页\n",
-              "整体要求.md": "## NFR-05 不改用户配置\n- **占用**：`src/settings_guard.py`；计划放在 `src/launch/`\n"}
+    # Requirements are parsed only by feature_index; this consumer tests its data contract.
+    ents = {
+        "CON-01": {"doc": "docs/需求/a.md", "paths": ["src/launch/"]},
+        "REC-01": {"doc": "docs/需求/a.md", "paths": ["src/store/"]},
+        "NFR-05": {"doc": "docs/需求/整体要求.md", "paths": ["src/settings_guard.py", "src/launch/"]},
+    }
     rules = parse_rules(docs)
-    idp = ledger_paths(ledger)
-    ents = ledger_entries(ledger)
+    idp = {key: value["paths"] for key, value in ents.items()}
     errs = check(rules, idp)
     rep = report(rules, ["src/launch/cc.py"], idp, ents)
     by = {(r["doc"], r["title"]): r for r in rules}
@@ -182,10 +168,10 @@ def self_test() -> bool:
         ("每个二级小节解析成一条", len(rules) == 5),
         ("路径和编号分开取", by[("甲.md", "好规矩")]["paths"] == ["src/launch/"]
          and by[("甲.md", "好规矩")]["ids"] == ["CON-01"]),
-        ("台账占用换算出路径", idp.get("CON-01") == ["src/launch/"] and idp.get("REC-01") == ["src/store/"]),
+        ("索引占用换算出路径", idp.get("CON-01") == ["src/launch/"] and idp.get("REC-01") == ["src/store/"]),
         ("按路径前缀命中", matches(by[("乙.md", "缺项规矩")], ["src/proxy.py", "src/proxy/a.py", "src/app.py"], idp)
          == ["src/proxy.py", "src/proxy/a.py"]),
-        ("按功能编号经台账命中", matches({"paths": [], "ids": ["REC-01"]}, ["src/store/day.py"], idp)
+        ("按功能编号经索引命中", matches({"paths": [], "ids": ["REC-01"]}, ["src/store/day.py"], idp)
          == ["src/store/day.py"]),
         ("反斜杠路径也能命中", matches(by[("甲.md", "好规矩")], ["src\\launch\\cc.py"], idp) == ["src\\launch\\cc.py"]),
         ("缺项能检出", any("缺项规矩" in e and "防什么" in e for e in errs)),
@@ -193,17 +179,17 @@ def self_test() -> bool:
         ("重名标题能检出", any("重名" in e for e in errs)),
         ("好规矩不误报", not any("甲.md「好规矩」" in e for e in errs)),
         ("全部改动不逐条列出", "跑检查" not in rep and "全部改动" in rep),
-        ("台账条目带标题和所在篇", ents["NFR-05"]["title"] == "不改用户配置" and ents["NFR-05"]["doc"] == "整体要求.md"),
-        ("按占用列出碰到的台账条目", "CON-01 一键启动" in rep and "NFR-05 不改用户配置" in rep
+        ("报告给出完整台账所在篇", "planning/docs/需求/整体要求.md" in rep),
+        ("按占用列出碰到的台账条目", "CON-01" in rep and "NFR-05" in rep
          and "REC-01" not in rep),
     ]
     real = parse_rules(_read_dir(RULES_DIR))
-    real_ents = ledger_entries(_read_dir(LEDGER_DIR))
+    real_ents = load_index(ROOT)
     real_errs = check(real, {k: v["paths"] for k, v in real_ents.items()})
     cases += [
         ("真实开发约定解析得到规矩", len(real) >= 20),
         ("真实开发约定写法零错误", real_errs == []),
-        ("真实台账读得到整体要求", any(k.startswith("NFR-") for k in real_ents)),
+        ("功能索引包含整体要求", any(k.startswith("NFR-") for k in real_ents)),
     ]
     ok = True
     for name, passed in cases:
@@ -225,7 +211,11 @@ def main() -> int:
     if a.self_test:
         return 0 if self_test() else 1
     rules = parse_rules(_read_dir(RULES_DIR))
-    entries = ledger_entries(_read_dir(LEDGER_DIR))
+    try:
+        entries = load_index(ROOT)
+    except (OSError, ValueError) as exc:
+        print(f"功能索引不可用：{exc}", file=sys.stderr)
+        return 1
     id_paths = {k: v["paths"] for k, v in entries.items()}
     if a.check:
         errs = check(rules, id_paths)
@@ -233,7 +223,7 @@ def main() -> int:
             print(f"开发规矩写法有 {len(errs)} 处问题（格式见开发约定「每条规矩的写法」）：")
             print("\n".join(f"- {e}" for e in errs))
             return 1
-        print(f"开发规矩写法核对通过：{len(rules)} 条，四项齐全，功能编号都在台账里。")
+        print(f"开发规矩写法核对通过：{len(rules)} 条，四项齐全，功能编号都在本仓库索引里；未验证 planning 当前内容。")
     print(report(rules, a.files or changed_files(), id_paths, entries))
     return 0
 

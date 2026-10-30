@@ -1,0 +1,575 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {
+      "path": "docs/需求/Agent时序.md",
+      "sha256": "64d285ed56aac76d0d902ad0f4e38f8b33802f0dcc7ef543b0359f6de70d7cac"
+    },
+    {
+      "path": "docs/需求/Agent问题清单.md",
+      "sha256": "70232cac13fbd3c28d03295fd4e578da3c1cc1b9003faef2a9a1252a09647d51"
+    },
+    {
+      "path": "docs/需求/协议解析.md",
+      "sha256": "994fb3debae423fa10f4f5a03d92f14d2e3318bd4654c75a2c9a6fd69b34c007"
+    },
+    {
+      "path": "docs/需求/处理工具.md",
+      "sha256": "a9197988b2a160f0bc9f421af313948d8d66d7312be8fd70cb32e0545178ab95"
+    },
+    {
+      "path": "docs/需求/客户端接入与软件自身.md",
+      "sha256": "9f69e78354b70a65803c9fa3ed93b42d924278aa04af5d5802d8c0ae97268abc"
+    },
+    {
+      "path": "docs/需求/底座_录制与存储.md",
+      "sha256": "04e5c53cd5f732729693f70126378cd54350be4098cf8a8fbd91bcf14b31b1a8"
+    },
+    {
+      "path": "docs/需求/整体要求.md",
+      "sha256": "e289562e7c8f8358bd74c89e2464ff8a667462c372d72899156882d5a9acf6fd"
+    }
+  ],
+  "features": [
+    {
+      "id": "APP-01",
+      "document": "docs/需求/客户端接入与软件自身.md",
+      "paths": [
+        "src/ccwa/app/desktop_update.py",
+        "src/ccwa/app/update_helper.py",
+        "src/ccwa/app/update_install.py",
+        "src/ccwa/app/update_source.py",
+        "src/ccwa/app/updates.py",
+        "src/static/v05/views/updates.mjs"
+      ]
+    },
+    {
+      "id": "APP-02",
+      "document": "docs/需求/客户端接入与软件自身.md",
+      "paths": [
+        "src/ccwa/app/desktop.py",
+        "src/ccwa/app/settings.py",
+        "src/static/v05/",
+        "src/templates/v05/"
+      ]
+    },
+    {
+      "id": "APP-03",
+      "document": "docs/需求/客户端接入与软件自身.md",
+      "paths": [
+        "src/ccwa/app/runtime.py",
+        "src/ccwa/app/services.py",
+        "src/ccwa/app/system_info.py",
+        "src/static/v05/views/runtime.mjs"
+      ]
+    },
+    {
+      "id": "APP-04",
+      "document": "docs/需求/客户端接入与软件自身.md",
+      "paths": [
+        "src/ccwa/core/",
+        "src/ccwa/entry.py",
+        "src/ccwa/query/"
+      ]
+    },
+    {
+      "id": "APP-05",
+      "document": "docs/需求/客户端接入与软件自身.md",
+      "paths": [
+        "src/ccwa/app/html_browser.py",
+        "src/ccwa/query/browser_samples.py",
+        "src/ccwa/query/html_catalog.py",
+        "src/ccwa/query/html_shell.py",
+        "src/ccwa/query/html_views.py"
+      ]
+    },
+    {
+      "id": "APP-06",
+      "document": "docs/需求/客户端接入与软件自身.md",
+      "paths": [
+        "src/ccwa/app/http.py",
+        "src/ccwa/query/usage.py",
+        "src/ccwa/store/usage.py",
+        "src/static/v05/views/management.mjs"
+      ]
+    },
+    {
+      "id": "CON-01",
+      "document": "docs/需求/客户端接入与软件自身.md",
+      "paths": [
+        "src/ccwa/app/client_discovery.py",
+        "src/ccwa/app/client_inputs.py",
+        "src/ccwa/app/client_process.py",
+        "src/ccwa/app/dsh_inspect.mjs",
+        "src/ccwa/app/opencode_defaults.py",
+        "src/ccwa/launch/adapters/",
+        "src/ccwa/launch/plans.py",
+        "src/static/v05/views/clients.mjs"
+      ]
+    },
+    {
+      "id": "CON-02",
+      "document": "docs/需求/客户端接入与软件自身.md",
+      "paths": [
+        "src/ccwa/proxy/routes.py",
+        "src/ccwa/query/capture_contracts.py",
+        "src/static/v05/views/connections.mjs"
+      ]
+    },
+    {
+      "id": "CON-03",
+      "document": "docs/需求/客户端接入与软件自身.md",
+      "paths": [
+        "src/ccwa/app/recording.py",
+        "src/ccwa/launch/config_patch.py",
+        "src/ccwa/launch/takeover.py"
+      ]
+    },
+    {
+      "id": "CON-04",
+      "document": "docs/需求/客户端接入与软件自身.md",
+      "paths": [
+        "src/ccwa/app/clients.py",
+        "src/ccwa/app/settings.py",
+        "src/static/v05/views/connections.mjs"
+      ]
+    },
+    {
+      "id": "CON-05",
+      "document": "docs/需求/客户端接入与软件自身.md",
+      "paths": [
+        "src/ccwa/app/desktop.py",
+        "src/ccwa/app/desktop_session.py",
+        "src/ccwa/app/recording.py",
+        "src/ccwa/app/services.py",
+        "src/ccwa/launch/takeover.py"
+      ]
+    },
+    {
+      "id": "NFR-01",
+      "document": "docs/需求/整体要求.md",
+      "paths": [
+        "src/ccwa/app/retention.py",
+        "src/ccwa/store/chunks.py",
+        "src/ccwa/store/retention.py"
+      ]
+    },
+    {
+      "id": "NFR-02",
+      "document": "docs/需求/整体要求.md",
+      "paths": [
+        "src/ccwa/app/desktop.py",
+        "src/ccwa/app/file_permissions.py",
+        "src/ccwa/launch/plans.py",
+        "tools/build/package_inputs.py"
+      ]
+    },
+    {
+      "id": "NFR-03",
+      "document": "docs/需求/整体要求.md",
+      "paths": [
+        "src/ccwa/app/raw_http.py",
+        "src/ccwa/proxy/forward.py",
+        "src/ccwa/proxy/headers.py",
+        "src/ccwa/store/recorder.py"
+      ]
+    },
+    {
+      "id": "NFR-04",
+      "document": "docs/需求/整体要求.md",
+      "paths": [
+        "src/ccwa/app/desktop_session.py",
+        "src/ccwa/proxy/forward.py",
+        "src/ccwa/store/capture_recovery.py",
+        "src/ccwa/store/recorder.py"
+      ]
+    },
+    {
+      "id": "NFR-05",
+      "document": "docs/需求/整体要求.md",
+      "paths": [
+        "src/ccwa/launch/config_patch.py",
+        "src/ccwa/launch/plans.py",
+        "src/ccwa/launch/takeover.py",
+        "src/ccwa/launch/upstream_history.py"
+      ]
+    },
+    {
+      "id": "NFR-06",
+      "document": "docs/需求/整体要求.md",
+      "paths": [
+        "src/ccwa/launch/health.py",
+        "src/ccwa/launch/plans.py",
+        "src/ccwa/launch/upstream_history.py",
+        "src/ccwa/proxy/guards.py"
+      ]
+    },
+    {
+      "id": "NFR-07",
+      "document": "docs/需求/整体要求.md",
+      "paths": [
+        "src/ccwa/app/auth.py",
+        "src/ccwa/app/update_source.py",
+        "src/ccwa/core/ids.py",
+        "src/ccwa/launch/upstream_history.py",
+        "src/ccwa/query/registry.py",
+        "src/ccwa/store/transfers.py"
+      ]
+    },
+    {
+      "id": "NFR-08",
+      "document": "docs/需求/整体要求.md",
+      "paths": [
+        "src/ccwa/analysis/model_text.py",
+        "src/ccwa/query/html_views.py",
+        "src/static/v05/render/",
+        "src/static/v05/views/html.mjs"
+      ]
+    },
+    {
+      "id": "NFR-09",
+      "document": "docs/需求/整体要求.md",
+      "paths": [
+        "src/ccwa/query/timeline_service.py",
+        "src/ccwa/timeline/"
+      ]
+    },
+    {
+      "id": "NFR-10",
+      "document": "docs/需求/整体要求.md",
+      "paths": [
+        "src/ccwa/protocol/types.py",
+        "src/ccwa/query/projections.py",
+        "src/ccwa/timeline/types.py",
+        "src/static/v05/views/errors.mjs",
+        "src/static/v05/views/fidelity.mjs"
+      ]
+    },
+    {
+      "id": "NFR-11",
+      "document": "docs/需求/整体要求.md",
+      "paths": [
+        "src/ccwa/core/scope.py",
+        "src/ccwa/query/discovery_facets.py",
+        "src/ccwa/query/filtering.py",
+        "src/static/v05/core/filters.mjs",
+        "src/static/v05/views/workspace.mjs"
+      ]
+    },
+    {
+      "id": "PRO-01",
+      "document": "docs/需求/协议解析.md",
+      "paths": [
+        "src/ccwa/protocol/",
+        "src/ccwa/query/workers.py"
+      ]
+    },
+    {
+      "id": "PRO-02",
+      "document": "docs/需求/协议解析.md",
+      "paths": [
+        "src/ccwa/protocol/builder.py",
+        "src/ccwa/protocol/origin.py",
+        "src/ccwa/protocol/service.py",
+        "src/ccwa/protocol/types.py"
+      ]
+    },
+    {
+      "id": "PRO-03",
+      "document": "docs/需求/协议解析.md",
+      "paths": [
+        "src/ccwa/protocol/detect.py",
+        "src/ccwa/protocol/dialects.py",
+        "src/ccwa/protocol/tags.py",
+        "src/ccwa/protocol/usage.py"
+      ]
+    },
+    {
+      "id": "PRO-04",
+      "document": "docs/需求/协议解析.md",
+      "paths": [
+        "src/ccwa/analysis/radar.py",
+        "src/ccwa/protocol/known.py",
+        "src/ccwa/protocol/types.py",
+        "src/ccwa/query/analysis_service.py"
+      ]
+    },
+    {
+      "id": "PRO-05",
+      "document": "docs/需求/协议解析.md",
+      "paths": [
+        "src/ccwa/query/projections.py",
+        "src/ccwa/query/reads.py",
+        "src/static/v05/services/full-copy.mjs",
+        "src/static/v05/services/panorama.mjs",
+        "src/static/v05/services/reader-navigation.mjs",
+        "src/static/v05/views/parts.mjs",
+        "src/static/v05/views/workspace.mjs"
+      ]
+    },
+    {
+      "id": "PRO-06",
+      "document": "docs/需求/协议解析.md",
+      "paths": [
+        "src/ccwa/protocol/special.py",
+        "src/ccwa/query/special_projection.py",
+        "src/static/v05/views/special.mjs"
+      ]
+    },
+    {
+      "id": "PRO-07",
+      "document": "docs/需求/协议解析.md",
+      "paths": [
+        "src/ccwa/query/projections.py",
+        "src/ccwa/query/timeline_projection.py",
+        "src/static/v05/i18n/parameters.mjs",
+        "src/static/v05/views/timing.mjs",
+        "src/static/v05/views/workspace.mjs"
+      ]
+    },
+    {
+      "id": "REC-01",
+      "document": "docs/需求/底座_录制与存储.md",
+      "paths": [
+        "src/ccwa/app/capture.py",
+        "src/ccwa/app/raw_http.py",
+        "src/ccwa/proxy/headers.py",
+        "src/ccwa/store/capture_recovery.py",
+        "src/ccwa/store/raw.py",
+        "src/ccwa/store/recorder.py"
+      ]
+    },
+    {
+      "id": "REC-02",
+      "document": "docs/需求/底座_录制与存储.md",
+      "paths": [
+        "src/ccwa/store/chunks.py",
+        "src/ccwa/store/raw.py",
+        "src/ccwa/store/recorder.py"
+      ]
+    },
+    {
+      "id": "REC-03",
+      "document": "docs/需求/底座_录制与存储.md",
+      "paths": [
+        "src/ccwa/app/migration.py",
+        "src/ccwa/entry.py",
+        "src/ccwa/store/legacy.py",
+        "src/ccwa/store/legacy_input.py",
+        "src/ccwa/store/legacy_write.py",
+        "src/static/v05/views/fidelity.mjs"
+      ]
+    },
+    {
+      "id": "REC-04",
+      "document": "docs/需求/底座_录制与存储.md",
+      "paths": [
+        "src/ccwa/app/raw_http.py",
+        "src/ccwa/protocol/restore.py",
+        "src/ccwa/query/reads.py",
+        "src/static/v05/services/download.mjs",
+        "src/static/v05/services/full-copy.mjs",
+        "src/static/v05/views/workspace.mjs"
+      ]
+    },
+    {
+      "id": "REC-05",
+      "document": "docs/需求/底座_录制与存储.md",
+      "paths": [
+        "src/ccwa/app/capture.py",
+        "src/ccwa/proxy/",
+        "src/ccwa/query/capture_contracts.py"
+      ]
+    },
+    {
+      "id": "REC-06",
+      "document": "docs/需求/底座_录制与存储.md",
+      "paths": [
+        "src/ccwa/app/retention.py",
+        "src/ccwa/query/cache_jobs.py",
+        "src/ccwa/store/cache_policy.py",
+        "src/ccwa/store/retention.py",
+        "src/static/v05/views/retention.mjs"
+      ]
+    },
+    {
+      "id": "REC-07",
+      "document": "docs/需求/底座_录制与存储.md",
+      "paths": [
+        "src/ccwa/app/desktop_saves.py",
+        "src/ccwa/app/transfers_http.py",
+        "src/ccwa/query/management.py",
+        "src/ccwa/store/bundle.py",
+        "src/ccwa/store/transfers.py",
+        "src/static/v05/services/management.mjs",
+        "src/static/v05/views/management.mjs"
+      ]
+    },
+    {
+      "id": "REC-08",
+      "document": "docs/需求/底座_录制与存储.md",
+      "paths": [
+        "src/ccwa/query/storage_catalog.py",
+        "src/ccwa/store/retention.py",
+        "src/ccwa/store/storage_usage.py",
+        "src/static/v05/views/management.mjs"
+      ]
+    },
+    {
+      "id": "REC-09",
+      "document": "docs/需求/底座_录制与存储.md",
+      "paths": [
+        "src/ccwa/app/capture.py",
+        "src/ccwa/app/recording.py",
+        "src/ccwa/app/runtime.py",
+        "src/static/v05/views/runtime.mjs"
+      ]
+    },
+    {
+      "id": "SEQ-01",
+      "document": "docs/需求/Agent时序.md",
+      "paths": [
+        "src/ccwa/query/timeline_build.py",
+        "src/ccwa/query/timeline_service.py",
+        "src/ccwa/timeline/"
+      ]
+    },
+    {
+      "id": "SEQ-02",
+      "document": "docs/需求/Agent时序.md",
+      "paths": [
+        "src/ccwa/timeline/",
+        "src/static/v05/i18n/evidence.mjs"
+      ]
+    },
+    {
+      "id": "SEQ-03",
+      "document": "docs/需求/Agent时序.md",
+      "paths": [
+        "src/ccwa/query/timeline_service.py",
+        "src/ccwa/store/timeline_spool.py",
+        "src/ccwa/timeline/graph.py",
+        "src/static/v05/render/graph-layout.mjs",
+        "src/static/v05/views/sessions.mjs",
+        "src/static/v05/views/timeline.mjs"
+      ]
+    },
+    {
+      "id": "SEQ-04",
+      "document": "docs/需求/Agent时序.md",
+      "paths": [
+        "src/ccwa/query/timeline_projection.py",
+        "src/ccwa/timeline/timing.py",
+        "src/static/v05/views/timing.mjs"
+      ]
+    },
+    {
+      "id": "SEQ-05",
+      "document": "docs/需求/Agent时序.md",
+      "paths": [
+        "src/ccwa/query/filtering.py",
+        "src/ccwa/query/reads.py",
+        "src/static/v05/core/follow.mjs",
+        "src/static/v05/views/request-table.mjs",
+        "src/static/v05/views/workspace.mjs"
+      ]
+    },
+    {
+      "id": "SEQ-06",
+      "document": "docs/需求/Agent时序.md",
+      "paths": []
+    },
+    {
+      "id": "TOOL-01",
+      "document": "docs/需求/处理工具.md",
+      "paths": [
+        "src/ccwa/analysis/tools.py",
+        "src/ccwa/query/timeline_service.py",
+        "src/ccwa/query/tool_preview.py",
+        "src/ccwa/timeline/tools.py",
+        "src/static/v05/views/tools.mjs"
+      ]
+    },
+    {
+      "id": "TOOL-02",
+      "document": "docs/需求/处理工具.md",
+      "paths": [
+        "src/ccwa/analysis/model_text.py",
+        "src/ccwa/app/model_client.py",
+        "src/ccwa/query/model_input.py",
+        "src/ccwa/query/model_service.py",
+        "src/ccwa/store/model_results.py",
+        "src/static/v05/views/model-results.mjs",
+        "src/static/v05/views/models-settings.mjs"
+      ]
+    },
+    {
+      "id": "TOOL-03",
+      "document": "docs/需求/处理工具.md",
+      "paths": [
+        "src/ccwa/analysis/compare.py",
+        "src/ccwa/analysis/normalization.py",
+        "src/ccwa/query/analysis_compare.py",
+        "src/ccwa/store/annotations.py",
+        "src/ccwa/store/prompt_snapshots.py",
+        "src/static/v05/views/annotations.mjs",
+        "src/static/v05/views/compare.mjs",
+        "src/static/v05/views/snapshots.mjs"
+      ]
+    },
+    {
+      "id": "TOOL-04",
+      "document": "docs/需求/处理工具.md",
+      "paths": [
+        "src/ccwa/analysis/radar.py",
+        "src/ccwa/query/analysis_aggregate.py",
+        "src/static/v05/views/analysis.mjs"
+      ]
+    },
+    {
+      "id": "TOOL-05",
+      "document": "docs/需求/处理工具.md",
+      "paths": [
+        "src/ccwa/analysis/errors.py",
+        "src/ccwa/query/analysis_aggregate.py",
+        "src/static/v05/views/analysis.mjs"
+      ]
+    },
+    {
+      "id": "TOOL-06",
+      "document": "docs/需求/处理工具.md",
+      "paths": [
+        "src/ccwa/app/client_health.py",
+        "src/ccwa/app/clients.py",
+        "src/ccwa/launch/health.py",
+        "src/ccwa/launch/upstream_history.py",
+        "src/static/v05/views/clients.mjs"
+      ]
+    },
+    {
+      "id": "TOOL-07",
+      "document": "docs/需求/处理工具.md",
+      "paths": [
+        "src/ccwa/analysis/search.py",
+        "src/ccwa/analysis/stats.py",
+        "src/ccwa/query/analysis_scan.py",
+        "src/ccwa/query/analysis_service.py",
+        "src/ccwa/store/search.py",
+        "src/static/v05/views/analysis.mjs"
+      ]
+    },
+    {
+      "id": "TOOL-08",
+      "document": "docs/需求/处理工具.md",
+      "paths": []
+    },
+    {
+      "id": "TOOL-09",
+      "document": "docs/需求/处理工具.md",
+      "paths": [
+        "src/ccwa/query/instruction_sources.py",
+        "src/static/v05/views/instructions.mjs"
+      ]
+    }
+  ]
+}

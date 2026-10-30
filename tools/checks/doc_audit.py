@@ -35,7 +35,7 @@ CONTRIBUTING 复述的开发约定失真（自测停在 2 条、不变量停在 
      另查三份变更记录的分层（260913）：`CHANGELOG.md` 只准留一个版本、两份 CHANGELOG 不准出现语言小节、
      `RELEASE_NOTES.md` 三语齐全且自报 tag 与 CHANGELOG 里那一版一致
   10. 仍采用旧 §3.1 端点分组表时检查**组覆盖**（软，260912）：每个 `/api/<组>` 前缀在表里出现过。
-      0.5 架构已改用公共接口登记，功能覆盖与登记结构由 design_audit 检查，不要求保留旧表
+      规划中的功能覆盖与登记结构须显式运行 design_audit；本脚本不声称已检查规划
   11. 引用开发约定的写法（硬，260925）：代码注释、文档、本地 CLAUDE.md 里「开发约定」后面跟的
       「小节标题」必须是开发约定里真实存在的标题；按节号引用（第 X 节 / § / 不变量 N）一律报错。
       节号会随章节调整变，引用它的地方不会跟着变：260925 实查 43 处数字引用约 17 处已经指错
@@ -83,8 +83,7 @@ def _guide_all_text() -> str:
     return "\n".join([_read_required(GUIDE)] + [_read(p) for p in sorted(DEVELOPMENT.glob("*.md")) if p != GUIDE])
 
 
-REQUIRED_DOCS = [GUIDE, DESIGN / "架构总览.md"] + [
-    USAGE / name for name in ("AI_USAGE.md", "API契约.md", "界面导览.md")] + [DOCS / "参考" / "Claude_Code的请求种类.md"]
+REQUIRED_DOCS = [GUIDE] + [USAGE / name for name in ("AI_USAGE.md", "API契约.md", "界面导览.md")]
 
 # 具名参考文档的正文下限（字符）。**防的是「文件在、正文没了」**：260906 一次文档合并把
 # 开发约定与 API 契约掏成 3 行「正文已并入说明书」的兼容跳转页，文件仍然存在，于是
@@ -95,8 +94,8 @@ MIN_REQUIRED_CHARS = 2000
 
 # 文档面：当前工作文档中所有端点/命令/路径声明（本地 CLAUDE.md 与 issues/ 不进对账——
 # 它们是过程记录，允许留下当时的说法）。
-DOC_FILES = (sorted(DOCS.rglob("*.md"))
-             + [ROOT / "README.md", ROOT / "CONTRIBUTING.md"])
+DOC_FILES = (sorted(DEVELOPMENT.glob("*.md")) + sorted(USAGE.glob("*.md"))
+             + [DOCS / "README.md", ROOT / "README.md", ROOT / "CONTRIBUTING.md"])
 # 端点表也在代码里躺着一份（产物自带的说明书回落），一并当"文档面"对账。
 GUIDE_FALLBACK = SRC / "app.py"
 # 0.5 开发规格描述将来的接口与枚举，使用文档仍描述当前程序。分别核对，不能
@@ -866,7 +865,7 @@ def audit() -> dict:
     bq = _blockquote_style()
     overview = doc_text.get("docs/设计/架构总览.md", "")
     # 旧分组表是可选的导航形式，0.5 已由公共接口登记取代。若仍声明旧表就完整对账；
-    # 没有旧表不等于当前路由全都漏写。新规格的实际检查在 design_audit，结果中明示分工。
+    # 没有旧表不等于当前路由全都漏写。工作区规划不在默认检查范围，结果中明确标注未检查。
     legacy_overview = bool(re.search(r"^### 3\.1 ", overview, re.M))
     overview_gaps = _overview_group_gaps(routes, overview) if legacy_overview else []
 
@@ -886,7 +885,8 @@ def audit() -> dict:
         "ghost_routes": ghost_routes,
         "stale_external_endpoints": stale_external,
         "uncovered_route_groups": overview_gaps,
-        "route_group_check": "legacy_table" if legacy_overview else "design_audit",
+        "route_group_check": "legacy_table" if legacy_overview else "not_in_program_scope",
+        "scope": "程序使用说明、开发约定和源码事实；未检查 planning 的需求、设计、参考或测试方案",
         "undocumented_cli": undocumented_cmds,
         "missing_paths": missing_paths,
         "planned_path_errors": planned_path_errors,
@@ -972,6 +972,7 @@ def main() -> None:
         raise SystemExit(0 if r["ok"] else 1)
 
     tk = r["tokens"]
+    print(f"检查范围：{r['scope']}")
     print(f"代码事实：{r['routes']} 个路由 / {r['cli_commands']} 个 CLI 子命令 / "
           f"IDX_SCHEMA={r['idx_schema']} / 语义 token "
           f"{tk['counts']['shared']} 共用 + {tk['counts']['dark']} 深色"
@@ -1234,17 +1235,17 @@ def _selftest() -> int:
         ("error_code 真源可提取", {"not_capture", "bad_json"} <= _error_codes()),
         # 链接检查：解析器要真读到链接（读空了就静默变成永远通过），
         # 且仓库外的 GitHub 相对写法不许被误报成断链。
-        ("markdown 链接解析得到", len(_MD_LINK.findall(_read(DOCS / "总览.md"))) > 5),
+        ("markdown 链接解析得到", len(_MD_LINK.findall(_read(DOCS / "README.md"))) > 0),
         ("仓库外的相对写法不算断链",
          not any("releases" in x for x in _dead_links())),
         ("真实文档零断链", not _dead_links()),
     ]
     # 旧表的判据用正反例保留；当前 0.5 架构不再承诺这张导航表，不能要求它恢复旧节号。
-    # design_audit 验证当前公共接口登记和功能覆盖，doc_audit 继续验证当前 API 使用契约。
+    # 工作区设计须显式另跑 design_audit；本次只验证当前程序使用契约。
     _ov = "### 3.1 表\n\n| 代理控制 | `/api/proxy/*` |\n\n### 3.2 下\n"
     _ovm = re.search(r"^### 3\.1 .*?$(.*?)(?=^### )", _ov, re.M | re.S)
     ecases += [
-        ("0.5 架构的登记与覆盖交给 design_audit", audit()["route_group_check"] == "design_audit"),
+        ("程序对账不冒充已检查规划设计", audit()["route_group_check"] == "not_in_program_scope"),
         ("分组缺口能检出",
          _overview_group_gaps({"/api/proxy/start", "/api/snapshots"},
                               "### 3.1 表\n\n| 代理控制 | `/api/proxy/*` |\n\n### 3.2 下\n")

@@ -17,7 +17,7 @@ CC Wire Analyzer 用来查看 Agent 客户端（Claude Code、opencode、dsh 等
 
 ## 接下来读什么
 
-**先读[总览](docs/总览.md)，再看[架构总览](docs/设计/架构总览.md)与[界面规格](docs/设计/界面规格.md)。** 本地 HTML 文档（`build/docs/index.html`，构建命令见下）将需求、设计、开发、测试和使用说明放在同一导航中。维护者可评审图表和功能范围，开发 AI 可按公共接口、模块设计、实施顺序和验收逐项开发。HTML 由源文件生成，不随仓库分发。
+**程序的使用与开发从[文档导航](docs/README.md)进入。** 完整工程方案由工作区 planning 项目维护，保留需求、当前实现说明、详细设计和验收条件的一体阅读。具有完整工作区时，构建统一阅读站可同时查看方案、开发约定和使用说明；HTML 为生成物，不作为另一份可编辑原件。
 
 只有需要修改或核对某个细节时，再进入对应文件：
 
@@ -30,6 +30,6 @@ CC Wire Analyzer 用来查看 Agent 客户端（Claude Code、opencode、dsh 等
 
 启动桌面应用：`uv run python src/main.py`；只启动后台服务：`uv run python src/main.py serve`。环境和测试命令见[本地工作约定](CONTRIBUTING.md)。
 
-如果还没有生成 HTML，运行 `uv run python tools/build/build_docs.py`，再打开 `build/docs/index.html`。复制阅读时保留整个 `build/docs/` 目录。修改内容应回到 `docs/` 的源文件，重新构建。
+如果还没有生成 HTML，运行 `uv run python tools/build/build_docs.py`，再打开 `build/docs/index.html`。复制阅读时保留整个 `build/docs/` 目录。修改内容回到所属项目的原件后重新构建。完整工作区使用 `uv run python tools/build/build_docs.py --planning-root ../planning`，输出在 `build/workspace-docs/`。
 
 软件更新从本仓库的 Release 页获取。

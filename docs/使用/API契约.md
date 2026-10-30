@@ -700,7 +700,7 @@ data: {"error_code": "...", "error": "..."}    // 错误时替代 done
 ## 7. 就地更新
 
 **"点一下就换好"，不是"自动升级"**：没有定时检查、没有静默安装，每个端点都对应界面上的
-一次点击。安全边界见功能台账 [APP-01](../需求/客户端接入与软件自身.md) 和开发约定「自更新的下载和替换」（来源硬编码 / 逐跳 host 白名单 /
+一次点击。安全边界见功能台账 工程文档《APP-01》 和开发约定「自更新的下载和替换」（来源硬编码 / 逐跳 host 白名单 /
 校验和有则必比、无则明说 / 半成品先落 `.part`）。
 
 ### `GET /api/update/check` — 查最新 release
@@ -1466,7 +1466,7 @@ GET /api/ai-guide?format=html                            → 排好版的说明�
   - 主线泳道：`s-<md5(session_id)[:8]>`（session_id 来自 `X-Claude-Code-Session-Id` 头，回落 `metadata.user_id` 内 session_id）
   - 子代理泳道：`agent-<md5(派生者id + 派生prompt前200字)[:8]>`（对齐命中时）或 `agent-<agent_fp>`（对齐未命中回落，agent_fp = system block[2] md5 短码）
   - 辅助调用：`aux`（所有会话的 title/security/count_tokens/compact/quota_probe/hook_eval/notify_eval/self_prompt/other 合一列）
-- **kind 枚举**（唯一出处 `src/classifier.py` 的 `KIND_ORDER`）：`main` / `subagent` / `title` / `compact` / `security` / `count_tokens` / `quota_probe` / `hook_eval` / `notify_eval` / `self_prompt` / `other`。`quota_probe`（CC 配额嗅探：`user="quota"`+maxtok=1）与 `hook_eval`（StopConditions hook 评估）260802 前落 `other`、`notify_eval`（走开通知的状态判定：无工具 + system 含 `whether to notify the user`）260902 前落 `other`，现均固化；`self_prompt`（CC 自己发起的一整轮：建议补全 / 离开回顾 / 内部检索派发）260902 前判 `main`，现按 CC 自己的记录改判辅助（那三族在 jsonl 里没有 `promptId`）；其余未知形状仍落 `other`。完整语义见 [架构总览.md](../设计/架构总览.md) "2.1 分类与 DAG"。
+- **kind 枚举**（唯一出处 `src/classifier.py` 的 `KIND_ORDER`）：`main` / `subagent` / `title` / `compact` / `security` / `count_tokens` / `quota_probe` / `hook_eval` / `notify_eval` / `self_prompt` / `other`。`quota_probe`（CC 配额嗅探：`user="quota"`+maxtok=1）与 `hook_eval`（StopConditions hook 评估）260802 前落 `other`、`notify_eval`（走开通知的状态判定：无工具 + system 含 `whether to notify the user`）260902 前落 `other`，现均固化；`self_prompt`（CC 自己发起的一整轮：建议补全 / 离开回顾 / 内部检索派发）260902 前判 `main`，现按 CC 自己的记录改判辅助（那三族在 jsonl 里没有 `promptId`）；其余未知形状仍落 `other`。完整语义见 工程文档《架构总览.md》 "2.1 分类与 DAG"。
 - **err_kind 枚举**（唯一出处 `src/proxy.py` 错误分类段）：`connect` / `timeout` / `http_error` / `upstream_4xx` / `upstream_5xx` / `stream_error`（HTTP 200 但 SSE 流内报错，260731 补）。
 - **harness 声明面字段**（索引项，`IDX_SCHEMA=6` 起）：`beta`（`anthropic-beta` 拆成的特性数组，即 CC 声明启用了哪些协议扩展）/ `agent_id`（`x-claude-code-agent-id`，CC 给的子代理实例 ID）/ `ctx_mgmt` / `diagnostics` / `stop_seqs_n` / `thinking_budget`。这些是**发现录制盲区的信号源**，不是判别位。子代理判别仍以 system block[0] 计费头的 `cc_is_subagent` 为准（见 [开发约定.md](../开发/开发约定.md) 子代理判别定案）。
 - **大字段**：`request.body` / `response.content_blocks` 可能很大（MB 级），详情接口一次性返回；前端用虚拟滚动/折叠渲染。

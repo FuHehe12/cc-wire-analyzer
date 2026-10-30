@@ -1,4 +1,4 @@
-"""把 docs/ 下的文档编译成一组静态网页，输出到 build/docs/。
+"""默认编译程序使用与开发说明到 build/docs/；--planning-root 显式合并工作区材料到 build/workspace-docs/。
 
 运行：.venv/Scripts/python.exe tools/build/build_docs.py
 
@@ -7,19 +7,20 @@
 - 文档之间的 .md 链接改成 .html；docs/assets/ 原样复制；Mermaid 联网时从 CDN 加载，加载不到就显示原文。
 """
 from pathlib import Path
+import argparse
 import html
 import shutil
 import sys
 
+from docs_sources import archived_reports, collect, navigation, remap_text
+
 ROOT = Path(__file__).resolve().parents[2]
-DOCS = ROOT / 'docs'
-OUT = ROOT / 'build' / 'docs'
 STATIC = ROOT / 'src' / 'static'
 LEGACY_GROUP = '旧版参考（0.4.43）'
 
 # (分组名, [(相对 docs 的路径, 导航里显示的名字), ...])；路径写 None 的一项是组里的小标题
 NAV = [
-    ('从这里开始', [('总览.md', '总览')]),
+    ('从这里开始', [('总览.md', '总览'), ('README.md', '文档导读')]),
     ('需求（功能台账）', [
         ('需求/底座_录制与存储.md', '底座：录制与存储'),
         ('需求/协议解析.md', '第一层：协议解析'),
@@ -64,12 +65,11 @@ NAV = [
         ('开发/自更新与打包.md', '自更新与打包'),
         ('开发/发版.md', '发版'),
     ]),
-    ('测试', [('测试/测试计划.md', '测试计划'), ('测试/0.5验收记录.md', '0.5 验收记录')]),
+    ('测试', [('测试/测试计划.md', '测试计划')]),
     ('参考', [
         ('参考/三种协议对比.md', '三种协议对比'),
         ('参考/协议方言与客户端接线调研.md', '协议方言与客户端接线'),
         ('参考/Claude_Code的请求种类.md', 'Claude Code 的请求种类'),
-        ('参考/通信过程分析独立性验证.md', '通信过程分析独立性验证'),
     ]),
     ('使用（0.5）', [
         ('使用/0.5快速上手.md', '快速上手'),
@@ -81,7 +81,6 @@ NAV = [
         ('使用/界面导览.md', '界面导览'),
     ]),
 ]
-SKIP = {'README.md'}  # 仓库里的目录入口，网页用总览当首页
 
 CSS = r"""
 :root{--bg:#F9F9F7;--panel:#FFFFFF;--line:#E0E0E0;--text:#1E1E1E;--muted:#757575;--faint:#9E9E9E;--accent:#4A8C5C;--accent-bg:#D4E4D8;--code:#F2F2EE}
@@ -194,11 +193,11 @@ JS = r"""
 """
 
 
-def page(rel: str, title: str, text: str, prev, nxt) -> str:
+def page(rel: str, title: str, text: str, prev, nxt, navigation_items=None, source_label=None) -> str:
     depth = rel.count('/')
     up = '../' * depth
     nav = ['<div class="brand">CC Wire Analyzer</div><div class="sub">0.5.x 文档 · rewrite-0.5 分支</div>']
-    for group, items in NAV:
+    for group, items in (NAV if navigation_items is None else navigation_items):
         if group == LEGACY_GROUP:
             opened = ' open' if any(r == rel for r, _ in items) else ''
             nav.append(f'<details class="legacy-nav"{opened}><summary>{html.escape(group)}</summary>')
@@ -227,7 +226,7 @@ def page(rel: str, title: str, text: str, prev, nxt) -> str:
 <link rel="stylesheet" href="{up}_site/docs.css"></head>
 <body><button class="mobile-nav" aria-expanded="false" aria-controls="doc-nav">展开文档目录</button><div class="layout">
 <nav class="side" id="doc-nav">{''.join(nav)}</nav>
-<main><article id="doc"></article><div class="src">源文件：docs/{html.escape(rel)}</div>{pager}</main>
+<main><article id="doc"></article><div class="src">源文件：{html.escape(source_label or ("docs/" + rel))}</div>{pager}</main>
 <aside class="toc"><div class="t">本页目录</div><div id="toc"></div></aside>
 </div>
 <script type="text/markdown" id="src">{payload}</script>
@@ -238,59 +237,72 @@ def page(rel: str, title: str, text: str, prev, nxt) -> str:
 
 
 def main():
-    if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8')
-    listed = [r for _, items in NAV for r, _ in items if r]
-    on_disk = sorted(p.relative_to(DOCS).as_posix() for p in DOCS.rglob('*.md'))
-    missing = [r for r in on_disk if r not in listed and r not in SKIP]
-    gone = [r for r in listed if not (DOCS / r).exists()]
-    if gone:
-        sys.exit(f'NAV 里写了但 docs/ 里没有：{gone}')
-    if missing:
-        sys.exit(f'这些文档没进 NAV，没有编译：{missing}')
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--planning-root', type=Path, help='明确指定 planning，生成完整工作区阅读站')
+    args = parser.parse_args()
+    try:
+        build(args.planning_root)
+    except (OSError, ValueError) as exc:
+        sys.exit(f'文档构建失败：{exc}')
 
-    # 只清理本检出内的固定生成目录，拒绝符号链接或被重定向到外部的 build。
-    if OUT.is_symlink() or OUT.resolve() != ROOT.resolve() / 'build' / 'docs':
-        sys.exit('拒绝清理不在本检出 build/docs 的输出目录')
-    if OUT.exists():
-        shutil.rmtree(OUT)
-    (OUT / '_site').mkdir(parents=True)
-    (OUT / '_site/docs.css').write_text(CSS, encoding='utf-8')
-    (OUT / '_site/docs.js').write_text(JS, encoding='utf-8')
+
+def build(planning_root: Path | None = None):
+    pages, assets = collect(ROOT, planning_root)
+    nav = navigation(NAV, planning_root is not None)
+    listed = [r for _, items in nav for r, _ in items if r]
+    missing = sorted(set(pages) - set(listed))
+    gone = [r for r in listed if r not in pages]
+    if gone or missing:
+        raise ValueError(f'导航缺正文：{gone}；正文未列入导航：{missing}')
+    output = ROOT / 'build' / ('workspace-docs' if planning_root is not None else 'docs')
+    # Only the chosen fixed output can be replaced; all source objects stay read-only.
+    if output.is_symlink() or output.resolve() != ROOT.resolve() / 'build' / output.name:
+        raise ValueError('拒绝清理被重定向到外部的文档输出目录')
+    if output.exists():
+        shutil.rmtree(output)
+    (output / '_site').mkdir(parents=True)
+    (output / '_site/docs.css').write_text(CSS, encoding='utf-8')
+    (output / '_site/docs.js').write_text(JS, encoding='utf-8')
     for name in ('marked.min.js', 'purify.min.js'):
-        shutil.copy2(STATIC / name, OUT / '_site' / name)
-    if (DOCS / 'assets').exists():
-        shutil.copytree(DOCS / 'assets', OUT / 'assets')
-    for extra in DOCS.rglob('*'):  # 文档里的交互演示页及同目录资源，一起复制
-        if not extra.is_file() or extra.suffix.lower() not in {'.html', '.css', '.js', '.mjs'}:
-            continue
-        dst = OUT / extra.relative_to(DOCS)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(extra, dst)
-
-    # 两个版本各自翻页，读完当前文档不会直接进入旧版说明。
-    legacy = [r for group, items in NAV if group == LEGACY_GROUP for r, _ in items if r]
+        shutil.copy2(STATIC / name, output / '_site' / name)
+    mappings = {path.resolve(): rel for rel, path in {**pages, **assets}.items()}
+    for rel, source in assets.items():
+        destination = output / rel
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if source.suffix.lower() == '.html':
+            destination.write_text(remap_text(source.read_text(encoding='utf-8'), source, rel, mappings), encoding='utf-8')
+        else:
+            shutil.copy2(source, destination)
+    legacy = [r for group, items in nav if group == LEGACY_GROUP for r, _ in items if r]
     current = [r for r in listed if r not in legacy]
     for rel in listed:
         sequence = legacy if rel in legacy else current
         i = sequence.index(rel)
-        text = (DOCS / rel).read_text(encoding='utf-8')
-        title = next((l[2:].strip() for l in text.splitlines() if l.startswith('# ')), rel)
-        prev = (sequence[i - 1], title_of(sequence[i - 1])) if i else None
-        nxt = (sequence[i + 1], title_of(sequence[i + 1])) if i + 1 < len(sequence) else None
-        dst = OUT / (rel[:-3] + '.html')
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text(page(rel, title, text, prev, nxt), encoding='utf-8')
-
+        source = pages[rel]
+        archived = archived_reports(planning_root) if planning_root is not None and rel == 'README.md' else None
+        text = remap_text(source.read_text(encoding='utf-8'), source, rel, mappings, archived)
+        title = next((line[2:].strip() for line in text.splitlines() if line.startswith('# ')), rel)
+        prev = (sequence[i - 1], title_of(sequence[i - 1], nav)) if i else None
+        nxt = (sequence[i + 1], title_of(sequence[i + 1], nav)) if i + 1 < len(sequence) else None
+        destination = output / (rel[:-3] + '.html')
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        owner = 'program' if source.is_relative_to(ROOT) else 'planning'
+        destination.write_text(page(rel, title, text, prev, nxt, nav, owner + '/docs/' + rel), encoding='utf-8')
     first = listed[0][:-3] + '.html'
-    (OUT / 'index.html').write_text(
+    (output / 'index.html').write_text(
         f'<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url={first}">'
         f'<a href="{first}">打开文档</a>', encoding='utf-8')
-    print(f'已生成 {len(listed)} 页：{OUT / "index.html"}')
+    scope = '完整工作区阅读站' if planning_root is not None else '程序使用与开发说明（未读取规划材料）'
+    print(f'{scope}：已生成 {len(listed)} 页，{output / "index.html"}')
+    if planning_root is not None:
+        print('历史范围：两篇已归档报告仅在文档导读显示工作区位置，不收录报告正文。')
 
 
-def title_of(rel: str) -> str:
-    return next(name for _, items in NAV for r, name in items if r == rel)
+def title_of(rel: str, nav=None) -> str:
+    return next(name for _, items in (NAV if nav is None else nav) for r, name in items if r == rel)
 
 
 if __name__ == '__main__':

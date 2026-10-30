@@ -35,10 +35,10 @@ def audit() -> dict:
     errors: list[str] = []
     # CLAUDE.md 不进公开仓库（私有账本管），worktree 里没有它，不列入。
     # guides/、manual/、site/ 是 main（0.4）的目录，rewrite-0.5 的 docs/ 不含它们。
-    required = ['README.md', 'CHANGELOG.md', 'docs/README.md', 'docs/总览.md',
-                'docs/开发/开发约定.md', 'docs/设计/架构总览.md',
+    required = ['README.md', 'CHANGELOG.md', 'docs/README.md',
+                'docs/开发/开发约定.md',
                 'docs/使用/AI_USAGE.md', 'docs/使用/API契约.md',
-                'docs/使用/界面导览.md', 'docs/参考/Claude_Code的请求种类.md',
+                'docs/使用/界面导览.md', 'tools/checks/data/feature-index.json',
                 'tools/checks/doc_audit.py']
     errors.extend(f'Required current file missing: {name}' for name in required if not (ROOT / name).is_file())
     # public/ 是重构前的旧披露快照，260925 整个删除（issue 260925_public清空与界面导览挪位）。

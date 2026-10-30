@@ -186,6 +186,16 @@ def audit(root: Path) -> dict:
         for link, rewritten in zip(anchors, node_values("rewrite", [a.value for a in anchors], runtime)):
             link.value = rewritten
         links.extend(body_links)
+    # Prototype stylesheets carry their own font/image references. Validate those
+    # against the generated site too; copying the CSS alone is not sufficient.
+    for stylesheet in sorted(root.rglob("*.css")):
+        if not stylesheet.resolve().is_relative_to(root):
+            errors.append({"page": str(stylesheet.relative_to(root)), "reason": "目录逃逸：CSS 指向目录外"})
+            continue
+        css = re.sub(r"/\*.*?\*/", "", stylesheet.read_text(encoding="utf-8"), flags=re.S)
+        for match in re.finditer(r"url\(\s*([^)]*?)\s*\)", css, re.I):
+            value = match[1].strip().strip("\"'")
+            links.append(Link(stylesheet, "css", "url", value, css.count("\n", 0, match.start()) + 1, "CSS 资源"))
     checked = skipped = 0
     for link in links:
         target, reason = local_target(link, root)

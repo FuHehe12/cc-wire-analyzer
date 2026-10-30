@@ -1,6 +1,6 @@
 """Check the planned 0.5 specification independently from the running 0.4 code.
 
-Usage: uv run python tools/checks/design_audit.py [--self-test]
+Usage: python tools/checks/design_audit.py --planning-root <planning> | --self-test
 Checks coverage and registry structure, not whether the product is implemented.
 """
 from __future__ import annotations
@@ -76,8 +76,10 @@ def svg_errors(text: str) -> list[str]:
     return errors
 
 
-def audit() -> tuple[list[str], dict]:
-    docs = ROOT / "docs"
+def audit(planning_root: Path) -> tuple[list[str], dict]:
+    docs = planning_root.resolve() / "docs"
+    if not (docs / "需求").is_dir():
+        raise ValueError(f"指定 planning 缺少需求目录：{docs}")
     ledger = "\n".join(p.read_text(encoding="utf-8") for p in (docs / "需求").glob("*.md"))
     matrix = (docs / "设计/工程与实施.md").read_text(encoding="utf-8")
     public = (docs / "设计/公共接口.md").read_text(encoding="utf-8")
@@ -125,16 +127,24 @@ def self_test() -> None:
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--planning-root", type=Path, help="明确指定完整规划对象，不自动猜测相邻目录")
     args = parser.parse_args()
     if args.self_test:
         self_test()
         return 0
-    errors, counts = audit()
-    print("规格结构检查：" + "、".join(f"{k}={v}" for k, v in counts.items()))
+    if not args.planning_root:
+        parser.error("检查设计必须明确指定 --planning-root；程序 CI 不隐式检查工作区规划")
+    try:
+        errors, counts = audit(args.planning_root)
+    except (OSError, ValueError) as exc:
+        print(f"工作区规划检查无法执行：{exc}", file=sys.stderr)
+        return 1
+    print("工作区规划结构检查：" + "、".join(f"{k}={v}" for k, v in counts.items()))
     if errors:
         print("\n".join(f"FAIL {x}" for x in errors))
         return 1
