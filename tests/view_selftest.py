@@ -35,7 +35,7 @@ except Exception:
 import os                                            # noqa: E402
 TMP = Path(tempfile.mkdtemp(prefix="ccwa_view_"))
 # **两个都要隔离**：只隔离 CCWA_HOME 会让 settings 那一半仍指向用户真配置
-# （260802 实测闯过祸，见开发约定「测危险路径不许动真配置」）。这里虽然只读不写，也不留这个口子。
+# （260802 实测闯过祸，隔离步骤见 docs/操作/开发与验证.md）。这里虽然只读不写，也不留这个口子。
 os.environ["CCWA_HOME"] = str(TMP)
 os.environ["CCWA_CLAUDE_SETTINGS"] = str(TMP / "fake_settings.json")
 (TMP / "fake_settings.json").write_text(
@@ -250,6 +250,8 @@ def main() -> None:
     ok(isinstance(md, str) and "CC Wire Analyzer" in md, "markdown 以字符串原文内嵌")
     raw_md = C.get("/api/ai-guide").get_data().decode("utf-8")
     ok(md == raw_md, "渲染页内嵌的说明书 == 原始 markdown，一字不差")
+    legacy_guide = (Path(__file__).resolve().parents[1] / "src" / "legacy_resources" / "AI_USAGE.md").read_text(encoding="utf-8")
+    ok(raw_md.endswith(legacy_guide), "旧入口仍返回完整原版手册，不能因文档整合降级为最小速查")
 
     r, html = page("/view")
     ok(r.content_type.startswith("text/html"), "/view 是 html")

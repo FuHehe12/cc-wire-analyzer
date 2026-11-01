@@ -17,12 +17,12 @@ CC Wire Analyzer 用来查看 Agent 客户端（Claude Code、opencode、dsh 等
 
 ## 接下来读什么
 
-**程序的使用与开发从[文档导航](docs/README.md)进入。** 完整工程方案由工作区 planning 项目维护，保留需求、当前实现说明、详细设计和验收条件的一体阅读。具有完整工作区时，构建统一阅读站可同时查看方案、开发约定和使用说明；HTML 为生成物，不作为另一份可编辑原件。
+**程序的使用与开发从[文档导航](docs/README.md)进入。** 完整工程方案由工作区 planning 项目维护，保留需求、当前实现说明、详细设计和验收条件的一体阅读。具有完整工作区时，构建统一阅读站可同时查看方案、操作和使用说明；HTML 为生成物，不作为另一份可编辑原件。
 
 只有需要修改或核对某个细节时，再进入对应文件：
 
-- 准备开发：读[本地工作约定](CONTRIBUTING.md)与[开发约定](docs/开发/开发约定.md)；仓库根的 CLAUDE.md 是维护者本机的目录说明，不随仓库分发。
-- 使用新程序：读[0.5 快速上手](docs/使用/0.5快速上手.md)；让 Agent 查询记录：读[0.5 Agent 使用](docs/使用/0.5Agent使用.md)。0.4 安装版仍读 [AI_USAGE](docs/使用/AI_USAGE.md)。
+- 准备开发：读[维护入口](CONTRIBUTING.md)与[开发和验证步骤](docs/操作/开发与验证.md)；仓库根 CLAUDE.md、CHANGELOG.md 与 Git、issue 承担本机维护与历史查阅。
+- 使用新程序：读[0.5 快速上手](docs/使用/0.5快速上手.md)；让 Agent 查询记录：读[0.5 Agent 使用](docs/使用/0.5Agent使用.md)。旧版资料按[维护记录](docs/操作/维护记录.md)中的方法查阅对应历史。
 - 查看最近变化或历史演进：读[变更记录](CHANGELOG.md)和[变更历史](CHANGELOG-history.md)。
 - 查正文放在哪里：读[文档导航](docs/README.md)。
 

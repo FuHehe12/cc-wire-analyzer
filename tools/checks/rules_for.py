@@ -1,232 +1,106 @@
 #!/usr/bin/env python3
-"""按改动的文件，用功能索引定位完整需求条目并列出开发规矩；顺带核对每条规矩的写法。
+"""按改动路径定位 planning 完整需求与当前操作入口，不加载第二套规则正文。
 
-    uv run python tools/checks/rules_for.py                 # 按还没提交的改动（含未登记的新文件）列
-    uv run python tools/checks/rules_for.py src/launch/x.py # 按指定文件列
-    uv run python tools/checks/rules_for.py --check         # 核对写法，再按还没提交的改动列
-    uv run python tools/checks/rules_for.py --self-test     # 验证解析和匹配真会响
-
-为什么有它：开发约定拆成了十来篇，AI 一次改动通常只碰到其中一两条规矩，读全文要么不读、
-要么被淹没。每条规矩写明「管哪些代码」，这个脚本按改动文件把它们挑出来。
-需求（包括安全底线）写在台账里，开发约定只写写代码的坑，所以同时按台账条目「占用」一项
-列出这次碰到的条目：AI 改代码时先看到要做成什么样，再看到别踩哪些坑。
-
-规矩的格式见开发约定「每条规矩的写法」：docs/开发/ 下每篇的每个 `## ` 小节是一条规矩，
-开头四项 `- **规矩**：`、`- **防什么**：`、`- **管哪些代码**：`、`- **怎么检查**：`。
-「管哪些代码」里反引号括起的是路径，按前缀匹配（`src/proxy` 同时管 `src/proxy.py` 和 `src/proxy/`）；
-形如 REC-01 的是功能编号，经生成的功能索引换算成代码路径；「全部改动」表示任何改动都适用，
-列表时只在末尾提一句，不逐条展开。
-
-`--check` 是硬检查（进 verify_all）：四项齐全、功能编号在本仓库索引里存在、每条至少写了一个路径或编号。
-列表本身只是提示；功能索引缺失或损坏仍报错退出。
+不带文件参数时使用 Git 未提交变化；--check 检查索引和操作文档完整性。
+独立代码检出不需要 planning 或私有 CLAUDE.md，不声称已核对规划正文。
 """
 from __future__ import annotations
-
 import argparse
-import re
+from pathlib import Path
 import subprocess
 import sys
-from pathlib import Path
-
 from feature_index import load_index
 
 ROOT = Path(__file__).resolve().parents[2]
-RULES_DIR = ROOT / "docs" / "开发"
-ENTRY = "开发约定.md"
-FIELDS = ("规矩", "防什么", "管哪些代码", "怎么检查")
-EVERYTHING = "全部改动"
-
-_ID = re.compile(r"\b[A-Z]{2,4}-\d{2}\b")
-_TICK = re.compile(r"`([^`]+)`")
+OPERATIONS = {
+    "docs/操作/开发与验证.md": ("全部改动",),
+    "docs/操作/发布与恢复.md": ("tools/build/", ".github/", "src/ccwa/app/update", "src/ccwa/app/desktop_update", "src/ccwa/entry.py", "RELEASE_NOTES.md"),
+    "docs/操作/维护记录.md": ("全部改动",),
+}
 
 
-def _field(block: str, name: str) -> str | None:
-    m = re.search(rf"^- \*\*{name}\*\*：(.*)$", block, re.M)
-    return m.group(1).strip() if m else None
-
-
-def parse_rules(docs: dict[str, str]) -> list[dict]:
-    """docs: {文件名: 正文}。每个 `## ` 小节一条规矩。入口篇不含规矩，不解析。"""
-    rules = []
-    for name, text in docs.items():
-        if name == ENTRY:
-            continue
-        for m in re.finditer(r"^## (.+?)\n(.*?)(?=^## |\Z)", text, re.M | re.S):
-            title, block = m.group(1).strip(), m.group(2)
-            fields = {f: _field(block, f) for f in FIELDS}
-            scope = fields["管哪些代码"] or ""
-            rules.append({
-                "doc": name, "title": title, "fields": fields,
-                "paths": [p.strip() for p in _TICK.findall(scope)],
-                "ids": _ID.findall(_TICK.sub("", scope)),
-                "everything": EVERYTHING in scope,
-            })
-    return rules
+def _norm(path: str) -> str:
+    return path.replace("\\", "/").lstrip("./")
 
 
 def ledger_hits(entries: dict[str, dict], files: list[str]) -> list[tuple[str, dict, list[str]]]:
-    out = []
-    for i, e in entries.items():
-        hit = [f for f in files if any(_norm(f).startswith(_norm(p)) for p in e["paths"] if _norm(p))]
-        if hit:
-            out.append((i, e, hit))
-    return out
+    return [(key, entry, hits) for key, entry in entries.items()
+            if (hits := [f for f in files if any(_norm(f).startswith(_norm(p))
+                         for p in entry["paths"] if _norm(p))])]
 
 
-def _norm(p: str) -> str:
-    return p.replace("\\", "/").lstrip("./")
+def operation_paths(files: list[str]) -> list[str]:
+    return [path for path, prefixes in OPERATIONS.items()
+            if "全部改动" in prefixes or any(_norm(f).startswith(prefix) for f in files for prefix in prefixes)]
 
 
-def matches(rule: dict, files: list[str], id_paths: dict[str, list[str]]) -> list[str]:
-    prefixes = [_norm(p) for p in rule["paths"]]
-    for i in rule["ids"]:
-        prefixes += [_norm(p) for p in id_paths.get(i, [])]
-    return [f for f in files if any(_norm(f).startswith(p) for p in prefixes if p)]
-
-
-def check(rules: list[dict], id_paths: dict[str, list[str]]) -> list[str]:
-    errs = []
-    for r in rules:
-        where = f"{r['doc']}「{r['title']}」"
-        for f in FIELDS:
-            if not r["fields"][f]:
-                errs.append(f"{where} 缺「{f}」")
-        if r["fields"]["管哪些代码"] and not (r["paths"] or r["ids"] or r["everything"]):
-            errs.append(f"{where}「管哪些代码」里既没有路径，也没有功能编号，也不是「{EVERYTHING}」")
-        for i in r["ids"]:
-            if i not in id_paths:
-                errs.append(f"{where} 写的功能编号 {i} 在功能索引里没有")
-    titles = {}
-    for r in rules:
-        titles.setdefault(r["title"], []).append(r["doc"])
-    for t, docs in titles.items():
-        if len(docs) > 1:
-            errs.append(f"小节标题「{t}」在 {'、'.join(docs)} 里重名，按标题引用时会指不清")
-    return errs
+def check(root: Path = ROOT) -> list[str]:
+    from doc_audit import document_errors
+    return document_errors(root)
 
 
 def changed_files() -> list[str]:
-    def git(*a):
-        r = subprocess.run(["git", "-c", "core.quotepath=false", *a], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
-        return [l for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else []
-    files = git("diff", "--name-only", "HEAD") + git("ls-files", "--others", "--exclude-standard")
-    return sorted(set(files))
+    result = []
+    for args in (("diff", "--name-only", "HEAD"), ("ls-files", "--others", "--exclude-standard")):
+        process = subprocess.run(["git", "-c", "core.quotepath=false", *args], cwd=ROOT,
+                                 capture_output=True, text=True, encoding="utf-8")
+        if process.returncode:
+            raise ValueError("无法读取 Git 改动，请显式提供文件路径：" + process.stderr.strip())
+        result.extend(process.stdout.splitlines())
+    return sorted(set(result))
 
 
-def _read_dir(d: Path) -> dict[str, str]:
-    return {p.name: p.read_text(encoding="utf-8") for p in sorted(d.glob("*.md"))}
-
-
-def report(rules, files, id_paths, entries=None) -> str:
-    if not files:
-        return "没有改动的文件，不用列规矩。"
-    req = []
-    for i, e, hit in ledger_hits(entries or {}, files):
-        req.append(f"- {i}（planning/{e['doc']}；请读完整台账条目）"
-                   f"\n    因为改了 {', '.join(hit[:3])}{' 等' if len(hit) > 3 else ''}")
-    lines, hit_everything = [], False
-    for r in rules:
-        if r["everything"]:
-            hit_everything = True
-            continue
-        hit = matches(r, files, id_paths)
-        if hit:
-            lines.append(f"- 《{r['doc'][:-3]}》「{r['title']}」：{r['fields']['规矩'] or ''}"
-                         f"\n    因为改了 {', '.join(hit[:3])}{' 等' if len(hit) > 3 else ''}")
-    head = (f"这次改动（{len(files)} 个文件）碰到的功能编号（按本仓库索引定位，完整需求在 planning）：\n"
-            + ("\n".join(req) if req else "- 没有条目的「占用」写到这些文件。")
-            + "\n\n碰到的开发规矩：")
-    body = "\n".join(lines) if lines else "- 没有专门管这些文件的规矩。"
-    tail = ("\n另外任何改动都要守的，见开发约定入口的「反复犯过的错（改代码时对照）」"
-            "和标着「全部改动」的几条（验证、改动流程、章节引用）。") if hit_everything else ""
-    return f"{head}\n{body}{tail}"
+def report(entries: dict[str, dict], files: list[str]) -> str:
+    lines = ["按程序索引定位需求；未读取或验证 planning 当前正文："]
+    for key, entry, hits in ledger_hits(entries, files):
+        lines.append(f"- {key}：planning/{entry['doc']}（请读完整条目）；涉及 {', '.join(hits[:3])}")
+    if len(lines) == 1:
+        lines.append("- 没有索引条目覆盖所列路径。")
+    lines.append("\n这次任务的操作入口：")
+    lines.extend("- " + path for path in operation_paths(files))
+    lines.append("本机维护约定见项目 CLAUDE.md；公开检出可从 CONTRIBUTING.md 开始。")
+    return "\n".join(lines)
 
 
 def self_test() -> bool:
-    docs = {
-        ENTRY: "## 这一节不是规矩\n随便写\n",
-        "甲.md": ("## 好规矩\n- **规矩**：做 A\n- **防什么**：出 B\n- **管哪些代码**：`src/launch/`、CON-01\n"
-                 "- **怎么检查**：自测\n\n## 全局规矩\n- **规矩**：跑检查\n- **防什么**：漏\n"
-                 "- **管哪些代码**：全部改动\n- **怎么检查**：脚本\n"),
-        "乙.md": ("## 缺项规矩\n- **规矩**：做 C\n- **管哪些代码**：`src/proxy`\n- **怎么检查**：无\n\n"
-                 "## 编号不存在\n- **规矩**：x\n- **防什么**：y\n- **管哪些代码**：ZZZ-99\n- **怎么检查**：z\n\n"
-                 "## 好规矩\n- **规矩**：重名\n- **防什么**：y\n- **管哪些代码**：`tests/`\n- **怎么检查**：z\n"),
-    }
-    # Requirements are parsed only by feature_index; this consumer tests its data contract.
-    ents = {
-        "CON-01": {"doc": "docs/需求/a.md", "paths": ["src/launch/"]},
-        "REC-01": {"doc": "docs/需求/a.md", "paths": ["src/store/"]},
-        "NFR-05": {"doc": "docs/需求/整体要求.md", "paths": ["src/settings_guard.py", "src/launch/"]},
-    }
-    rules = parse_rules(docs)
-    idp = {key: value["paths"] for key, value in ents.items()}
-    errs = check(rules, idp)
-    rep = report(rules, ["src/launch/cc.py"], idp, ents)
-    by = {(r["doc"], r["title"]): r for r in rules}
-    cases = [
-        ("入口篇不当规矩解析", all(r["doc"] != ENTRY for r in rules)),
-        ("每个二级小节解析成一条", len(rules) == 5),
-        ("路径和编号分开取", by[("甲.md", "好规矩")]["paths"] == ["src/launch/"]
-         and by[("甲.md", "好规矩")]["ids"] == ["CON-01"]),
-        ("索引占用换算出路径", idp.get("CON-01") == ["src/launch/"] and idp.get("REC-01") == ["src/store/"]),
-        ("按路径前缀命中", matches(by[("乙.md", "缺项规矩")], ["src/proxy.py", "src/proxy/a.py", "src/app.py"], idp)
-         == ["src/proxy.py", "src/proxy/a.py"]),
-        ("按功能编号经索引命中", matches({"paths": [], "ids": ["REC-01"]}, ["src/store/day.py"], idp)
-         == ["src/store/day.py"]),
-        ("反斜杠路径也能命中", matches(by[("甲.md", "好规矩")], ["src\\launch\\cc.py"], idp) == ["src\\launch\\cc.py"]),
-        ("缺项能检出", any("缺项规矩" in e and "防什么" in e for e in errs)),
-        ("不存在的编号能检出", any("ZZZ-99" in e for e in errs)),
-        ("重名标题能检出", any("重名" in e for e in errs)),
-        ("好规矩不误报", not any("甲.md「好规矩」" in e for e in errs)),
-        ("全部改动不逐条列出", "跑检查" not in rep and "全部改动" in rep),
-        ("报告给出完整台账所在篇", "planning/docs/需求/整体要求.md" in rep),
-        ("按占用列出碰到的台账条目", "CON-01" in rep and "NFR-05" in rep
-         and "REC-01" not in rep),
-    ]
-    real = parse_rules(_read_dir(RULES_DIR))
-    real_ents = load_index(ROOT)
-    real_errs = check(real, {k: v["paths"] for k, v in real_ents.items()})
-    cases += [
-        ("真实开发约定解析得到规矩", len(real) >= 20),
-        ("真实开发约定写法零错误", real_errs == []),
-        ("功能索引包含整体要求", any(k.startswith("NFR-") for k in real_ents)),
-    ]
-    ok = True
-    for name, passed in cases:
-        print("[开发规矩]", ("PASS " if passed else "FAIL ") + name)
-        ok = ok and passed
-    for e in real_errs:
-        print("   -", e)
-    return ok
+    import tempfile
+    entries = {"APP-03": {"doc": "docs/需求/客户端接入与软件自身.md", "paths": ["src/ccwa/app/"]}}
+    assert ledger_hits(entries, ["src\\ccwa\\app\\runtime.py"])[0][0] == "APP-03"
+    assert not ledger_hits(entries, ["src/ccwa/proxy/forward.py"])
+    assert "docs/操作/发布与恢复.md" in operation_paths(["tools/build/build.py"])
+    assert "docs/操作/发布与恢复.md" not in operation_paths(["src/ccwa/proxy/forward.py"])
+    assert "planning/docs/需求/" in report(entries, ["src/ccwa/app/runtime.py"])
+    with tempfile.TemporaryDirectory() as directory:
+        assert check(Path(directory)), "缺文档不能静默通过"
+    load_index(ROOT)
+    print("任务入口自测通过：索引匹配、Windows 路径、任务入口与缺失文档均已核对。")
+    return True
 
 
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("files", nargs="*", help="要查的文件；不给就用还没提交的改动")
-    ap.add_argument("--check", action="store_true", help="核对规矩写法（硬），再列出相关规矩")
-    ap.add_argument("--self-test", action="store_true", help="验证解析和匹配真会响")
-    a = ap.parse_args()
-    if a.self_test:
-        return 0 if self_test() else 1
-    rules = parse_rules(_read_dir(RULES_DIR))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("files", nargs="*")
+    parser.add_argument("--check", action="store_true", help="检查索引与操作文档完整性")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
     try:
+        if args.self_test:
+            return 0 if self_test() else 1
         entries = load_index(ROOT)
+        if args.check:
+            errors = check()
+            if errors:
+                print("\n".join(errors))
+                return 1
+            print("功能索引与现行操作入口检查通过；未核对 planning 正文。")
+        print(report(entries, args.files or changed_files()))
+        return 0
     except (OSError, ValueError) as exc:
-        print(f"功能索引不可用：{exc}", file=sys.stderr)
+        print(str(exc), file=sys.stderr)
         return 1
-    id_paths = {k: v["paths"] for k, v in entries.items()}
-    if a.check:
-        errs = check(rules, id_paths)
-        if errs:
-            print(f"开发规矩写法有 {len(errs)} 处问题（格式见开发约定「每条规矩的写法」）：")
-            print("\n".join(f"- {e}" for e in errs))
-            return 1
-        print(f"开发规矩写法核对通过：{len(rules)} 条，四项齐全，功能编号都在本仓库索引里；未验证 planning 当前内容。")
-    print(report(rules, a.files or changed_files(), id_paths, entries))
-    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

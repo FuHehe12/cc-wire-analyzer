@@ -38,8 +38,8 @@ import upstream_history
 
 log = logging.getLogger(__name__)
 
-# 版本号唯一真源是 git tag。CI 构建时由 release.yml 从 tag 生成 src/_version.py（见
-# docs/开发/开发约定.md「任何地方都不写死版本号」）；本地源码运行 / 本地手打包时该文件不存在，fallback 到占位 "dev"。
+# 版本取自 Git tag。CI 的 release.yml 生成 src/_version.py；
+# 本地源码运行或手动打包时，该文件不存在则使用占位 "dev"。
 try:
     from _version import VERSION
 except ImportError:
@@ -2148,7 +2148,7 @@ def instances():
 
 # ===== 就地更新（260808，issue 260808_自动更新与产物版本号可见）=====
 # **"点一下就换好"，不是"自动升级"**：没有定时检查、没有静默安装，每一步都由用户点击触发。
-# 逻辑全在 updater.py（含安全边界，见功能台账 APP-01 和开发约定「自更新的下载和替换」），这里只是把它接到 HTTP 上——
+# 逻辑全在 updater.py（操作步骤见 docs/操作/发布与恢复.md），这里只是把它接到 HTTP 上——
 # 让 agent 与界面走同一份实现，也免得前端自己再查一次 GitHub 得到第二个答案。
 
 @app.route("/api/update/check")
@@ -2281,13 +2281,13 @@ _AI_GUIDE_FALLBACK = """# CC Wire Analyzer —— 最小速查（完整文档缺
 def _ai_guide_body() -> str:
     """随产物打包的 AI_USAGE.md 正文。冻结态与源码模式两条路径，都没有则回落最小速查。
 
-    绝不 500、绝不返回空——给 AI 的输出宁可少也不能是错误页（同不变量⑦「输出必须有界且诚实」）。
+    绝不 500、绝不返回空——给 AI 的输出宁可少也不能是错误页，输出必须有界且诚实。
     """
     # 两条路径的**布局不同，这是有意的**：产物内把它放在扁平的 `docs/` 下（spec 负责打进去），
-    # 仓库的活跃软件说明在 `docs/使用/`。产物不必跟着仓库的分类结构走——
-    # 那套分类是给维护者和文档对账用的，下载到 exe 的人不需要。改这里记得同步两份 spec。
+    # 旧入口所需手册作为运行资源保留，当前 0.5 帮助由接口登记生成。
+    # 保留旧冻结产物的资源位置；源码读取移出的原文，不加载当前使用说明。
     for p in (_RES_BASE / "docs" / "AI_USAGE.md",                                # 冻结态：_MEIPASS/docs
-              Path(__file__).resolve().parent.parent / "docs" / "使用" / "AI_USAGE.md"):  # 源码模式
+              Path(__file__).resolve().parent / "legacy_resources" / "AI_USAGE.md"):  # 源码模式
         try:
             text = p.read_text(encoding="utf-8")
             if text.strip():

@@ -19,7 +19,7 @@
     },
     {
       "path": "docs/需求/客户端接入与软件自身.md",
-      "sha256": "9f69e78354b70a65803c9fa3ed93b42d924278aa04af5d5802d8c0ae97268abc"
+      "sha256": "c10b5ac290d556bd7c8fed303aecb8eb90875348895ac561a1728c3d1816aec0"
     },
     {
       "path": "docs/需求/底座_录制与存储.md",
@@ -27,7 +27,7 @@
     },
     {
       "path": "docs/需求/整体要求.md",
-      "sha256": "e289562e7c8f8358bd74c89e2464ff8a667462c372d72899156882d5a9acf6fd"
+      "sha256": "ba7b9f043ff8243339c2455b0741d7dc81e108417f26f699b4f58e53ee75b840"
     }
   ],
   "features": [

@@ -36,17 +36,17 @@ def audit() -> dict:
     # CLAUDE.md 不进公开仓库（私有账本管），worktree 里没有它，不列入。
     # guides/、manual/、site/ 是 main（0.4）的目录，rewrite-0.5 的 docs/ 不含它们。
     required = ['README.md', 'CHANGELOG.md', 'docs/README.md',
-                'docs/开发/开发约定.md',
-                'docs/使用/AI_USAGE.md', 'docs/使用/API契约.md',
-                'docs/使用/界面导览.md', 'tools/checks/data/feature-index.json',
-                'tools/checks/doc_audit.py']
+                'docs/操作/开发与验证.md', 'docs/操作/发布与恢复.md', 'docs/操作/维护记录.md',
+                'docs/使用/0.5快速上手.md', 'docs/使用/0.5Agent使用.md', 'tools/checks/data/feature-index.json',
+                'tools/checks/doc_audit.py', 'src/legacy_resources/AI_USAGE.md']
     errors.extend(f'Required current file missing: {name}' for name in required if not (ROOT / name).is_file())
     # public/ 是重构前的旧披露快照，260925 整个删除（issue 260925_public清空与界面导览挪位）。
     # local/ 是旧的临时目录，260925 删除并由 tmp/ 取代（issue 260925_local清理与定位）。
     # docs/ 260925 按「需求 → 设计 → 开发 → 使用」分层，旧的三个目录不许回来（issue 260925_docs按流程分层重构）。
     # rewrite-0.5 的 docs/ 260927 改成和网页导航一致的 需求/设计/开发/测试/参考/使用（issue 260927_文档目录按层对齐）。
     retired = ['public', 'local', 'docs/development', 'docs/usage', 'docs/product', 'docs/reference', 'docs/1-requirements', 'docs/2-design', 'docs/3-development', 'docs/4-usage', 'docs/功能', 'docs/product-manual.html', 'handbook', 'research',
-               'qa', 'README.zh.md', 'README.ja.md', '.github/workflows/pages.yml']
+               'qa', 'README.zh.md', 'README.ja.md', '.github/workflows/pages.yml', 'docs/开发',
+               'docs/使用/AI_USAGE.md', 'docs/使用/API契约.md', 'docs/使用/界面导览.md']
     errors.extend(f'Retired maintenance path still exists: {name}' for name in retired if (ROOT / name).exists())
     errors.extend(f'Test still mixed into runtime source: {p.name}' for p in (ROOT / 'src').glob('*selftest.py'))
     readmes = [ROOT / 'README.md']

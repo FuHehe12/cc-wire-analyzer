@@ -1,6 +1,6 @@
 """Explicit planning checks that remain outside standalone program CI.
 
-Checks declared source paths and developer-rule references; it does not claim
+Checks declared source paths and current operation references; it does not claim
 that planned interfaces already exist in the running program.
 """
 from __future__ import annotations
@@ -14,12 +14,12 @@ import sys
 import doc_audit
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE_PATH = re.compile(r"`((?:src|tests|tools|docs)/[A-Za-z0-9_./-]+\.(?:py|md|html))`")
+SOURCE_PATH = doc_audit.SOURCE_PATH
 
 
 def source_exists(relative: str, program: Path, planning: Path) -> bool:
     base = program
-    if relative.startswith("docs/") and not relative.startswith(("docs/开发/", "docs/使用/")):
+    if relative.startswith("docs/") and not relative.startswith(("docs/操作/", "docs/使用/")):
         base = planning
     target = (base / relative).resolve()
     return target.is_relative_to(base.resolve()) and target.exists()
@@ -42,7 +42,7 @@ def check_texts(texts: dict[str, str], program: Path, planning: Path,
     return {"ok": not (missing or references or planned), "documents": len(texts),
             "missing_paths": missing, "guide_ref_errors": references,
             "planned_path_errors": planned,
-            "scope": "显式 planning 文本中的源码路径和开发约定引用；不把拟议接口当成已实现接口"}
+            "scope": "显式 planning 文本中的源码路径和当前操作入口引用；不把拟议接口当成已实现接口"}
 
 
 def audit(planning_root: Path) -> dict:

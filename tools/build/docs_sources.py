@@ -10,8 +10,8 @@ import re
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-PROGRAM_GROUPS = {"开发约定", "使用（0.5）", "旧版参考（0.4.43）"}
-PROGRAM_DIRS = {"开发", "使用"}
+PROGRAM_GROUPS = {"开发操作", "使用（0.5）"}
+PROGRAM_DIRS = {"操作", "使用"}
 PLANNING_DIRS = {"需求", "设计", "参考", "测试"}
 ASSET_SUFFIXES = {".html", ".css", ".js", ".mjs"}
 
@@ -48,8 +48,8 @@ def collect(program: Path, planning: Path | None = None) -> tuple[dict[str, Path
                 if relative in assets:
                     raise ValueError(f"两处资源占用同一生成路径：{relative}")
                 assets[relative] = source
-    if not any(p.startswith("开发/") for p in pages) or not any(p.startswith("使用/") for p in pages):
-        raise ValueError("程序文档缺开发或使用正文")
+    if not any(p.startswith("操作/") for p in pages) or not any(p.startswith("使用/") for p in pages):
+        raise ValueError("程序文档缺操作或使用正文")
     if planning is not None and "总览.md" not in pages:
         raise ValueError("完整阅读站缺 planning/docs/总览.md")
     return pages, assets

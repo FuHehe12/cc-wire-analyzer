@@ -30,7 +30,7 @@ except Exception:
 
 import os                                            # noqa: E402
 # **两个都要隔离**：只隔离 CCWA_HOME 会让 settings 那一半仍指向用户真配置
-# （260802 实测闯过祸，见开发约定「测危险路径不许动真配置」）。本自测只读不写用户配置，也不留这个口子。
+# （260802 实测闯过祸，隔离步骤见 docs/操作/开发与验证.md）。本自测只读不写用户配置，也不留这个口子。
 _HOME = Path(tempfile.mkdtemp(prefix="ccwa_packhome_"))
 os.environ["CCWA_HOME"] = str(_HOME)
 os.environ["CCWA_CLAUDE_SETTINGS"] = str(_HOME / "fake_settings.json")

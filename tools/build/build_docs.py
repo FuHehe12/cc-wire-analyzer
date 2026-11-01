@@ -16,7 +16,6 @@ from docs_sources import archived_reports, collect, navigation, remap_text
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = ROOT / 'src' / 'static'
-LEGACY_GROUP = '旧版参考（0.4.43）'
 
 # (分组名, [(相对 docs 的路径, 导航里显示的名字), ...])；路径写 None 的一项是组里的小标题
 NAV = [
@@ -48,22 +47,10 @@ NAV = [
         ('设计/Agent接口梳理.md', 'Agent 接口梳理'),
         ('设计/公共接口.md', '公共接口'),
     ]),
-    ('开发约定', [
-        (None, '通用'),
-        ('开发/开发约定.md', '开发约定（入口）'),
-        ('开发/改动流程与文档.md', '改动流程与文档'),
-        ('开发/验证与测试.md', '验证与测试'),
-        (None, '后端'),
-        ('开发/客户端配置安全.md', '客户端配置安全'),
-        ('开发/录制与存储.md', '录制与存储'),
-        ('开发/协议解析与外部事实.md', '协议解析与外部事实'),
-        ('开发/时序划分.md', '时序划分'),
-        ('开发/给AI的输出.md', '给 AI 的输出'),
-        (None, '前端'),
-        ('开发/界面.md', '界面'),
-        (None, '打包发布'),
-        ('开发/自更新与打包.md', '自更新与打包'),
-        ('开发/发版.md', '发版'),
+    ('开发操作', [
+        ('操作/开发与验证.md', '开发与验证'),
+        ('操作/发布与恢复.md', '发布与恢复'),
+        ('操作/维护记录.md', '维护记录'),
     ]),
     ('测试', [('测试/测试计划.md', '测试计划')]),
     ('参考', [
@@ -74,11 +61,6 @@ NAV = [
     ('使用（0.5）', [
         ('使用/0.5快速上手.md', '快速上手'),
         ('使用/0.5Agent使用.md', 'Agent 使用'),
-    ]),
-    (LEGACY_GROUP, [
-        ('使用/AI_USAGE.md', 'AI_USAGE'),
-        ('使用/API契约.md', 'API 契约'),
-        ('使用/界面导览.md', '界面导览'),
     ]),
 ]
 
@@ -196,21 +178,15 @@ JS = r"""
 def page(rel: str, title: str, text: str, prev, nxt, navigation_items=None, source_label=None) -> str:
     depth = rel.count('/')
     up = '../' * depth
-    nav = ['<div class="brand">CC Wire Analyzer</div><div class="sub">0.5.x 文档 · rewrite-0.5 分支</div>']
+    nav = ['<div class="brand">CC Wire Analyzer</div><div class="sub">当前程序与工作区文档</div>']
     for group, items in (NAV if navigation_items is None else navigation_items):
-        if group == LEGACY_GROUP:
-            opened = ' open' if any(r == rel for r, _ in items) else ''
-            nav.append(f'<details class="legacy-nav"{opened}><summary>{html.escape(group)}</summary>')
-        else:
-            nav.append(f'<h4>{html.escape(group)}</h4>')
+        nav.append(f'<h4>{html.escape(group)}</h4>')
         for r, name in items:
             if r is None:
                 nav.append(f'<h5>{html.escape(name)}</h5>')
                 continue
             cls = ' class="on"' if r == rel else ''
             nav.append(f'<a{cls} href="{up}{html.escape(r[:-3])}.html">{html.escape(name)}</a>')
-        if group == LEGACY_GROUP:
-            nav.append('</details>')
     pager = '<div class="pager"><span>'
     if prev:
         pager += f'← <a href="{up}{html.escape(prev[0][:-3])}.html">{html.escape(prev[1])}</a>'
@@ -276,10 +252,8 @@ def build(planning_root: Path | None = None):
             destination.write_text(remap_text(source.read_text(encoding='utf-8'), source, rel, mappings), encoding='utf-8')
         else:
             shutil.copy2(source, destination)
-    legacy = [r for group, items in nav if group == LEGACY_GROUP for r, _ in items if r]
-    current = [r for r in listed if r not in legacy]
     for rel in listed:
-        sequence = legacy if rel in legacy else current
+        sequence = listed
         i = sequence.index(rel)
         source = pages[rel]
         archived = archived_reports(planning_root) if planning_root is not None and rel == 'README.md' else None

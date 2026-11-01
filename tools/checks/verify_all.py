@@ -12,7 +12,7 @@
 
 顺序有意：先语法、再静态对账（秒级，失败得最快），最后跑真起进程的自测。
 不在这里的：需要浏览器的检查（tests/manual/、contrast_probe.js、smoke_probe.js）照旧手动跑；
-官网检查 site_audit 属于官网部署，不挡软件发版。见开发约定「验证：改完必须跑什么」。
+官网检查 site_audit 属于官网部署，不挡软件发版。操作步骤见 docs/操作/开发与验证.md。
 """
 from __future__ import annotations
 
@@ -37,17 +37,17 @@ STEPS: list[tuple[str, list[str], str]] = [
     ("新架构", [PY, "tools/checks/architecture_audit.py"], "新包依赖白名单、功能编号、单一导入身份和500行限制"),
     ("合同生成", [PY, "tools/build/build_contracts.py"], "从实际登记生成并验证 JSON Schema 与 JSDoc"),
     ("合同生成", ["node", "--check", "build/contracts/api.types.js"], "生成的前端类型文件是合法 JavaScript"),
-    ("说明书", [PY, "tools/build/build_docs.py"], "只编译仓库内使用和开发说明；不要求本机规划材料"),
+    ("说明书", [PY, "tools/build/build_docs.py"], "只编译仓库内使用说明和开发操作；不要求本机规划材料"),
     ("说明书", [PY, "tools/checks/docs_links_audit.py", "--self-test"], "生成网页链接检查可抓住改写后的断链和目录逃逸"),
     ("说明书", [PY, "tools/checks/docs_links_audit.py"], "检查生成外壳和 Markdown 渲染后的链接、图片及脚本"),
     ("静态对账", [PY, "tools/checks/design_audit.py", "--self-test"], "规格检查能抓住漏功能、重复接口和坏配图"),
 
     ("静态对账", [PY, "tools/checks/doc_audit.py", "--self-test"], "文档检查自己的判据真会响"),
     ("静态对账", [PY, "tools/checks/doc_audit.py"],
-     "代码事实 vs 文档说法：端点、CLI、IDX_SCHEMA、语义 token、枚举、开发约定引用；硬差异挡发版"),
-    ("静态对账", [PY, "tools/checks/rules_for.py", "--self-test"], "开发规矩检查自己的判据真会响"),
+     "现行操作与使用说明：完整性、登记接口/CLI、脚本路径、断链、发布及打包约束"),
+    ("静态对账", [PY, "tools/checks/rules_for.py", "--self-test"], "任务入口检查的判据自测"),
     ("静态对账", [PY, "tools/checks/rules_for.py", "--check"],
-     "开发约定每条规矩四项齐全、功能编号在本仓库索引里；顺带列出这次改动碰到的规矩（列表只提示）"),
+     "功能索引与当前操作入口完整；按改动定位完整需求及操作说明"),
     ("静态对账", [PY, "tools/checks/check_i18n_js.py"], "index.html 三语键集同步 + <script> 语法"),
     ("静态对账", [PY, "tools/checks/check_render.py"], "DAG 固定高度卡片的内容不被 overflow 裁掉（v0.4.8 同型防线）"),
     ("静态对账", [PY, "tools/checks/check_refs.py"], "index.html 的 JS 调用与 CSS 类引用都能解析（260807 两个真 bug 的防线）"),
@@ -163,7 +163,7 @@ def main() -> int:
         steps += [
             ("工作区文档", [PY, "tools/checks/feature_index.py", "--planning-root", planning], "生成索引与完整需求台账一致"),
             ("工作区文档", [PY, "tools/checks/design_audit.py", "--planning-root", planning], "设计正文、覆盖矩阵、接口登记与SVG"),
-            ("工作区文档", [PY, "tools/checks/planning_audit.py", "--planning-root", planning], "规划正文源码路径及开发约定引用逐项检查"),
+            ("工作区文档", [PY, "tools/checks/planning_audit.py", "--planning-root", planning], "规划正文源码路径及当前操作入口引用逐项检查"),
             ("工作区文档", [PY, "tools/build/build_docs.py", "--planning-root", planning], "合并程序与规划材料的完整阅读站"),
             ("工作区文档", [PY, "tools/checks/docs_links_audit.py", "--root", "build/workspace-docs"], "完整站渲染后的链接与资源"),
         ]

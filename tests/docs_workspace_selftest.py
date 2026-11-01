@@ -65,10 +65,9 @@ def main() -> int:
         bad_source = "# feature_ids: APP-99\nVALUE = 1\n"
         assert any(error["code"] == "feature_ids" for error in architecture_audit.check_source(
             "src/ccwa/core/example.py", bad_source, set(entries), set()))
-        rule = {"doc": "rule.md", "title": "rule", "fields": {field: "value" for field in rules_for.FIELDS},
-                "paths": [], "ids": ["APP-99"], "everything": False}
-        assert rules_for.check([rule], {key: value["paths"] for key, value in entries.items()})
-        print("PASS architecture and developer-rule checks still reject unknown IDs")
+        assert rules_for.ledger_hits(entries, ["src/ccwa/core/example.py"])[0][0] == "APP-03"
+        assert "docs/操作/开发与验证.md" in rules_for.operation_paths(["src/ccwa/core/example.py"])
+        print("PASS architecture rejects unknown IDs; task lookup locates complete requirements")
         bad_text = {"docs/设计/example.md": "`src/unplanned.py` 开发约定" + "「不存在小节」"}
         result = planning_audit.check_texts(bad_text, program, planning, {"真实标题"}, set())
         assert not result["ok"] and result["missing_paths"] and result["guide_ref_errors"]
@@ -76,12 +75,12 @@ def main() -> int:
         rejects(lambda: planning_audit.audit(base / "absent-planning"))
         print("PASS explicit planning rejects missing source paths, nonexistent rule headings and absent materials")
 
-        write(program / "docs/README.md", "# Program\n\n[Development](开发/guide.md) [Usage](使用/guide.md)\n")
-        write(program / "docs/开发/guide.md", "# Development\n\n[Usage](../使用/guide.md)\n")
+        write(program / "docs/README.md", "# Program\n\n[Development](操作/guide.md) [Usage](使用/guide.md)\n")
+        write(program / "docs/操作/guide.md", "# Development\n\n[Usage](../使用/guide.md)\n")
         write(program / "docs/使用/guide.md", "# Usage\n")
         # An absent neighboring planning tree must not prevent standalone selection.
         isolated = base / "isolated-program"
-        for rel in ("README.md", "开发/guide.md", "使用/guide.md"):
+        for rel in ("README.md", "操作/guide.md", "使用/guide.md"):
             write(isolated / "docs" / rel, (program / "docs" / rel).read_text(encoding="utf-8"))
         pages, assets = docs_sources.collect(isolated)
         assert len(pages) == 3 and not assets and "总览.md" not in pages
@@ -106,7 +105,7 @@ def main() -> int:
         print("PASS only the two existing archived reports become location notices; missing or unknown links remain errors")
 
         write(planning / "docs/总览.md", "# Overview\n\n[Design](设计/overview.md)\n")
-        write(planning / "docs/设计/overview.md", "# Design\n\n[Developer](../../../program/docs/开发/guide.md#section)\n")
+        write(planning / "docs/设计/overview.md", "# Design\n\n[Developer](../../../program/docs/操作/guide.md#section)\n")
         write(planning / "docs/设计/prototypes/demo.html", '<link rel="stylesheet" href="palette.css"><p>Demo</p>')
         write(planning / "docs/设计/prototypes/palette.css", '@font-face{font-family:test;src:url("../../assets/fonts/test.woff2")}')
         write(planning / "docs/assets/fonts/test.woff2", 'fixture font')
@@ -114,10 +113,10 @@ def main() -> int:
         mapping = {path.resolve(): rel for rel, path in {**pages, **assets}.items()}
         source = planning / "docs/设计/overview.md"
         rewritten = docs_sources.remap_text(source.read_text(encoding="utf-8"), source, "设计/overview.md", mapping)
-        assert "../开发/guide.md#section" in unquote(rewritten) and "../../../program" not in rewritten
-        write(planning / "docs/开发/collision.md", "# Wrong owner\n")
+        assert "../操作/guide.md#section" in unquote(rewritten) and "../../../program" not in rewritten
+        write(planning / "docs/操作/collision.md", "# Wrong owner\n")
         rejects(lambda: docs_sources.collect(program, planning))
-        (planning / "docs/开发/collision.md").unlink()
+        (planning / "docs/操作/collision.md").unlink()
         print("PASS explicit combined sources remap cross-object links and reject wrong ownership")
 
         original_root, original_nav = build_docs.ROOT, build_docs.NAV
@@ -125,7 +124,7 @@ def main() -> int:
         build_docs.NAV = [("从这里开始", [("总览.md", "Overview"), ("README.md", "Directory")]),
                           ("需求（功能台账）", [("需求/功能.md", "Requirements")]),
                           ("设计", [("设计/overview.md", "Design")]),
-                          ("开发约定", [("开发/guide.md", "Development")]),
+                          ("开发操作", [("操作/guide.md", "Development")]),
                           ("使用（0.5）", [("使用/guide.md", "Usage")])]
         try:
             build_docs.build()
