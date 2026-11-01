@@ -38,7 +38,15 @@ def test_two_upstreams_keep_eighteen_concurrent_protocol_requests_separate(serve
             assert upstream.received.empty()
         response=server.request("GET","/api/steps?limit=30&max_bytes=65536")
         assert response.status_code in (200,202)
-        eventually(server,"/api/runtime",lambda r:r["data"]["catalog_revision"]==18 and r["data"]["health"]["capture"]["active"]==0)
+        # The preceding query can publish a derived root and advance the catalog
+        # revision beyond the number of captures. Wait for the recorder to drain;
+        # the paginated public records below remain the exact-count assertion.
+        def recorded_and_drained(result):
+            state = result["data"]
+            capture = state["health"]["capture"]
+            return state["catalog_revision"] >= len(requests) and all(
+                capture[field] == 0 for field in ("active", "queue_bytes", "queue_segments"))
+        eventually(server, "/api/runtime", recorded_and_drained)
         response=server.request("GET","/api/steps?limit=30&max_bytes=65536")
         rows=[]
         while True:
@@ -47,7 +55,7 @@ def test_two_upstreams_keep_eighteen_concurrent_protocol_requests_separate(serve
             rows.extend(page["data"]["items"])
             if not page["next"]["page"]:break
             response=server.request("GET",page["next"]["page"])
-        assert len({row["step_id"] for row in rows}) == 18
+        assert len(rows) == len({row["step_id"] for row in rows}) == len(requests) == 18
         health=server.request("GET","/api/runtime").json()["data"]["health"]
         assert health["capture"]["failed_count"] == 0 and health["capture"]["dropped_count"] == 0
         assert health["derivation"]["failed_count"] == 0

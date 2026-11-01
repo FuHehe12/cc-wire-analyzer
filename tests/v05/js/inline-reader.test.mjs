@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createDetailsController} from '../../../src/static/v05/services/details.mjs';
-import {defaultInlineParts, inlineId} from '../../../src/static/v05/services/inline-reader.mjs';
+import {defaultInlineParts, inlineId, readablePart} from '../../../src/static/v05/services/inline-reader.mjs';
 import {createCache} from '../../../src/static/v05/services/cache.mjs';
 import {createContracts} from '../../../src/static/v05/services/contracts.mjs';
 import {operation,guide,object,envelope,deferred} from './support.mjs';
@@ -21,6 +21,7 @@ const text=(id,value,offset=0,last=true)=>{
   return page;
 };
 test('continuous defaults expose current input and response while leaving old and encrypted content folded',()=>{
+  assert.equal(readablePart(part('signature',{kind:'reasoning',field:'signature_ref',visibility:'plain'})),false);
   const parts=[part('old',{direction:'request',role:'user',message_index:0}),part('new',{direction:'request',role:'user',message_index:2}),part('answer'),part('thinking',{kind:'reasoning'}),part('secret',{kind:'reasoning',visibility:'encrypted'})];
   assert.deepEqual(defaultInlineParts(parts).map(p=>p.part_id),['new','answer','thinking']);
 });
@@ -46,6 +47,18 @@ test('continuous paging retains prior content and reports a changed hash',async(
   const controller=createDetailsController({api:{async read(){return pages.shift();}},contracts,cache:createCache(),origin:'http://localhost'});
   await controller.open(ref('st_a'));await controller.readInline(a);await controller.readInline(a,true);
   assert.equal(controller.inlineText(a),'甲😀');assert.equal(controller.snapshot().inlineParts[inlineId(a)].status,'error');controller.dispose();
+});
+for(const append of [false,true])test(`navigation restores an interrupted ${append?'continuation':'initial block'} as retryable`,async()=>{
+  const a=part('a'),pending=deferred();let count=0;
+  const pages=append?[outline([a]),text('a','甲😀',0,false),pending.promise,envelope({step:{step_id:'st_b',source_id:source},parts:[]}),text('a','乙',2,true)]:
+    [outline([a]),pending.promise,envelope({step:{step_id:'st_b',source_id:source},parts:[]}),text('a','甲😀乙')];
+  const controller=createDetailsController({api:{async read(){count++;return pages.shift();}},contracts,cache:createCache(),origin:'http://localhost'});
+  await controller.open(ref('st_a'));if(append)await controller.readInline(a);
+  const reading=controller.readInline(a,append),saved=controller.snapshot();await controller.open(ref('st_b'));
+  pending.resolve(append?text('a','乙',2,true):text('a','甲😀乙'));await reading;
+  assert.equal(controller.restore(saved),true);assert.equal(controller.snapshot().inlineParts[inlineId(a)].status,'cancelled');
+  await controller.readInline(a,append);assert.equal(controller.inlineText(a),'甲😀乙');
+  assert.equal(controller.snapshot().inlineParts[inlineId(a)].complete,true);assert.equal(count,append?5:4);controller.dispose();
 });
 test('continuous reading orders input before output and escapes recorded markup',()=>{
   const input=part('in',{direction:'request',role:'user',message_index:0,is_new_input:true}),output=part('out',{role:'assistant'}),secret=part('hidden',{kind:'reasoning',visibility:'encrypted'}),media=part('image',{kind:'media'});

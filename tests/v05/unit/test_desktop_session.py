@@ -42,9 +42,14 @@ def test_native_unsaved_cancel_keeps_owner():
     session = SimpleNamespace(trusted=lambda url: True, close=lambda: closed.append(True))
     bridge = DesktopBridge(session)
     bridge._window = SimpleNamespace(get_current_url=lambda: "http://local/", evaluate_js=lambda script: {"dirty": True, "lang": "zh"},
-        create_confirmation_dialog=lambda title, text: False)
+        create_confirmation_dialog=lambda title, text: False, destroy=session.close)
     assert bridge._closing() is False
+    bridge._close_thread.join(timeout=2)
+    assert not bridge._close_thread.is_alive()
     assert not closed
     bridge._window.create_confirmation_dialog = lambda title, text: True
-    assert bridge._closing() is True
+    assert bridge._closing() is False
+    bridge._close_thread.join(timeout=2)
+    assert not bridge._close_thread.is_alive()
+    assert bridge._closing() is True  # The next native closing event is approved.
     assert closed == [True]

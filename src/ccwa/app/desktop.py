@@ -2,6 +2,7 @@
 """Small native shell: the service owns transport; this window owns one lease."""
 from pathlib import Path
 import sys
+import threading
 
 from ccwa.app.desktop_launcher import attach_or_start
 from ccwa.app.desktop_session import DesktopSession
@@ -13,6 +14,9 @@ class DesktopBridge:
         self._session = session
         self._window = None
         self._update_completed = False
+        self._close_approved = False
+        self._close_check = threading.Lock()
+        self._close_thread = None
         self._saves = NativeSaves(lambda: self._session.trusted(self._window.get_current_url()), self._choose_save)
 
     def _choose_save(self, name):
@@ -84,26 +88,40 @@ class DesktopBridge:
             mark_desktop_ready(self._session.config)
 
     def _closing(self):
-        if self._update_completed:
+        if self._update_completed or self._close_approved:
             return True
-        if self._session.trusted(self._window.get_current_url()):
+        # pywebview closing runs synchronously on the GUI thread. Even a clean
+        # page's evaluate_js needs that thread for its completion callback.
+        if self._close_check.acquire(blocking=False):
             try:
+                self._close_thread = threading.Thread(target=self._check_close,
+                    name="ccwa-desktop-close", daemon=True)
+                self._close_thread.start()
+            except Exception:
+                self._close_check.release()
+        return False
+
+    def _check_close(self):
+        try:
+            if self._session.trusted(self._window.get_current_url()):
                 state = self._window.evaluate_js("({dirty:window.__CCWA_HAS_UNSAVED_CHANGES__===true,lang:document.documentElement.lang})")
-                if state and state.get("dirty"):
+                if not isinstance(state, dict) or type(state.get("dirty")) is not bool:
+                    return  # An unreadable draft state must not discard it.
+                if state["dirty"]:
                     messages = {"zh": "有尚未保存的修改。关闭窗口并放弃这些修改？", "en": "Discard unsaved changes and close this window?",
                         "ja": "未保存の変更を破棄してウィンドウを閉じますか？"}
                     if not self._window.create_confirmation_dialog("CC Wire Analyzer", messages.get(state.get("lang"), messages["zh"])):
-                        return False
-            except Exception:
-                return False  # An unreadable draft state must not discard it.
-        try:
-            self._saves.close()
-            self._session.close()
+                        return
+            self._close_approved = True
+            # No network cleanup between the draft decision and closing. The
+            # existing closed/finally handlers release the lease and save sinks.
+            self._window.destroy()  # Its next closing callback only reads approval.
         except Exception:
-            # No new heartbeat: the service performs owner-scoped expiry.
+            self._close_approved = False
             if sys.stderr is not None:
-                print('{"event":"desktop_detach_pending"}', file=sys.stderr, flush=True)
-        return True
+                print('{"event":"desktop_close_check_failed"}', file=sys.stderr, flush=True)
+        finally:
+            self._close_check.release()
 
 
 def run_desktop(config):

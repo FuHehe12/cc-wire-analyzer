@@ -6,7 +6,7 @@ import {continuation, textContinuation, createReadChannel} from './query.mjs';
 import {ContractError} from './schema.mjs';
 
 export const inlineId = part => stableJson([part.part_id, part.field]);
-export const readablePart = part => part.kind !== 'media' && !['encrypted','redacted','signature'].includes(part.visibility);
+export const readablePart = part => part.kind !== 'media' && part.field !== 'signature_ref' && !['encrypted','redacted','signature'].includes(part.visibility);
 export function defaultInlineParts(parts) {
   const content = parts.filter(p => ['text','reasoning','thinking','tool_call','tool_use','tool_result'].includes(p.kind));
   const last = Math.max(-1, ...content.filter(p => p.direction === 'request' && p.role === 'user').map(p => p.message_index ?? -1));

@@ -51,7 +51,8 @@ export function createDetailsController({api, contracts, cache, origin, onChange
       if(disposed||!saved?.outlineKey||![saved.outlineKey,...saved.pageKeys,...Object.values(saved.inlineParts||{}).flatMap(p=>p.pageKeys||[])].every(key=>cache.get(key)))return false;
       channel.cancel();outlineChannel.cancel();clear();
       release=[saved.outlineKey,...saved.pageKeys].map(key=>cache.pin(key));inline.restore(saved.inlineParts);
-      publish({...saved,status:saved.status==='loading'?'cancelled':saved.status,outlineStatus:saved.outlineStatus==='loading'?'cancelled':saved.outlineStatus});return true;
+      const inlineParts=Object.fromEntries(Object.entries(saved.inlineParts||{}).map(([key,part])=>[key,part.status==='loading'?{...part,status:'cancelled'}:part]));
+      publish({...saved,inlineParts,status:saved.status==='loading'?'cancelled':saved.status,outlineStatus:saved.outlineStatus==='loading'?'cancelled':saved.outlineStatus});return true;
     },
     async open(ref, {snapshotId = null, direction = null} = {}) {
       if (disposed) throw new Error('Reader is disposed');

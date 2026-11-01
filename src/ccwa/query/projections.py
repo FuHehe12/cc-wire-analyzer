@@ -116,7 +116,8 @@ def descriptors(step_id, normalized, snapshot_id, *, direction=None, preview_rea
         group = ("parameters" if parameter else "tools" if tool or part["kind"] == "tool_definition" else
                  "instructions" if part.get("container_id") in instructions else
                  actual if actual else "metadata")
-        readable = part["kind"] != "media" and payload.get("visibility") not in {"encrypted", "redacted", "signature"}
+        visibility = "signature" if ref["field"] == "signature_ref" else payload.get("visibility")
+        readable = part["kind"] != "media" and visibility not in {"encrypted", "redacted", "signature"}
         preview = preview_reader(ref, 160) if preview_reader and readable else None
         result.append({"part_id": ref["part_id"], "field": ref["field"], "kind": part["kind"],
             "title_key": "content_kind."+part["kind"], "utf8_bytes": ref["utf8_bytes"],
@@ -124,7 +125,7 @@ def descriptors(step_id, normalized, snapshot_id, *, direction=None, preview_rea
             "direction": actual, "container_id": part.get("container_id"), "role": where.get("role"),
             "message_index": where.get("message_index"), "candidate_index": where.get("candidate_index"),
             "ordinal": part.get("ordinal"), "parameter_path": parameter, "name": name, "group": group,
-            "visibility": payload.get("visibility", "plain" if readable else None),
+            "visibility": visibility or ("plain" if readable else None),
             "parameter_known": parameters[parameter]["known"] if parameter in parameters else None,
             "explanation_key": parameters[parameter]["explanation_key"] if parameter in parameters else None,
             "source_refs": origins[:16], "source_refs_total": len(origins), "source_refs_truncated": len(origins)>16,
@@ -140,7 +141,7 @@ def search_occurrences(normalized):
     for item in part_index(normalized):
         part, ref = item["part"], item["ref"]
         if part["kind"] == "media" or (part["kind"] == "reasoning" and
-                part.get("payload", {}).get("visibility") in {"encrypted", "redacted", "signature"}):
+                (ref["field"] == "signature_ref" or part.get("payload", {}).get("visibility") in {"encrypted", "redacted", "signature"})):
             continue
         directions = {origin["direction"] for origin in part["source_refs"]}
         direction = "response" if "response" in directions else "request"
