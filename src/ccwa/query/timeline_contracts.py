@@ -81,7 +81,7 @@ def register_timeline(registry, handler):
         ("sessions.turns", "/api/sessions/{id}/turns", ("Q-04",), {}, listing(turn_schema()), 50),
         ("sessions.timeline", "/api/sessions/{id}/timeline", ("Q-10",),
             {"turn_id": {"type": "string", "minLength": 1, "maxLength": 512},
-             "fields": {"enum": ["graph", "relations"], "description": "Q-10: relations returns evidenced triggers, reported parents and unresolved subjects without graph nodes; default graph is paginated."}},
+             "fields": {"enum": ["graph", "relations"], "description": "Q-10: relations returns evidenced triggers, reported parents and unresolved subjects. unresolved_requests groups requests with missing executor identity; step_count is not an agent count, agent_count stays null, step_refs may be truncated. Use its session_id with graph pagination to locate all requests. Default graph is paginated."}},
             {"oneOf": [graph, relations]}, 50),
         ("tools.list", "/api/tool-calls", ("Q-06", "Q-07"), {"group_by": {"enum": ["tool", "none"]}},
             listing({"oneOf": [call_schema(), aggregate_schema()]}), 50),

@@ -24,6 +24,9 @@ class FakeUpstream:
         self.release = threading.Event()
         self.cancelled = threading.Event()
         self.stopping = threading.Event()
+        # Explicit synthetic reply keys let concurrent protocol/session fixtures
+        # share this server without patching a process-global response function.
+        self.replies = {}
 
     def __enter__(self):
         owner = self
@@ -58,6 +61,10 @@ class FakeUpstream:
                 stream = bool(json.loads(request).get("stream"))
                 mode = self.headers.get("X-Fixture-Mode", "normal")
                 frames = stream_frames(protocol) if stream else [encoded(complete_body(protocol))]
+                reply_key = self.headers.get("X-Fixture-Reply")
+                if reply_key is not None:
+                    assert not stream, "Named fixture replies are complete JSON responses"
+                    frames = [encoded(owner.replies[reply_key])]
                 status = 200
                 if mode == "http-error":
                     status, frames = 429, [encoded({"error": {"message": "synthetic throttling"}})]

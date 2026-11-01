@@ -6,6 +6,7 @@ import re
 from ccwa.core.scope import REQUEST_KINDS
 from ccwa.timeline.content import parameters, system_texts, user_parts, read_text
 from ccwa.timeline.signals.claude import VERIFIED
+from ccwa.timeline.signals.opencode import VERIFIED as OPENCODE_VERIFIED
 from ccwa.timeline.types import RequestClassification, Evidence, RULE_VERSION
 
 # Keep the shared public enum; this table defines the single classification order.
@@ -116,8 +117,17 @@ def origin(step, new_parts, reader, signals=()):
     if any(s.confidence == "reported" and (s.type == "subagent" and s.value == "true"
            or s.type in {"parent_session", "parent_executor"}) for s in signals):
         return "machine", "reported_subagent"
-    if step.client in {"claude", "claude_code"} and step.client_version in VERIFIED:
+    verified_claude = step.client in {"claude", "claude_code"} and step.client_version in VERIFIED
+    verified_other = (step.client == "opencode" and step.client_version in OPENCODE_VERIFIED
+                      or (step.client, step.client_version) in CLIENT_TITLES)
+    if not verified_claude and not verified_other:
+        return "unknown", "client_rules_unverified"
+    if verified_claude:
         texts = [text for p in new_parts if (text := input_text(step, p, reader))]
+        if any(re.search(r"</?(?:system-reminder|total_tokens)>", text) for text in texts):
+            # Keep ambiguous text visible without claiming who authored it.
+            # Recognizing a malformed/literal tag is not a verified injection rule.
+            return "unknown", "ambiguous_client_wrapper"
         if texts and all(any(text.startswith(prefix) for prefix in SELF_PROMPTS + MACHINE_NOTIFICATIONS) for text in texts):
             return "machine", "verified_client_injection"
     return "human", "default_human"

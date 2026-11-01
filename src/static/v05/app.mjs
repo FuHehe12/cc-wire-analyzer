@@ -124,7 +124,7 @@ async function selectStep(ref,{full=false,snapshotId=null,fresh=false}={}) {
   if(full){render();await openPanorama({controllers:state.controllers,cache:state.cache,ref,snapshotId,fresh,current:()=>epoch===selectionEpoch,selectFirst});}
   else {render();await state.controllers.preview.open(ref,{snapshotId});if(epoch===selectionEpoch)await selectFirst('preview');}
 }
-async function selectFirst(pane){const reader=state.controllers[pane].snapshot();const part=preferredPart(state.cache.get(reader.outlineKey)?.data.parts||[],pane);if(part)await state.controllers[pane].select(part.part_id,part.field);}
+async function selectFirst(pane){const reader=state.controllers[pane].snapshot();const part=preferredPart(state.cache.get(reader.outlineKey)?.data.parts||[],pane);if(part)await state.controllers[pane].select(part.part_id,part.field);await state.controllers[pane].readDefault();}
 async function locateConversation() {
   const reader=state.readers.preview,outline=state.cache.get(reader?.outlineKey),step=outline?.data.step;
   if(!step?.session_id)return;
@@ -338,7 +338,9 @@ async function action(name,value,element) {
   if(name==='sessions-more')return loadList('sessions',true);
   if(name==='full')return selectStep(state.selected,{full:true});
   if(name==='back'){state.full=false;render();return;}
-  if(name==='part'){copyAbort?.abort();const [pane,index]=value.split(':');const reader=state.controllers[pane].snapshot();const part=state.cache.get(reader.outlineKey)?.data.parts[Number(index)];if(part)await state.controllers[pane].select(part.part_id,part.field);return;}
+  if(name==='reader-mode'){state.readerDisplay||={};state.readerDisplay[value]||={};state.readerDisplay[value].directory=!state.readerDisplay[value].directory;render();return;}
+  if(name==='inline-read'||name==='inline-more'){const [pane,index]=value.split(':');const controller=state.controllers[pane],reader=controller.snapshot(),part=state.cache.get(reader.outlineKey)?.data.parts[Number(index)];if(part)await controller.readInline(part,name==='inline-more');return;}
+  if(name==='part'){copyAbort?.abort();const [pane,index]=value.split(':');const reader=state.controllers[pane].snapshot();const part=state.cache.get(reader.outlineKey)?.data.parts[Number(index)];state.readerDisplay||={};state.readerDisplay[pane]||={};state.readerDisplay[pane].directory=true;if(part)await state.controllers[pane].select(part.part_id,part.field);return;}
   if(name==='reader-format'||name==='reader-invisible'){state.readerDisplay||={};state.readerDisplay[value]||={};const key=name==='reader-format'?'json':'invisible';state.readerDisplay[value][key]=!state.readerDisplay[value][key];render();return;}
   if(name==='directory-more')return state.controllers[value].moreOutline();
   if(name==='directory-cancel')return state.controllers[value].cancelOutline();

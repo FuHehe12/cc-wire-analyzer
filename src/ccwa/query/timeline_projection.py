@@ -1,5 +1,7 @@
 # feature_ids: SEQ-01, SEQ-04, SEQ-05, TOOL-01
 """Adapters and small projections; no inference from ingestion adjacency."""
+from itertools import islice
+
 from ccwa.core.client_identity import wire_client
 from ccwa.protocol.types import ContentRef, to_dict
 from ccwa.timeline.content import parameters, system_texts, read_text, parts_in
@@ -192,28 +194,57 @@ def graph_page(items, selected, *, total):
 
 
 RELATION_TYPES = frozenset({"trigger", "parent_session", "parent_executor"})
+UNRESOLVED_STEP_SAMPLE = 16
+
+
+def session_executor_alias(member):
+    """Only one original identity signal can make session and actor aliases.
+
+    OpenCode reports a child session as its executor. Claude's actors instead
+    share a session, so co-membership alone must never resolve their triggers.
+    """
+    if not member.get("session_id") or not member.get("actor_id"):
+        return False
+    evidence = member.get("evidence", ())
+    sessions = [item["source_refs"] for item in evidence
+                if item["rule_id"] == "reported_session" and item.get("source_refs")]
+    return any(item.get("source_refs") in sessions for item in evidence
+               if item["rule_id"] == "reported_actor" and item.get("source_refs"))
 
 
 def subagent_relations(entries):
     """Reported parents are not tool triggers; absent evidence stays unresolved."""
     edges = {edge["relation_id"]: edge for entry in entries for edge in entry["timeline"]["edges"]
              if edge["type"] in RELATION_TYPES}
-    triggers = {edge["to_ref"]["id"] for edge in edges.values()
+    triggers = {(edge["to_ref"]["type"], edge["to_ref"]["id"]) for edge in edges.values()
                 if edge["type"] == "trigger" and edge["state"] == "accepted"}
-    subjects = {}
+    subjects, unknown_requests = {}, {}
     for entry in entries:
         item = entry["timeline"]
         if item["classification"]["kind"] == "subagent":
             member = item["membership"]
-            # A shared client session is not an executor identity. Keep each
-            # observed request addressable until the client supplies an actor.
-            kind, value = ("executor", member["actor_id"]) if member["actor_id"] else ("step", item["step_id"])
-            subjects[(kind, value)] = {"type": kind, "id": value}
+            if not member["actor_id"]:
+                # This is a group of observed requests, never a guessed actor.
+                unknown_requests.setdefault(member["session_id"], {})[item["step_id"]] = None
+            else:
+                kind, value = "executor", member["actor_id"]
+                if session_executor_alias(member):
+                    executor = (kind, value)
+                    kind, value = "session", member["session_id"]
+                    if executor in triggers:
+                        triggers.add((kind, value))
+                subjects[(kind, value)] = {"type": kind, "id": value}
     for edge in edges.values():
         if edge["type"] != "trigger":
             target = edge["to_ref"]
             subjects[(target["type"], target["id"])] = target
     rows = [{"kind": "relation", "relation": edge} for edge in edges.values()]
     rows.extend({"kind": "unresolved", "object_ref": value, "reason": "trigger_not_recorded"}
-                for (_, key), value in subjects.items() if key not in triggers)
+                for key, value in subjects.items() if key not in triggers)
+    for session, step_ids in unknown_requests.items():
+        rows.append({"kind": "unresolved_requests", "session_id": session,
+            "request_kind": "subagent", "actor_id": None, "agent_count": None,
+            "reason": "executor_identity_missing", "step_count": len(step_ids),
+            "step_refs": [{"type": "step", "id": sid} for sid in islice(step_ids, UNRESOLVED_STEP_SAMPLE)],
+            "step_refs_truncated": len(step_ids) > UNRESOLVED_STEP_SAMPLE})
     return rows

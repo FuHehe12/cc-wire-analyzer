@@ -63,9 +63,10 @@ def test_actorless_subagent_steps_do_not_borrow_or_merge_on_main_session_identit
         "classification": {"kind": "subagent"},
         "membership": {"actor_id": None, "session_id": "shared-with-main"}}} for n in range(2)]
     rows = subagent_relations(entries)
-    assert [row["object_ref"] for row in rows] == [
-        {"type": "step", "id": "step-0"}, {"type": "step", "id": "step-1"}]
-    assert all(row["reason"] == "trigger_not_recorded" for row in rows)
+    assert len(rows) == 1 and rows[0]["kind"] == "unresolved_requests"
+    assert rows[0]["step_refs"] == [{"type": "step", "id": "step-0"}, {"type": "step", "id": "step-1"}]
+    assert rows[0]["step_count"] == 2 and rows[0]["agent_count"] is None
+    assert rows[0]["reason"] == "executor_identity_missing"
 
 
 def test_reported_executor_still_groups_repeated_subagent_requests():

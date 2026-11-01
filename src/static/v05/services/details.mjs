@@ -4,14 +4,16 @@ import {freezeJson, objectRef, stableJson} from '../core/json.mjs';
 import {cacheKey} from './cache.mjs';
 import {createReadChannel, continuation, textContinuation} from './query.mjs';
 import {ContractError} from './schema.mjs';
+import {createInlineReader} from './inline-reader.mjs';
 
 export function createDetailsController({api, contracts, cache, origin, onChange = () => {}}) {
   const channel = createReadChannel(), outlineChannel = createReadChannel();
   const empty = {ref: null, status: 'idle', outlineKey: null, outlineNext: null, outlineStatus: 'idle', outlineOperation: 'steps.get', part: null, pageKeys: [], readChars: 0, totalChars: null, contentHash: null, complete: false, next: null, error: null};
-  let state = freezeJson(empty);
+  let state = freezeJson({...empty, inlineParts: {}});
   let release = [], disposed = false;
   const publish = patch => { state = freezeJson({...state, ...patch}); onChange(state); };
-  const clear = () => { release.forEach(fn => fn()); release = []; };
+  const clear = () => { inline.clear(); release.forEach(fn => fn()); release = []; };
+  const inline = createInlineReader({api,contracts,cache,origin,snapshot:()=>state,publish});
   function keep(page, operation, params, kind = 'structured') {
     const key = cacheKey({operation, params, ref: state.ref, asOf: page.as_of, versions: {snapshot_id: page.snapshot_id}, representation: kind});
     const existing=cache.get(key);
@@ -44,11 +46,11 @@ export function createDetailsController({api, contracts, cache, origin, onChange
   }
   return Object.freeze({
     snapshot: () => state,
-    reset() { channel.cancel(); outlineChannel.cancel(); clear(); publish(empty); },
+    reset() { channel.cancel(); outlineChannel.cancel(); clear(); publish({...empty,inlineParts:{}}); },
     restore(saved) {
-      if(disposed||!saved?.outlineKey||![saved.outlineKey,...saved.pageKeys].every(key=>cache.get(key)))return false;
+      if(disposed||!saved?.outlineKey||![saved.outlineKey,...saved.pageKeys,...Object.values(saved.inlineParts||{}).flatMap(p=>p.pageKeys||[])].every(key=>cache.get(key)))return false;
       channel.cancel();outlineChannel.cancel();clear();
-      release=[saved.outlineKey,...saved.pageKeys].map(key=>cache.pin(key));
+      release=[saved.outlineKey,...saved.pageKeys].map(key=>cache.pin(key));inline.restore(saved.inlineParts);
       publish({...saved,status:saved.status==='loading'?'cancelled':saved.status,outlineStatus:saved.outlineStatus==='loading'?'cancelled':saved.outlineStatus});return true;
     },
     async open(ref, {snapshotId = null, direction = null} = {}) {
@@ -57,7 +59,7 @@ export function createDetailsController({api, contracts, cache, origin, onChange
       if (fixed.type !== 'step') throw new ContractError('Reader requires a step reference');
       if (direction !== null && !['request', 'response'].includes(direction)) throw new ContractError('Unknown body direction');
       channel.cancel(); const ticket = outlineChannel.begin(stableJson(fixed)); clear();
-      publish({ref: fixed, status: 'loading', outlineKey: null, outlineNext: null, outlineStatus: 'loading', outlineOperation: direction ? `steps.${direction}` : 'steps.get', part: null, pageKeys: [], readChars: 0, totalChars: null, contentHash: null, complete: false, next: null, error: null});
+      publish({ref: fixed, status: 'loading', outlineKey: null, outlineNext: null, outlineStatus: 'loading', outlineOperation: direction ? `steps.${direction}` : 'steps.get', part: null, pageKeys: [], readChars: 0, totalChars: null, contentHash: null, complete: false, next: null, error: null, inlineParts:{}});
       // A list snapshot already fixes the source scope (often 'local'); sending the step's concrete
       // source id as well changes that scope and the server answers cursor_mismatch
       // (issue 261013_界面复查与重新设计). The source check on the returned step still applies.
@@ -120,6 +122,9 @@ export function createDetailsController({api, contracts, cache, origin, onChange
       if (requireComplete && !state.complete) throw new ContractError('Cannot copy an incomplete text part');
       return state.pageKeys.map(key => { const page = cache.get(key); if (!page) throw new ContractError('Reader page was invalidated'); return page.data.text; }).join('');
     },
+    readDefault: () => inline.defaults(),
+    readInline(part,append=false) { if(disposed)throw new Error('Reader is disposed');return inline.load(part,append); },
+    inlineText: part => inline.text(part),
     dispose() { disposed = true; channel.dispose(); outlineChannel.dispose(); clear(); },
   });
 }

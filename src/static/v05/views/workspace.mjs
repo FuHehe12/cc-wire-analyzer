@@ -8,6 +8,7 @@ import {escapeText, button} from './html.mjs';
 import {renderSessions,readStatus} from './sessions.mjs';
 import {rowWindow} from './window.mjs';
 import {visibleParts} from './parts.mjs';
+import {renderContinuous} from './continuous.mjs';
 import {renderSnapshots} from './snapshots.mjs';
 import {renderTransfers,renderUsage,renderStorage} from './management.mjs';
 import {renderModelSettings,renderModelReview} from './models-settings.mjs';
@@ -48,6 +49,10 @@ function requests(state, t) {
   return `<section class="split"><div class="records" data-scroll="requests" tabindex="0" aria-label="${t('requests')}"><div class="list-head"><span>${rows.length} ${t('loaded')} · ${t('ingest')}</span>${coverage(state.list.pages.at(-1),t)}<span class="list-head-actions">${renderNewRecords(state,t)}</span></div>${readStatus(state.list.status,t,'list-cancel',{retained:rows.length>0})}${rows.length?renderRequestTable(rows,window,state,t):['loading','preparing','error','cancelled'].includes(state.list.status)?'':`<div class="empty">${t('empty')}</div>`}${state.list.next?button(t('more'),'list-more','','class="raised"'):''}</div><div class="divider"></div>${reader(state,'preview',t)}</section>`;
 }
 export function reader(state, pane, t) {
+  if(!state.readerDisplay?.[pane]?.directory)return renderContinuous(state,pane,t);
+  return directoryReader(state,pane,t).replace('<header class="reader-header">',`<header class="reader-header">${button(t('continuous_reading'),'reader-mode',pane,'class="raised"')}`);
+}
+function directoryReader(state, pane, t) {
   const detail=state.readers[pane];
   if(detail?.ref&&state.selected&&(detail.ref.id!==state.selected.id||detail.ref.source_id!==state.selected.source_id))return `<section class="reader-sheet"><div class="empty">${t('loading')}</div></section>`;
   if(!detail?.ref)return `<section class="reader-sheet"><div class="empty">${t('choose')}</div></section>`;

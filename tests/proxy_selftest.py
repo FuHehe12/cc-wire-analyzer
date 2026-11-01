@@ -28,6 +28,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 # 全部派生路径（captures/archives/sources）都指向临时目录。
 tmp = Path(tempfile.mkdtemp(prefix="ccwa_e2e_"))
 os.environ["CCWA_HOME"] = str(tmp)
+# Only this synthetic test process and its children bypass proxies for loopback.
+# HTTPX also discovers Windows system proxies; without these entries the ready
+# probe can leave the machine (issue 261101_旧版代理自测的回环代理隔离).
+os.environ["NO_PROXY"] = ",".join(filter(None, (
+    os.environ.get("NO_PROXY", os.environ.get("no_proxy", "")), "127.0.0.1", "localhost", "::1")))
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")

@@ -120,7 +120,7 @@ def test_opencode_standalone_preserves_provider_model_tools_and_forces_responses
     assert value["model"] == original["model"] and value["mcp"] == original["mcp"]
     provider = value["provider"]["same-provider"]
     assert provider["options"]["transport"] == "http"
-    assert provider["models"]["same-model"]["options"] == {"transport": "http", "temperature": 0.4}
+    assert provider["models"]["same-model"]["options"] == {"transport": "http", "temperature": 0.4, "baseURL": "http://127.0.0.1/r/one/api.deepseek.com/v1"}
     assert original["provider"]["same-provider"]["models"]["same-model"]["options"]["transport"] == "websocket"
 
 

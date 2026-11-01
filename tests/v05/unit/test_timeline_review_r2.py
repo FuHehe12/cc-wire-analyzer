@@ -145,7 +145,8 @@ def test_unknown_client_version_does_not_gain_verified_injection_rules(run):
 def test_incomplete_nested_or_literal_reminders_are_not_erased(run, middle):
     rows = run(loop(initial=middle, size=3))
     assert all(row["turn"] for row in rows) and len(turn_ids(rows)) == 1
-    assert rows[0]["turn"]["origin"] == "human"
+    assert rows[0]["turn"]["origin"] == "unknown"
+    assert rows[0]["turn"]["origin_basis"] == "ambiguous_client_wrapper"
 
 
 @pytest.mark.parametrize("extra", ["human", "media", "second_turn"])

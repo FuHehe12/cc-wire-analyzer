@@ -173,6 +173,10 @@ const rows = {
   preparation_failed: ['查询准备未完成，请在任务页查看原因', 'Query preparation did not complete; see Jobs', 'クエリ準備が完了しませんでした。タスクを確認してください'],
   cancel: ['取消读取', 'Cancel reading', '読み込みをキャンセル'],
   raw_more: ['继续读取原文', 'Read more raw bytes', '元データをさらに読む'],
+  continuous_reading: ['连续阅读', 'Continuous reading', '連続表示'],
+  read_block: ['读取正文', 'Read content', '本文を読む'],
+  earlier_context: ['历史消息、系统提示与其他字段', 'History, instructions and other fields', '履歴・指示・その他の項目'],
+  returned_thinking: ['模型返回的思考文本或摘要', 'Thinking text or summary returned by the model', 'モデルが返した思考テキスト・要約'],
 };
 export function ui(key, language = 'zh', params = {}) {
   const index = {zh: 0, en: 1, ja: 2}[language];

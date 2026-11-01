@@ -25,6 +25,10 @@ def read_config(path, *, optional=True, jsonc=False):
         raise AppError("client_config_invalid") from None
     except OSError:
         raise AppError("client_config_invalid") from None
+    return config_document(raw, jsonc=jsonc)
+
+
+def config_document(raw, *, jsonc=False):
     if jsonc:
         try:
             text = raw.decode("utf-8-sig")
@@ -72,13 +76,8 @@ class ClientInputs:
             path = self.config.opencode_config
             if path is None:
                 raise AppError("client_config_invalid")
-            config = read_config(path, jsonc=True)
-            for name in ("opencode.json", "opencode.jsonc"):
-                config = merge(config, read_config(cwd / name, jsonc=True))
-            if environment.get("OPENCODE_CONFIG_CONTENT"):
-                config = merge(config, document(environment["OPENCODE_CONFIG_CONTENT"].encode())[1])
-            config = environment_refs(config, environment)
-            from ccwa.app.opencode_defaults import resolve_defaults
+            from ccwa.app.opencode_defaults import resolve_defaults, load_sources
+            config = load_sources(path, cwd, self.discovery, environment)
             config = resolve_defaults(config, self.discovery)
         else:
             config, environment, dependencies = self.dsh(installed, cwd, spec, environment)
