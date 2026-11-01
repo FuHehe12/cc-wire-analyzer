@@ -54,6 +54,24 @@ def test_earlier_column_settings_preserve_choices_and_add_former_fixed_columns(t
         "visible": ["preview", "model", "upstream", "changes"], "widths": {"preview": 320}}
 
 
+
+def test_untouched_old_default_columns_become_the_seven_column_default(tmp_path):
+    import json
+    from ccwa.app.settings import defaults, DEFAULT_ORDER, DEFAULT_VISIBLE
+    from ccwa.query.settings_contracts import COLUMNS
+    assert sorted(DEFAULT_ORDER) == sorted(COLUMNS) and DEFAULT_VISIBLE == DEFAULT_ORDER[:7]
+    for columns, expected in (
+            ({"order": list(COLUMNS), "visible": list(COLUMNS), "widths": {}},
+             {"order": DEFAULT_ORDER, "visible": DEFAULT_VISIBLE, "widths": {}}),
+            # Any user change keeps the saved choice as it is.
+            ({"order": list(COLUMNS), "visible": list(COLUMNS[:5]), "widths": {}},
+             {"order": list(COLUMNS), "visible": list(COLUMNS[:5]), "widths": {}})):
+        value = defaults()
+        value["display"]["columns"]["requests"] = columns
+        path = tmp_path/"settings.json"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        assert Settings(tmp_path, None, lambda: None).start().view()["display"]["columns"]["requests"] == expected
+
 def test_settings_secret_cas_reload_and_failure(tmp_path):
     def writer(path, value, sid):
         import json

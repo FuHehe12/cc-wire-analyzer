@@ -12,12 +12,17 @@ from ccwa.core.schema import validate_json
 from ccwa.proxy.routes import parse_line
 from ccwa.query.settings_contracts import settings_schema, COLUMNS
 
+# Seven columns by default; the rest stay selectable in Settings (issue 261013_界面复查与重新设计).
+DEFAULT_ORDER = ["annotation", "started_at", "status", "model", "duration", "usage", "preview",
+                 "client", "kind", "changes", "upstream", "protocol", "provider"]
+DEFAULT_VISIBLE = DEFAULT_ORDER[:7]
+
 
 def defaults():
     return {"schema_version": 2, "revision": 0, "appearance": "system", "language": "zh", "scale": 100,
         "translation": {"target_language": "zh"},
         "display": {"density": "standard", "text_size": 16,
-            "columns": {"requests": {"order": list(COLUMNS), "visible": list(COLUMNS), "widths": {}}},
+            "columns": {"requests": {"order": list(DEFAULT_ORDER), "visible": list(DEFAULT_VISIBLE), "widths": {}}},
             "layout": {"list_fraction": .42, "part_tree_width": 208}},
         "workspace": {"last_source": "local", "last_view": "requests", "ranges_by_source": {}},
         "recording": {"auto_start": False, "default_mode": "manual", "line_ids": []},
@@ -44,6 +49,10 @@ class Settings:
             if len(old_order) == len(COLUMNS)-2 and set(old_order) == set(COLUMNS[:-2]):
                 columns["order"] = old_order + list(COLUMNS[-2:])
                 columns["visible"] = columns.get("visible", []) + list(COLUMNS[-2:])
+            # Settings saved before 261013 kept the old default of all thirteen columns in contract
+            # order; a user who never touched them gets the new seven-column default.
+            if columns == {"order": list(COLUMNS), "visible": list(COLUMNS), "widths": {}}:
+                columns.update(order=list(DEFAULT_ORDER), visible=list(DEFAULT_VISIBLE))
             self.validate(self.view())
         return self
 

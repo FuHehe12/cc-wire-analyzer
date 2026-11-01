@@ -55,6 +55,13 @@ test('details keeps the fixed object and validates Unicode pages before full cop
   assert.equal(calls[2].options.params.offset_chars, 2);
   details.dispose(); cache.clear(); assert.equal(cache.stats().entries, 0);
 });
+test('opening a step from a list snapshot keeps the snapshot scope instead of sending a different source', async () => {
+  const calls = [];
+  const details = createDetailsController({api: {async read(operationId, options) { calls.push(options.params); return outline(); }}, contracts: readerRegistry(), cache: createCache(), origin: 'http://localhost:12345'});
+  await details.open(ref('st_a'), {snapshotId: 'qs_list'});
+  assert.deepEqual(calls[0], {view: 'outline', snapshot_id: 'qs_list'});
+  assert.equal(details.snapshot().outlineStatus, 'ready'); details.dispose();
+});
 test('late object A cannot overwrite B and part hash changes are explicit errors', async () => {
   const pending = deferred(); let calls = 0;
   const details = createDetailsController({api: {read() { return ++calls === 1 ? pending.promise : Promise.resolve(outline('st_b')); }}, contracts: readerRegistry(), cache: createCache(), origin: 'http://localhost:12345'});

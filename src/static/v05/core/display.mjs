@@ -1,6 +1,7 @@
 // feature_ids: APP-02, SEQ-05
 export const columnLabels={annotation:'star',started_at:'time',status:'state',client:'client',protocol:'protocol',provider:'provider',model:'model',upstream:'upstream_actual',kind:'kind',duration:'duration',usage:'tokens',changes:'changes',preview:'preview'};
-const defaults=['annotation','started_at','status','client','model','upstream','kind','duration','usage','changes','preview'];
+// Matches the backend default (settings.py); the other columns stay available in Settings.
+const defaults=['annotation','started_at','status','model','duration','usage','preview'];
 export function currentDisplay(state){return state.display||state.settings?.display||null;}
 export function requestColumns(state){const saved=currentDisplay(state)?.columns.requests;return saved?[...saved.order.filter(key=>saved.visible.includes(key)),...['upstream','changes'].filter(key=>!saved.order.includes(key))]:defaults;}
 export function editDisplay(state,field,value,key) {

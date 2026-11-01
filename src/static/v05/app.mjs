@@ -27,6 +27,8 @@ import {createReadChannel, continuation} from './services/query.mjs';
 import {createPoller} from './services/polling.mjs';
 import {createJobWatcher} from './services/job-watch.mjs';
 import {workspaceRouteView,parseHash, serializeRoute} from './core/router.mjs';
+import {navGroup,groupEntry} from './core/navigation-groups.mjs';
+import {presetRange} from './core/range-presets.mjs';
 import {stableJson} from './core/json.mjs';
 import {byteLength} from './core/json.mjs';
 import {errorPresentation} from './services/errors.mjs';
@@ -43,8 +45,9 @@ import {createUpdatesController} from './services/updates.mjs';
 import {createRetentionController} from './services/retention.mjs';
 import {createDiscoveryController,discoveryItems,recordedDayRange,readRetainedRange} from './services/discovery.mjs';
 import {createClientsController} from './services/clients.mjs';
-import {comparisonSelection,comparisonCandidate,comparisonReplace,comparisonParams} from './core/compare.mjs';
-import {createAnalysisController,analysisOperations,analysisItems} from './services/analysis.mjs';
+import {comparisonSelection,comparisonCandidate,comparisonReplace} from './core/compare.mjs';
+import {analysisOperations,analysisItems} from './services/analysis.mjs';
+import {createAnalysisActions} from './services/analysis-actions.mjs';
 const root=document.getElementById('app');
 let disposeEditing=null,navigation=null,preferenceSaver=null,disposeSystemAppearance=null;
 let disposed=false, api, polling, jobWatcher, copyAbort=null, renderBusy=false, selectionEpoch=0;
@@ -57,7 +60,7 @@ const today=new Date(); today.setHours(0,0,0,0); const tomorrow=new Date(today);
 const state={modelResults:null,modelResultsController:null,modelDraft:null,modelDirty:false,modelReview:null,management:null,managementController:null,usage:null,usageStatus:'idle',storage:null,storageStatus:'idle',storageSource:null,storageDates:[],view:'requests',full:false,language:'zh',appearance:'system',scale:100,authorized:false,controllerId:null,contracts:null,cache:createCache({structuredBytes:8*1024*1024}),controllers:{},readers:{},tableScroll:0,tableHeight:600,
   runtime:null,list:list(),sessions:list(),conversation:null,conversationStatus:'idle',conversationTarget:null,graph:null,snapshots:null,snapshotController:null,snapshotQuery:'',snapshotDraft:null,selected:null,sessionSearch:'',sessionQuery:'',partSearch:{},openTurns:[],lines:[],jobs:[],error:null,notice:null,copying:null,
   filters:{source:'local',since:localDate(today),until:localDate(tomorrow),client:[],model:[],protocol:[],provider:[],kind:[],status:[],tool:'',star:'',session:'',exclude_session:'',client_session_id:''},scope:{source:'local'},settings:null,density:'standard',bodySize:16,preferenceDirty:false,settingsSaved:false,upstreamDraft:''};
-Object.assign(state,{retention:null,retentionController:null,discovery:null,discoveryController:null,discoverySource:null,filterPanelOpen:false,clients:null,clientsController:null,nativeDirectory:false,comparison:comparisonSelection(),compareParts:{},analysis:{},analysisControllers:{},analysisBranch:null,analysisDrafts:{search:{q:'',match:'literal',zone:'all_zones'},stats:{group_by:['model']},unknowns:{category:''},tools:{tool:'',group_by:'none'}}});
+Object.assign(state,{retention:null,retentionController:null,discovery:null,discoveryController:null,discoverySource:null,filterPanelOpen:false,lastView:{},customRange:false,rangePreset:null,clients:null,clientsController:null,nativeDirectory:false,comparison:comparisonSelection(),compareParts:{},analysis:{},analysisControllers:{},analysisBranch:null,analysisDrafts:{search:{q:'',match:'literal',zone:'all_zones'},stats:{group_by:['model']},unknowns:{category:''},tools:{tool:'',group_by:'none'}}});
 installUnsavedFlag(globalThis,()=>state);
 let savedScroll={}, rerenderPending=false;
 const reviewController=createReview({onChange:review=>{state.review=review;scheduleRender();}});
@@ -97,6 +100,7 @@ function scopeFromInputs(){
   for(const key of ['client','model','protocol','provider','kind','status']){const selected=(Array.isArray(fields[key])?fields[key]:fields[key].split(',')).map(item=>item.trim()).filter(Boolean);if(selected.length)value[key]=selected;}
   for(const key of ['tool','session','exclude_session','client_session_id'])if(fields[key].trim())value[key]=fields[key].trim();if(fields.star)value.star=fields.star==='true';return value;
 }
+async function applyScope(){const scope=scopeFromInputs();Object.values(channels).forEach(channel=>channel.cancel());state.scope=scope;preferenceSaver?.save();state.discoveryController.baseline(null);state.discoveryController.facets(scope).catch(fail);state.graph=null;state.openTurns=[];state.conversationStatus='idle';state.conversationTarget=null;state.list=list();state.sessions=list();state.conversation=null;for(const controller of Object.values(state.analysisControllers))controller.clear();state.analysisBranch=null;if(Object.hasOwn(analysisOperations,state.view))await runAnalysis(state.view);else await loadList(state.view==='sessions'?'sessions':'list');}
 function refreshDates(){if(disposed)return;const source=state.filters.source,id=source==='all'?null:source==='local'?discoveryItems(state.discovery,'sources').find(item=>item.local)?.source_id||null:source;if(state.discoverySource!==id){state.discoverySource=id;state.discoveryController.dates(id).catch(fail);}}
 
 async function loadList(kind='list',append=false,resume=null) {
@@ -108,6 +112,8 @@ async function loadList(kind='list',append=false,resume=null) {
     if(page.data.job){previous.status='preparing';watchJob(page.data.job,()=>{if(channels[kind].matches(ticket))return loadList(kind,append,continuation(state.contracts,operation,page.next.page,location.origin));},()=>{if(channels[kind].matches(ticket)){previous.status='error';scheduleRender();}});scheduleRender();return;}
     if(append&&previous.pages.length&&(page.snapshot_id!==previous.pages[0].snapshot_id||page.as_of!==previous.pages[0].as_of))throw new Error('Snapshot changed');
     const pages=append?[...previous.pages,page]:[page];withinBudget({[kind]:pages});state[kind]={status:page.coverage.complete?'ready':'partial',pages,next:page.next.page};if(kind==='list'&&!append)state.discoveryController?.baseline(page.snapshot_id);if(!append){resetScroll.add(kind==='list'?'requests':'session-list');if(kind==='list')state.tableScroll=0;}scheduleRender();
+    // The server scans in short batches; keep reading until a screenful instead of showing two rows and a button.
+    if(page.next.page&&page.coverage.reasons?.includes('scan_pending')&&pages.length<20&&pages.reduce((n,item)=>n+item.data.items.length,0)<50)queueMicrotask(()=>{if(channels[kind].matches(ticket))loadList(kind,true).catch(fail);});
   },error=>{previous.status='error';fail(error);});
 }
 async function selectStep(ref,{full=false,snapshotId=null,fresh=false}={}) {
@@ -171,28 +177,7 @@ async function write(operation,body,path={}) {
 function watchJob(job,finished=()=>{},failed=()=>{}) {
   jobWatcher.watch(job,finished,failed);
 }
-function analysisController(key,operation=analysisOperations[key]) {
-  if(!state.analysisControllers[key])state.analysisControllers[key]=createAnalysisController({api,contracts:state.contracts,operation,origin:location.origin,watchJob,
-    onError:fail,checkBudget:next=>withinBudget({analysis:{...state.analysis,[key]:next}}),onChange:next=>{state.analysis[key]=next;scheduleRender();}});
-  return state.analysisControllers[key];
-}
-async function runAnalysis(key) {
-  if(!available(analysisOperations[key]))return;
-  if(key==='compare'){if(!state.comparison.a||!state.comparison.b||state.comparison.pending)return;clearComparisonResults();return analysisController('compare').run({scope:{source:'all'},params:comparisonParams(state.comparison)});}
-  const draft=state.analysisDrafts[key]||{};let params={...draft};
-  if(['timing','changes'].includes(key))params={fields:key};
-  if(key==='search'){if(!draft.q.trim())return;params={q:draft.q.trim(),match:draft.match,...(draft.zone==='all_zones'?{}:{zone:[draft.zone]})};}
-  if(key==='unknowns'&&!draft.category)params={};
-  if(key==='tools'){if(!draft.tool.trim())delete params.tool;else params.tool=draft.tool.trim();for(const child of ['tool-detail','tool-result']){state.analysisControllers[child]?.clear();delete state.analysis[child];}}
-  state.analysisBranch=null;state.analysisControllers.branch?.dispose();delete state.analysisControllers.branch;delete state.analysis.branch;
-  resetScroll.add(`analysis-${key}`);await analysisController(key).run({scope:state.scope,params});
-}
-async function analysisBranch(operation,link,key,{params=null,label=null}={}) {
-  const model=state.analysis[key];if(!model)return;
-  state.analysisControllers.branch?.dispose();delete state.analysisControllers.branch;delete state.analysis.branch;
-  const options=continuation(state.contracts,operation,link,location.origin);state.analysisBranch={operation,label,sourceKey:key,path:options.path,params:options.params};
-  await analysisController('branch',operation).run(params?{scope:model.scope,path:options.path,params:{...options.params,...params},expectedSnapshot:model.snapshotId}:{scope:model.scope,link,expectedSnapshot:model.snapshotId});
-}
+const {controller:analysisController,run:runAnalysis,branch:analysisBranch,clearComparison:clearComparisonResults,compareSections,comparePart,openTool,openToolResult}=createAnalysisActions({state,getApi:()=>api,watchJob:(...args)=>watchJob(...args),fail:error=>fail(error),scheduleRender:()=>scheduleRender(),withinBudget:next=>withinBudget(next),available:operation=>available(operation),resetScroll});
 async function analysisSource(id,key,part=null) {
   const model=state.analysis[key];if(!model?.snapshotId)return;
   const page=await api.read('steps.get',{path:{id},params:{snapshot_id:model.snapshotId}});
@@ -200,31 +185,10 @@ async function analysisSource(id,key,part=null) {
   await selectStep({id,source_id:page.data.step.source_id,type:'step'},{full:true,snapshotId:model.snapshotId});
   if(part)await selectContentPart(state.controllers,state.cache,{stepId:id,partId:part.id,field:part.field,snapshotId:model.snapshotId});
 }
-function clearComparisonResults(){for(const key of ['compare','compare-a','compare-b','compare-a-text','compare-b-text']){state.analysisControllers[key]?.dispose();delete state.analysisControllers[key];delete state.analysis[key];}state.compareParts={};}
-async function compareSections(side){
-  const parent=state.analysis.compare,link=parent?.pages[0]?.data.section_links[side];if(!link)return;
-  await analysisController('compare-'+side,'compare.get').run({scope:parent.scope,link,expectedSnapshot:parent.snapshotId});
-}
-async function comparePart(side,index){
-  const section=analysisItems(state.analysis['compare-'+side])[index];if(!section)return;
-  let operation=null;for(const candidate of ['steps.part','snapshots.part']){if(!state.contracts.has(candidate))continue;try{continuation(state.contracts,candidate,section.read_link,location.origin);operation=candidate;break;}catch{}}
-  if(!operation)throw new Error('Unregistered comparison source link');
-  const key=`compare-${side}-text`;state.analysisControllers[key]?.dispose();delete state.analysisControllers[key];delete state.analysis[key];state.compareParts[side]=section;resetScroll.add(`compare-${side}-original`);
-  await analysisController(key,operation).run({link:section.read_link,expectedSnapshot:operation==='steps.part'?state.analysis.compare.snapshotId:null});
-}
-async function openTool(id) {
-  const parent=state.analysis.tools;if(!parent?.snapshotId||!available('tools.get'))return;
-  state.analysisControllers['tool-result']?.clear();delete state.analysis['tool-result'];
-  await analysisController('tool-detail','tools.get').run({scope:parent.scope,path:{id},params:{snapshot_id:parent.snapshotId},expectedSnapshot:parent.snapshotId});
-}
-async function openToolResult(occurrence) {
-  const parent=state.analysis['tool-detail'],call=parent?.pages[0]?.data.call;if(!call||!available('tools.result'))return;
-  await analysisController('tool-result','tools.result').run({scope:parent.scope,path:{id:call.tool_call_id},params:{occurrence_id:occurrence,snapshot_id:parent.snapshotId,length_chars:65536},expectedSnapshot:parent.snapshotId});
-}
 async function loadSystem(){if(!state.authorized||!available('ui.system.info'))return;state.systemStatus='loading';render();try{state.system=await api.read('ui.system.info');state.systemStatus='ready';}catch(error){state.systemStatus='error';throw error;}finally{scheduleRender();}}
 async function refreshRuntime(){const page=await api.read('runtime.get');state.runtime=page.data;scheduleRender();return page.data;}
 async function navigate(view) {
-  if(view==='capture')view='requests';copyAbort?.abort();state.full=false;state.view=view;state.error=null;if(['requests','sessions'].includes(view))preferenceSaver?.save();render();
+  if(['analysis','setup'].includes(view))view=groupEntry(view,state);const group=navGroup(view);if(group==='analysis'||group==='setup')state.lastView={...state.lastView,[group]:view};copyAbort?.abort();state.full=false;state.view=view;state.error=null;if(['requests','sessions'].includes(view))preferenceSaver?.save();render();
   if(view==='settings'){state.retentionController.sync(state.settings);state.connectionsController.sync();state.connectionsController.load().catch(fail);if(state.authorized)await Promise.all([state.updatesController.load(),loadSystem()]);}
   if(view==='connect'){await Promise.all([state.contracts.has('clients.list')?state.clientsController.load():null,state.connectionsController.load()]);}
   if(view==='requests'&&!state.list.pages.length)await loadList();
@@ -303,9 +267,14 @@ async function action(name,value,element) {
   if(name==='discovery-cancel')return state.discoveryController.cancel(value);
   if(name==='new-count-retry')return state.discoveryController.count({retry:true});
   if(name==='facet-clear'){state.filters[value]=value==='tool'?'':[];render();return;}
-  if(name==='scope-all-time'){const source=state.filters.source,range=await readRetainedRange({source,api,contracts:state.contracts,origin:location.origin,signal:new AbortController().signal,watchJob});if(state.filters.source===source){state.filters.since=localDate(new Date(range.since));state.filters.until=localDate(new Date(range.until));render();}return;}
-  if(name==='scope-today'){const from=new Date();from.setHours(0,0,0,0);const until=new Date(from);until.setDate(until.getDate()+1);state.filters.since=localDate(from);state.filters.until=localDate(until);render();return;}
-  if(name==='scope-day'){const range=recordedDayRange(discoveryItems(state.discovery,'dates')[Number(value)]);if(range){state.filters.source=range.source;state.filters.since=localDate(new Date(range.since));state.filters.until=localDate(new Date(range.until));render();}return;}
+  if(name==='scope-preset'){
+    if(value==='custom'){state.customRange=true;render();document.getElementById('since')?.focus();return;}
+    const source=state.filters.source,range=value==='all'?await readRetainedRange({source,api,contracts:state.contracts,origin:location.origin,signal:new AbortController().signal,watchJob}):presetRange(value);
+    if(!range||state.filters.source!==source)return;
+    const since=new Date(range.since),until=new Date(range.until);state.customRange=false;state.rangePreset={name:value,since:since.toISOString(),until:until.toISOString()};
+    state.filters.since=localDate(since);state.filters.until=localDate(until);return navigation.perform(applyScope);
+  }
+  if(name==='scope-day'){const range=recordedDayRange(discoveryItems(state.discovery,'dates')[Number(value)]);if(range){state.filters.source=range.source;state.filters.since=localDate(new Date(range.since));state.filters.until=localDate(new Date(range.until));state.customRange=true;state.filterPanelOpen=false;return navigation.perform(applyScope);}return;}
   if(name==='clients-refresh')return state.clientsController.load();
   if(name.startsWith('client-')){const controller=state.clientsController;const method={'client-new':'edit','client-edit':'edit','client-remove':'requestRemove','client-remove-confirm':'remove','client-discard':'discard','client-discard-confirm':'confirmDiscard','client-review-cancel':'dismiss','client-directory':'chooseDirectory','client-health':'health','client-history':'history','client-compatibility-confirm':'confirmCompatibility','client-prepare':'prepare','client-start':'start','client-restore-review':'reviewRestore','client-restore-confirm':'restore'}[name];if(method)return controller[method](value||null);}
   if(name==='compare-add'){
@@ -453,7 +422,7 @@ root.addEventListener('submit',event=>{
   if(event.target.id==='model-review-form'){event.preventDefault();submitModelReview().catch(fail);return;}
   if(event.target.id==='snapshot-search-form'){event.preventDefault();state.snapshotController.list({q:state.snapshotQuery}).catch(fail);return;}
   if(event.target.id==='snapshot-metadata-form'){event.preventDefault();saveSnapshot().catch(fail);return;}
-  event.preventDefault();const task=event.target.id==='scope-form'?(async()=>{const scope=scopeFromInputs();Object.values(channels).forEach(channel=>channel.cancel());state.scope=scope;preferenceSaver?.save();state.discoveryController.baseline(null);state.discoveryController.facets(scope).catch(fail);state.graph=null;state.openTurns=[];state.conversationStatus='idle';state.conversationTarget=null;state.list=list();state.sessions=list();state.conversation=null;for(const controller of Object.values(state.analysisControllers))controller.clear();state.analysisBranch=null;if(Object.hasOwn(analysisOperations,state.view))await runAnalysis(state.view);else await loadList(state.view==='sessions'?'sessions':'list');}):event.target.id==='session-search-form'?(async()=>{state.sessionQuery=state.sessionSearch.trim();state.sessions.status='idle';await loadList('sessions');}):event.target.id==='line-form'?(async()=>{const page=await write('ui.lines.save',{upstream_url:state.upstreamDraft,origin_kind:'manual'});if(page){if(!state.lines.some(line=>line.line_id===page.data.line_id))state.lines.push(page.data);state.upstreamDraft='';await refreshRuntime();}}):null;
+  event.preventDefault();const task=event.target.id==='scope-form'?applyScope:event.target.id==='session-search-form'?(async()=>{state.sessionQuery=state.sessionSearch.trim();state.sessions.status='idle';await loadList('sessions');}):event.target.id==='line-form'?(async()=>{const page=await write('ui.lines.save',{upstream_url:state.upstreamDraft,origin_kind:'manual'});if(page){if(!state.lines.some(line=>line.line_id===page.data.line_id))state.lines.push(page.data);state.upstreamDraft='';await refreshRuntime();}}):null;
   Promise.resolve(['scope-form','session-search-form'].includes(event.target.id)?navigation.perform(task):task?.()).catch(fail);
 });
 document.addEventListener('keydown',event=>{

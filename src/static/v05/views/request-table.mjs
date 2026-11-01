@@ -10,8 +10,9 @@ function cell(step,key,state,t){
   if(key==='started_at')return e(new Date(step.started_at).toLocaleTimeString(state.language));
   if(key==='status')return `<span class="status ${e(step.status)}">${e(state.discovery?.vocabulary?businessLabel(state,'status',step.status):row.status.label)}</span>`;
   if(key==='kind')return e(businessLabel(state,'request_kind',step.kind));
-  if(key==='duration')return step.duration===null?'—':`${Math.round(step.duration)} ms`;
-  if(key==='usage')return `${row.usage.input.text} / ${row.usage.output.text}`;
+  if(key==='duration')return step.duration===null?'—':step.duration<1000?`${Math.round(step.duration)} ms`:`${(step.duration/1000).toFixed(1)} s`;
+  // Total input includes cache reads and writes; the uncached part alone is usually a handful of tokens.
+  if(key==='usage'){const count=value=>value?.value==null?value?.text??'—':value.value.toLocaleString(state.language);return `${count(row.usage.input_total?.value!=null?row.usage.input_total:row.usage.input)} / ${count(row.usage.output)}`;}
   if(key==='changes')return e(row.parameters.text);
   if(key==='preview')return fidelityBadge(step,t)+e(step.preview||step.step_id);
   return e(step[key]??'—');
