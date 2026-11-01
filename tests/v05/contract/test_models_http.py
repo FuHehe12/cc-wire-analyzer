@@ -4,7 +4,7 @@ import time
 from uuid import uuid4
 import pytest
 
-from test_capture_http import command
+from test_capture_http import command, runtime
 
 
 @pytest.mark.parametrize("protocol", ["messages", "chat", "responses"])
@@ -106,7 +106,18 @@ def test_model_draft_test_is_ui_only_and_never_saves_secret(server, fake_upstrea
     assert json.loads(upstream["body"])["model"] == "synthetic"
     settings = server.request("GET", "/api/ui/config", headers=headers).json()["data"]
     assert settings["model_profiles"] == []
-    for path in server.isolated.home.glob("*.sqlite*"):
-        assert b"model-draft-private-123" not in path.read_bytes()
     catalog = server.request("GET", "/api/ui/storage/catalog", headers=headers)
     assert catalog.status_code == 200 and catalog.json()["data"]["days"] == []
+    # Drain the owned service before inspecting files: a live SQLite connection
+    # can remove its WAL between glob() and read_bytes().
+    for _ in range(4):
+        stopped = command(server, "/api/ui/service/stop", {
+            "expected_runtime_revision": runtime(server)["runtime_revision"]}, token)
+        if stopped.status_code != 409 or stopped.json()["error"]["code"] != "revision_conflict":
+            break  # Background state may advance after the runtime GET.
+    assert stopped.status_code == 200, stopped.text
+    assert server.process.wait(timeout=8) == 0, server.stderr_lines
+    paths = tuple(server.isolated.home.glob("*.sqlite*"))
+    assert server.isolated.home / "usage.sqlite" in paths
+    for path in paths:
+        assert b"model-draft-private-123" not in path.read_bytes()
