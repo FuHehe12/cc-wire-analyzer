@@ -50,6 +50,16 @@ class CaptureRecovery:
             elif kind == "finish":
                 entry["finish"] = data
 
+    def identities_for(self, days):
+        """Called by the writer barrier, while these days are blocked."""
+        identities = []
+        for entry in self.pending.values():
+            handle = entry["handle"]
+            if (str(handle.key.source_id), handle.day) in days:
+                identities.append({"source_id": str(handle.key.source_id),
+                    "exchange_id": str(handle.key.exchange_id), "day": handle.day})
+        return identities
+
     def retry(self, catalog, open_day, fault, *, blocked=()):
         recovered = 0
         for key, entry in list(self.pending.items())[:32]:

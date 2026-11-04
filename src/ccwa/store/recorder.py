@@ -283,10 +283,11 @@ class CaptureStore:
                 while len(self._days) > 4:
                     oldest = next(iter(self._days))
                     self._days.pop(oldest).close()
-                for refs, done in closures:
+                for refs, done, pending in closures:
                     for source, day in refs:
                         if source == self.source_id and day in self._days:
                             self._days.pop(day).close()
+                    pending.extend(self._recovery.identities_for(refs))
                     done.set()
                 with self._condition:
                     for kind, handle, data, budget in batch:
@@ -406,15 +407,17 @@ class CaptureStore:
                 raise AppError("recording_active")
             self._blocked_days.update(keys)
             done = threading.Event()
+            pending = []
             if self._running:
-                self._queue.append(("close_day", None, (keys, done), 0))
+                self._queue.append(("close_day", None, (keys, done, pending), 0))
                 self._condition.notify()
             else:
+                pending.extend(self._recovery.identities_for(keys))
                 done.set()
         try:
             if not done.wait(5):
                 raise AppError("day_busy")
-            yield
+            yield pending
         finally:
             with self._condition:
                 self._blocked_days.difference_update(keys)

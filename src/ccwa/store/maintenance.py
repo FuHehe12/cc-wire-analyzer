@@ -103,7 +103,7 @@ class Maintenance:
         managed_job = job_id is None
         reservation, job_id = self._job(reservation, job_id, "ui.storage.delete", {"days": [ref.to_dict() for ref in refs], "revision": expected_catalog_revision})
         intent_id = str(uuid4())
-        with self.store.maintenance_guard(refs):
+        with self.store.maintenance_guard(refs) as pending_captures:
             items = []
             for index, ref in enumerate(refs):
                 source = self.catalog.path_for(ref).parent
@@ -130,7 +130,8 @@ class Maintenance:
                         raise AppError("revision_conflict", details={"reason": "delete_preview_expired_or_used"})
                 connection.execute("INSERT INTO maintenance_intents VALUES(?,?,?,?,?,'prepared',?,?,?,NULL)",
                                    (intent_id, job_id, reservation.principal, reservation.operation, reservation.key,
-                                    revision, canonical({"days": [ref.to_dict() for ref in refs], "managed_job": managed_job}), now_us()))
+                                    revision, canonical({"days": [ref.to_dict() for ref in refs], "managed_job": managed_job,
+                                                         "pending_captures": pending_captures}), now_us()))
                 for item in items:
                     connection.execute("INSERT INTO maintenance_items VALUES(?,?,?,?,?,?,?,'prepared')", item)
                     connection.execute("UPDATE days SET state='deleting' WHERE source_id=? AND day=?", (item[2], item[3]))
@@ -226,6 +227,16 @@ class Maintenance:
                     connection.execute("DELETE FROM exchange_locations WHERE source_id=? AND day=?", parameters)
                     connection.execute("UPDATE ingest_receipts SET state='deleted' WHERE source_id=? AND day=? AND state IN ('pending','ready')", parameters)
                     connection.execute("DELETE FROM days WHERE source_id=? AND day=?", parameters)
+                # A failed reserve may have no receipt yet. Persist only the
+                # identities captured at the writer barrier, in this deletion's
+                # commit, so retries cannot resurrect them or ban future captures.
+                # issue 261104_开发完成后独立检查
+                for pending in manifest.get("pending_captures", []):
+                    identity = (pending["source_id"], pending["exchange_id"])
+                    connection.execute("""INSERT INTO ingest_receipts(source_id,exchange_id,day,state)
+                      SELECT ?,?,?,'deleted' WHERE NOT EXISTS (
+                        SELECT 1 FROM ingest_receipts WHERE source_id=? AND exchange_id=?)""",
+                        (*identity, pending["day"], *identity))
                 if connection.execute("SELECT 1 FROM sqlite_master WHERE name='generation_roots'").fetchone():
                     removed = {(item["source_id"], item["day"]) for item in items}
                     for source, day in removed:
