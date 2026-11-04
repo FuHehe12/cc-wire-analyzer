@@ -1,6 +1,7 @@
 """Owned serve readiness/lease tests; no client, UI, model or real configuration."""
 import io
 import subprocess
+import threading
 import time
 from types import SimpleNamespace
 
@@ -248,3 +249,41 @@ def test_bounded_stderr_and_oversized_readiness_are_not_exposed(harness):
     with pytest.raises(OSError, match="opencode_server_readiness_invalid"):
         launch(harness)
     assert len(harness.calls) == 1 and not harness.terminals
+
+
+def late_exit_candidate(exit_code, *, error=b"SQLiteError: database is locked"):
+    """Both drainers reached EOF; OS exit becomes observable only through wait."""
+    waits = []
+    process = SimpleNamespace(returncode=None)
+    process.poll = lambda: process.returncode
+    def wait(timeout=None):
+        waits.append(timeout)
+        if exit_code is None:
+            raise subprocess.TimeoutExpired("owned", timeout)
+        process.returncode = exit_code
+        return exit_code
+    process.wait = wait
+    candidate = object.__new__(server._Server)
+    candidate.process, candidate.threads = process, []
+    candidate.stderr, candidate.stderr_lock = bytearray(error), threading.Lock()
+    return candidate, waits
+
+
+def test_confirm_real_exit_after_pipe_eof_before_allowing_lock_retry():
+    candidate, waits = late_exit_candidate(1)
+    assert candidate.process.poll() is None
+    assert candidate.retryable_lock() is True
+    assert candidate.process.poll() == 1
+    assert len(waits) == 1 and 0 < waits[0] <= 1
+
+
+@pytest.mark.parametrize("exit_code", [None, 0, 2])
+def test_late_unknown_or_other_exit_is_never_treated_as_lock_exit_one(exit_code):
+    candidate, _ = late_exit_candidate(exit_code)
+    assert candidate.retryable_lock() is False
+
+
+def test_unrelated_stderr_does_not_wait_for_or_reinterpret_process_exit():
+    candidate, waits = late_exit_candidate(1, error=b"unrelated startup error")
+    assert candidate.retryable_lock() is False
+    assert waits == [] and candidate.process.poll() is None

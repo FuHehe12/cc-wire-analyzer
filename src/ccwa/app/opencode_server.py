@@ -200,7 +200,17 @@ class _Server:
             thread.join(timeout=.3)
         with self.stderr_lock:
             message = bytes(self.stderr)
-        return self.process.poll() == 1 and b"SQLiteError" in message and b"database is locked" in message
+        if b"SQLiteError" not in message or b"database is locked" not in message:
+            return False
+        code = self.process.poll()
+        if code is None:
+            # Pipe EOF can precede the OS exit notification. Confirm the actual
+            # exit before closing stdin or killing anything; never infer code 1.
+            try:
+                code = self.process.wait(timeout=1.0)
+            except (subprocess.TimeoutExpired, OSError):
+                return False
+        return code == 1
 
     def _close_streams(self):
         for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
