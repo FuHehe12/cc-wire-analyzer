@@ -199,10 +199,110 @@ def test_monitor_failure_or_unclean_tree_never_reports_exited(harness, monkeypat
     handle = launch(harness)
     monkeypatch.setattr(handle.opaque.server, "stop", lambda: False)
     harness.client_code = 0
-    handle.opaque.thread.join(timeout=1)
+    deadline = time.monotonic() + 1
+    while not handle.opaque.cleanup_failed and time.monotonic() < deadline:
+        time.sleep(.005)
     assert handle.opaque.cleanup_failed and handle.opaque.poll() is None
+    assert handle.opaque.thread.is_alive()
     monkeypatch.undo()
-    assert handle.opaque.server.stop()
+    assert done(handle) == 0
+    assert handle.opaque.server.stopped
+
+
+def test_watcher_start_failure_precedes_any_native_resource(harness, monkeypatch):
+    harness.processes = [Process()]
+    original = threading.Thread.start
+    def fail_watcher(thread):
+        if getattr(thread._target, "__name__", "") == "_watch":
+            raise RuntimeError("cannot start new thread")
+        return original(thread)
+    monkeypatch.setattr(threading.Thread, "start", fail_watcher)
+    try:
+        with pytest.raises(OSError, match="monitor could not be started"):
+            launch(harness)
+        assert not harness.calls and not harness.terminals and not harness.jobs
+    finally:
+        # The pre-fix code leaks here; a failing regression still owns its fixture.
+        harness.processes[0].stdin.close()
+        for job in harness.jobs:
+            job.close()
+
+
+@pytest.mark.parametrize("stubborn", [False, True])
+def test_delayed_drainer_recovers_without_losing_identity_or_blocking_poll(harness, monkeypatch, stubborn):
+    release, incomplete = threading.Event(), threading.Event()
+    class DelayedOutput(io.BytesIO):
+        def read(self, size=-1):
+            assert release.wait(3), "test did not release output drainer"
+            return b""
+    process = Process(stubborn=stubborn)
+    process.stdout = DelayedOutput(READY)
+    harness.processes = [process]
+    handle = launch(harness)
+    original_stop = handle.opaque.server.stop
+    def observed_stop():
+        result = original_stop()
+        if not result:
+            incomplete.set()
+        return result
+    monkeypatch.setattr(handle.opaque.server, "stop", observed_stop)
+    try:
+        harness.client_code = 0
+        assert incomplete.wait(2)
+        assert process.poll() == int(stubborn) and harness.jobs[0].empty()
+        assert not harness.jobs[0].closed
+        began = time.monotonic()
+        assert handle.opaque.poll() is None
+        assert time.monotonic() - began < .2
+        release.set()
+        assert done(handle) == int(stubborn)
+        assert handle.pid == 456 and handle.process_started_at == "created-exactly" and handle.reliable_identity
+        assert len(harness.terminals) == len(harness.calls) == 1
+        assert harness.jobs[0].closed
+        assert handle.opaque.cleanup_failed is stubborn
+        assert handle.opaque.forced_cleanup is stubborn
+    finally:
+        release.set()
+        assert original_stop()
+
+
+@pytest.mark.parametrize("failure", ["ready", "terminal"])
+def test_failed_dispatch_releases_the_prestarted_monitor(harness, monkeypatch, failure):
+    monitors = []
+    original = server._OwnedClient
+    def monitor():
+        result = original()
+        monitors.append(result)
+        return result
+    monkeypatch.setattr(server, "_OwnedClient", monitor)
+    harness.processes = [Process(output=b"invalid" if failure == "ready" else READY)]
+    def terminal(*args, **kwargs):
+        raise OSError("native spawn failed")
+    with pytest.raises(OSError):
+        launch(harness, terminal=terminal)
+    assert len(monitors) == 1
+    monitors[0].thread.join(timeout=1)
+    assert not monitors[0].thread.is_alive()
+    assert harness.processes[0].eof and harness.jobs[0].closed
+
+
+def test_transient_terminal_poll_error_does_not_stop_a_live_server(harness):
+    failed = threading.Event()
+    harness.processes = [Process()]
+    def poll():
+        if not failed.is_set():
+            failed.set()
+            raise OSError("temporary native poll failure")
+        return harness.client_code
+    def terminal(*args, **kwargs):
+        return ProcessHandle(456, "created-exactly", SimpleNamespace(poll=poll), True)
+    handle = launch(harness, terminal=terminal)
+    assert failed.wait(1)
+    assert handle.opaque.poll() is None
+    assert not harness.processes[0].eof and harness.processes[0].poll() is None
+    harness.client_code = 0
+    assert done(handle) == 0
+    assert harness.jobs[0].closed
 
 
 def test_startup_timeout_cleans_only_owned_server(harness, monkeypatch):

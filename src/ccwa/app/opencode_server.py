@@ -258,33 +258,42 @@ class _Server:
 
 
 class _OwnedClient:
-    def __init__(self, terminal, server):
-        self.terminal, self.server = terminal, server
+    def __init__(self):
+        self.terminal = self.server = None
         self.terminal_exit_code = None
         self.server_exit_code = None
         self.forced_cleanup = False
         self.cleanup_failed = False
         self.done = threading.Event()
+        self.attached = threading.Event()
         self.thread = threading.Thread(target=self._watch, daemon=True)
         self.thread.start()
 
     def _watch(self):
-        try:
-            while (code := self.terminal.opaque.poll()) is None:
-                time.sleep(.05)
-            self.terminal_exit_code = code
-            if not _stop(self.server):
-                self.cleanup_failed = True
-                return  # Still owned: do not advertise exited while a process remains.
-            self.server_exit_code = self.server.process.returncode
-            self.forced_cleanup = self.server.forced
-            self.cleanup_failed = self.forced_cleanup or self.server_exit_code != 0
-            self.done.set()
-        except BaseException:
+        self.attached.wait()
+        if self.terminal is None:
+            return  # Startup failed before handing a terminal to this monitor.
+        while True:
+            try:
+                code = self.terminal.opaque.poll()
+                if code is None:
+                    time.sleep(.05)
+                    continue
+                self.terminal_exit_code = code
+                if _stop(self.server):
+                    self.server_exit_code = self.server.process.returncode
+                    self.forced_cleanup = self.server.forced
+                    self.cleanup_failed = self.forced_cleanup or self.server_exit_code != 0
+                    self.done.set()
+                    return
+            except Exception:
+                # Keep the retained identities when a native poll fails transiently.
+                # An uncertain terminal must not cause its server to be stopped.
+                pass
             self.cleanup_failed = True
-            _stop(self.server)
-            self.server_exit_code = self.server.process.poll()
-            self.forced_cleanup = self.server.forced
+            # A drainer or Job exit notification may lag process exit. Keep owning
+            # and checking it off the request thread; poll() must never block here.
+            time.sleep(.1)
 
     def poll(self):
         if not self.done.is_set():
@@ -328,41 +337,51 @@ def start(command, argv, *, cwd, env, spawn_terminal):
     if extra.count("--standalone") != 1 or "--server" in extra:
         raise OSError("OpenCode launch arguments invalid")
     environment = dict(env) | {"OPENCODE_PASSWORD": secrets.token_urlsafe(32)}
-    server = None
-    for attempt in range(MAX_ATTEMPTS):
-        server = _Server(command, cwd, environment)
-        try:
-            url, reason = server.endpoint()
-        except BaseException:
-            if _stop(server):
-                raise OSError("OpenCode readiness monitor failed") from None
-            raise AppError("outcome_unknown", details={"reason": "opencode_server_cleanup_incomplete"}) from None
-        if url is not None:
-            break
-        retry = reason == "opencode_server_exited_before_ready" and server.retryable_lock()
-        if not _stop(server):
-            raise AppError("outcome_unknown", details={"reason": "opencode_server_cleanup_incomplete"})
-        if not retry or attempt == MAX_ATTEMPTS - 1:
-            raise OSError(reason) from None  # No native terminal was dispatched, job proven empty.
-        time.sleep(.1 * (attempt + 1))
-    if server.process.poll() is not None:
-        if not _stop(server):
-            raise AppError("outcome_unknown", details={"reason": "opencode_server_cleanup_incomplete"})
-        raise OSError("opencode_server_exited_after_ready")
-    arguments = [item for item in extra if item != "--standalone"]
-    # Subcommands such as run have their own server flag. Put it after the
-    # subcommand, but before any literal argument separator.
-    position = arguments.index("--") if "--" in arguments else len(arguments)
-    actual = [*command, *arguments[:position], "--server", url, *arguments[position:]]
+    # Establish the monitor before creating any native resource: thread startup
+    # failure cannot strand a server or lose an already dispatched terminal.
     try:
-        terminal = spawn_terminal(actual, cwd=cwd, env=environment, shell=False)
-    except BaseException as error:
-        cleaned = _stop(server)
-        if cleaned and isinstance(error, OSError):
-            raise OSError("OpenCode terminal could not be started") from None
-        raise AppError("outcome_unknown", details={"reason": "opencode_terminal_start_uncertain"}) from None
-    if not isinstance(terminal, ProcessHandle) or not terminal.reliable_identity:
-        _stop(server)
-        raise AppError("outcome_unknown", details={"reason": "opencode_terminal_identity_unavailable"})
-    return ProcessHandle(terminal.pid, terminal.process_started_at, _OwnedClient(terminal, server),
-                         reliable_identity=terminal.reliable_identity)
+        owned = _OwnedClient()
+    except Exception:
+        raise OSError("OpenCode monitor could not be started") from None
+    try:
+        server = None
+        for attempt in range(MAX_ATTEMPTS):
+            server = _Server(command, cwd, environment)
+            try:
+                url, reason = server.endpoint()
+            except BaseException:
+                if _stop(server):
+                    raise OSError("OpenCode readiness monitor failed") from None
+                raise AppError("outcome_unknown", details={"reason": "opencode_server_cleanup_incomplete"}) from None
+            if url is not None:
+                break
+            retry = reason == "opencode_server_exited_before_ready" and server.retryable_lock()
+            if not _stop(server):
+                raise AppError("outcome_unknown", details={"reason": "opencode_server_cleanup_incomplete"})
+            if not retry or attempt == MAX_ATTEMPTS - 1:
+                raise OSError(reason) from None  # No native terminal was dispatched, job proven empty.
+            time.sleep(.1 * (attempt + 1))
+        if server.process.poll() is not None:
+            if not _stop(server):
+                raise AppError("outcome_unknown", details={"reason": "opencode_server_cleanup_incomplete"})
+            raise OSError("opencode_server_exited_after_ready")
+        arguments = [item for item in extra if item != "--standalone"]
+        # Subcommands such as run have their own server flag. Put it after the
+        # subcommand, but before any literal argument separator.
+        position = arguments.index("--") if "--" in arguments else len(arguments)
+        actual = [*command, *arguments[:position], "--server", url, *arguments[position:]]
+        try:
+            terminal = spawn_terminal(actual, cwd=cwd, env=environment, shell=False)
+        except BaseException as error:
+            cleaned = _stop(server)
+            if cleaned and isinstance(error, OSError):
+                raise OSError("OpenCode terminal could not be started") from None
+            raise AppError("outcome_unknown", details={"reason": "opencode_terminal_start_uncertain"}) from None
+        if not isinstance(terminal, ProcessHandle) or not terminal.reliable_identity:
+            _stop(server)
+            raise AppError("outcome_unknown", details={"reason": "opencode_terminal_identity_unavailable"})
+        owned.terminal, owned.server = terminal, server
+        return ProcessHandle(terminal.pid, terminal.process_started_at, owned,
+                             reliable_identity=terminal.reliable_identity)
+    finally:
+        owned.attached.set()  # Success hands off ownership; failure releases the idle monitor.
