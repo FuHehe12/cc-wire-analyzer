@@ -12,6 +12,7 @@ from ccwa.core.ids import decode_step_id, parse_uuid
 from ccwa.core.scope import PageRequest, parse_scope_page
 from ccwa.analysis.search import terms
 from ccwa.analysis.stats import Statistics
+from ccwa.analysis.alignment import ALGORITHM
 from ccwa.query.cursors import canonical
 from ccwa.query.filtering import coverage
 from ccwa.query.reads import restored_scope
@@ -24,6 +25,22 @@ BYTE_BUDGETS = {name: 32768 if name == "compare.get" else 65536 if name == "tool
 EXTRAS = {"search.list": ("q", "zone", "match"), "stats.get": ("group_by",), "errors.list": (),
           "unknowns.list": ("category",), "compare.get": ("a", "b", "part", "normalize"),
           "tools.result": ("occurrence_id", "offset_chars", "length_chars"), "instructions.list": ()}
+
+
+def run_identity(operation, options, path, snapshot_id):
+    identity = {"operation": operation, "options": options, "path": path, "snapshot_id": snapshot_id}
+    if operation == "compare.get":
+        identity["comparison_algorithm"] = ALGORITHM
+    return identity
+
+
+def check_run_version(run):
+    # Completed results bypass comparison(), so admission and continuation must
+    # enforce the version too. Never replace rows behind an old frozen cursor.
+    # issue 261104_开发完成后独立检查
+    identity = run["options"]
+    if identity["operation"] == "compare.get" and identity.get("comparison_algorithm") != ALGORITHM:
+        raise AppError("cursor_expired", details={"reason": "comparison_algorithm_changed"})
 
 
 class DeferAnalysis(Exception):
@@ -57,7 +74,7 @@ class AnalysisService:
     def valid(self, record):
         try:
             self.derived.get_snapshot(record["input_snapshot"]["snapshot_id"])
-            self.cache.get(record["args_safe"]["run_id"])
+            check_run_version(self.cache.get(record["args_safe"]["run_id"]))
             return True
         except AppError:
             return False
@@ -156,9 +173,9 @@ class AnalysisService:
 
     def read(self, operation, arguments):
         context, scope, page, options, path, position = self.context(operation, arguments)
+        identity = run_identity(operation, options, path, context["snapshot_id"])
         if not position.get("run_id"):
             state = {"before": None, "coverage": coverage([]), "summary": {}}
-            identity = {"operation": operation, "options": options, "path": path, "snapshot_id": context["snapshot_id"]}
             run_id = self.cache.completed(identity) or self.cache.create(identity, state, context["expires_at"])
             args = {"run_id": run_id, "snapshot_id": context["snapshot_id"]}
             job = None
@@ -177,7 +194,8 @@ class AnalysisService:
         else:
             job = self.jobs.get(position["job"]) if position.get("job") else None
         run = self.cache.get(position["run_id"])
-        if run["options"] != {"operation": operation, "options": options, "path": path, "snapshot_id": context["snapshot_id"]}:
+        check_run_version(run)
+        if run["options"] != identity:
             raise AppError("cursor_mismatch")
         if job and job["state"] in {"failed", "cancelled", "interrupted"}:
             raise AppError((job["error"] or {}).get("code", "busy"), details={"job_id": job["job_id"], "state": job["state"]})
@@ -209,6 +227,7 @@ class AnalysisService:
         from ccwa.query.analysis_scan import scan
         from ccwa.query.analysis_compare import comparison
         run = self.cache.get(args["run_id"])
+        check_run_version(run)
         context = self.derived.get_snapshot(args["snapshot_id"])
         if run["options"]["operation"] == "compare.get":
             comparison(self, job, run, context)

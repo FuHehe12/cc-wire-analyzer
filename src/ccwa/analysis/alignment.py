@@ -3,7 +3,7 @@
 from difflib import SequenceMatcher
 from itertools import accumulate
 
-ALGORITHM = "section_line_aligned_v3"
+ALGORITHM = "section_line_aligned_v4"
 WINDOW = 65536
 RESYNC_BYTES = 2097152
 RESYNC_LINES = 32768
@@ -100,7 +100,9 @@ def inline_aligned(a, b, a0, a1, b0, b1, depth=0):
         yield from fragments(a, b, a0, a1, b0, b1)
         return
     anchor = a0 + (a1-a0)//2
-    needle = a.peek(anchor, ANCHOR)
+    # A recursive region may end before the underlying text. Borrowing its
+    # suffix makes the next region start beyond a1 (261104 independent review).
+    needle = a.peek(anchor, min(ANCHOR, a1-anchor))
     position, found = b0, None
     while position < b1 and len(needle) == ANCHOR:
         size = min(SCAN+ANCHOR, b1-position)
