@@ -31,9 +31,14 @@ def terminal_script(argv, cwd, env, directory):
     return path
 
 
-def spawn(argv, *, cwd, env, shell=False, terminal_dir=None):
+def spawn(argv, *, cwd, env, shell=False, terminal_dir=None, opencode_server_command=None):
     if shell:
         raise ValueError("Shell execution is not supported")
+    if opencode_server_command is not None:
+        if sys.platform != "win32":
+            raise ValueError("OpenCode private-server compatibility is Windows only")
+        from ccwa.app.opencode_server import start
+        return start(opencode_server_command, argv, cwd=cwd, env=env, spawn_terminal=spawn)
     if sys.platform == "darwin":
         if terminal_dir is None:
             raise ValueError("A private terminal directory is required")

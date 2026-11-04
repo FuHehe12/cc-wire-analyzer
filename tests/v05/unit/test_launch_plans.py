@@ -124,6 +124,22 @@ def test_opencode_standalone_preserves_provider_model_tools_and_forces_responses
     assert original["provider"]["same-provider"]["models"]["same-model"]["options"]["transport"] == "websocket"
 
 
+@pytest.mark.parametrize("version,platform,enabled", [
+    ("2.1.4", "win32", True), ("2.0.15", "win32", False),
+    ("2.1.5", "win32", False), ("2.1.4", "darwin", False),
+])
+def test_private_server_startup_compatibility_is_exactly_version_and_platform_scoped(factory, version, platform, enabled):
+    make, selected, seen, _, _ = factory
+    planner, spec = make("opencode")
+    selected["value"] = replace(selected["value"], version=version, platform=platform)
+    preview = run(planner.prepare(spec | {"allow_unverified": True, "argv": ["--continue", "--session", "kept-session"]}))
+    run(planner.start(preview["plan_id"], "owner"))
+    argv, options = seen["spawn"][0]
+    assert argv[1:] == ["--standalone", "--continue", "--session", "kept-session"]
+    assert options.get("opencode_server_command") == (selected["value"].command if enabled else None)
+    assert options["env"]["HOME"] == selected["value"].environment["HOME"]
+
+
 def test_dsh_full_row_patch_and_private_settings_do_not_lose_tools_or_user_fields(tmp_path):
     value = configs("dsh")
     targets = dsh.inspect(value, {})

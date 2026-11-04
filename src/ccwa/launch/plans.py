@@ -266,6 +266,8 @@ class LaunchPlanner:
                 await call(self.artifact_event, plan, "dispatching")
             spawn_attempted = True
             options = {"terminal_dir": plan.directory} if plan.inspected.platform == "darwin" else {}
+            if (plan.inspected.client, plan.inspected.version, plan.inspected.platform) == ("opencode", "2.1.4", "win32"):
+                options["opencode_server_command"] = plan.inspected.command
             handle = await call(self.spawn, list(plan.argv), cwd=plan.inspected.cwd, env=environment, shell=False, **options)
             if not isinstance(handle, ProcessHandle) or type(handle.pid) is not int or handle.pid <= 0 or not handle.process_started_at:
                 raise AppError("outcome_unknown")
