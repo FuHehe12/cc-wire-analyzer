@@ -23,6 +23,16 @@ def retry_scope(step, member):
             member.actor_id or member.session_id or "unreported")
 
 
+def turn_identity(member, known=(None, None)):
+    """Retain known session and actor independently across incomplete headers."""
+    return tuple(old or new for old, new in zip(known, (member.session_id, member.actor_id)))
+
+
+def accepts_turn_identity(known, member):
+    return all(not old or not new or old == new
+               for old, new in zip(known, (member.session_id, member.actor_id)))
+
+
 def turn_inputs(step, context, reader):
     if context.reason in {None, "initial_input"}:
         parts = user_parts(step.parsed, context.new_input_part_ids)
@@ -45,12 +55,22 @@ def turn_coverage(context, boundary):
 
 def build_turns(steps, memberships, contexts, signals, reader, classifications, pairing=None):
     turns, step_turn, retries = [], {}, []
-    request_index = {}
+    request_index, owners = {}, {}
     by_id = {s.step_id: s for s in steps}
     results = defaultdict(list)
     calls = {call.tool_call_id: call for call in pairing.calls} if pairing else {}
     for result in pairing.results if pairing else ():
         results[result.step_id].append(result)
+
+    def append(index, step):
+        member = memberships[step.step_id]
+        if not accepts_turn_identity(owners[index], member):
+            return False
+        turns[index] = replace(turns[index], step_ids=turns[index].step_ids + (step.step_id,))
+        step_turn[step.step_id] = index
+        owners[index] = turn_identity(member, owners[index])
+        return True
+
     for step in sorted(steps, key=lambda s: s.order()):
         sid, member, context = step.step_id, memberships[step.step_id], contexts[step.step_id]
         if classifications[sid].kind in {"count_tokens", "security", "title", "compact", "hook_eval", "notify_eval", "quota_probe"}:
@@ -60,7 +80,8 @@ def build_turns(steps, memberships, contexts, signals, reader, classifications, 
         key = request_key(step, reader)
         digest = fingerprint(key)
         previous = request_index.get(scoped + (digest,), [])
-        matching = [p for p in previous if (p.status not in {"ok"} or p.ended is None) and request_key(p, reader) == key]
+        matching = [p for p in previous if (p.status not in {"ok"} or p.ended is None) and request_key(p, reader) == key
+                    and accepts_turn_identity(owners.get(step_turn.get(p.step_id), turn_identity(memberships[p.step_id])), member)]
         # A repeated failure on the same known branch is one retry chain. Several
         # independent turn candidates remain ambiguous rather than nearest-wins.
         groups = {step_turn[p.step_id] for p in matching if p.step_id in step_turn}
@@ -69,8 +90,7 @@ def build_turns(steps, memberships, contexts, signals, reader, classifications, 
         if len(matching) == 1 and matching[0].step_id in step_turn:
             prior_id = matching[0].step_id
             ti = step_turn[prior_id]
-            turns[ti] = replace(turns[ti], step_ids=turns[ti].step_ids + (sid,))
-            step_turn[sid] = ti
+            append(ti, step)
             retries.append(RetryGroup((prior_id, sid), "inferred", "same_request_after_unfinished_or_failed",
                                      (Evidence("exact_retry", compared_refs=(ObjectRef("step", prior_id), ObjectRef("step", sid))),)))
             request_index.setdefault(scoped + (digest,), []).append(step)
@@ -78,25 +98,24 @@ def build_turns(steps, memberships, contexts, signals, reader, classifications, 
         request_index.setdefault(scoped + (digest,), []).append(step)
         reported = {s.value for s in signals[sid] if s.type in {"turn", "input"} and s.confidence == "reported"}
         if len(reported) == 1:
-            turn_id = identity("turn", *scoped, next(iter(reported)))
+            turn_id = identity("turn", *scoped, member.session_id, next(iter(reported)))
             existing = next((i for i, t in enumerate(turns) if t.turn_id == turn_id), None)
             if existing is not None:
-                turns[existing] = replace(turns[existing], step_ids=turns[existing].step_ids + (sid,))
-                step_turn[sid] = existing
+                append(existing, step)
                 continue
             boundary = "reported"
         else:
             if not inputs:
                 if context.reason is None and len(context.predecessors) == 1 and context.predecessors[0] in step_turn:
                     ti = step_turn[context.predecessors[0]]
-                    turns[ti] = replace(turns[ti], step_ids=turns[ti].step_ids + (sid,))
-                    step_turn[sid] = ti
+                    # Exact context can be copied by another executor/session.
+                    # No new input means an unassigned, still queryable step,
+                    # not a fabricated turn (261104 independent review).
+                    append(ti, step)
                 else:
                     ti = continuation_turn(step, context, reader, results[sid], calls.get, by_id.get, step_turn.get)
-                    if ti is not None:
-                        turns[ti] = replace(turns[ti], step_ids=turns[ti].step_ids + (sid,),
-                                            coverage=continuation_coverage(turns[ti]))
-                        step_turn[sid] = ti
+                    if ti is not None and append(ti, step):
+                        turns[ti] = replace(turns[ti], coverage=continuation_coverage(turns[ti]))
                 continue
             turn_id = identity("turn", step.source_id, sid, [p.part_id for p in inputs])
             boundary = "inferred" if context.reason in {None, "initial_input"} else "unresolved"
@@ -105,4 +124,5 @@ def build_turns(steps, memberships, contexts, signals, reader, classifications, 
         turns.append(Turn(turn_id, branch, tuple(ObjectRef("part", p.part_id) for p in inputs), who, basis,
                           boundary, (sid,), coverage=turn_coverage(context, boundary)))
         step_turn[sid] = len(turns) - 1
+        owners[step_turn[sid]] = turn_identity(member)
     return tuple(turns), tuple(retries)

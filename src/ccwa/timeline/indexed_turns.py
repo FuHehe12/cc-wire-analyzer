@@ -5,7 +5,8 @@ from dataclasses import replace
 from ccwa.timeline.content import fingerprint, user_parts
 from ccwa.timeline.kinds import origin
 from ccwa.timeline.continuation import continuation_turn, continuation_coverage
-from ccwa.timeline.turns import request_key, retry_scope, turn_inputs, turn_coverage
+from ccwa.timeline.turns import (request_key, retry_scope, turn_inputs, turn_coverage,
+                                 turn_identity, accepts_turn_identity)
 from ccwa.timeline.types import Turn, RetryGroup, Evidence, ObjectRef, identity
 
 
@@ -26,8 +27,11 @@ def build(work, reader):
             prior = work.step(prior_id)
             if request_key(prior, reader) != key:
                 continue
-            count += 1
             turn = work.get("step_turn", prior_id)
+            known = work.get("turn_identity", turn, turn_identity(work.get("members", prior_id)))
+            if not accepts_turn_identity(known, member):
+                continue
+            count += 1
             if count == 1:
                 common = turn
             if turn is None or turn != common:
@@ -45,7 +49,7 @@ def build(work, reader):
             continue
         reported = {s.value for s in work.get("signals", sid) if s.type in {"turn", "input"} and s.confidence == "reported"}
         if len(reported) == 1:
-            tid = identity("turn", *scoped, next(iter(reported)))
+            tid = identity("turn", *scoped, member.session_id, next(iter(reported)))
             if work.has("turns", tid):
                 append(work, tid, step)
                 continue
@@ -59,10 +63,9 @@ def build(work, reader):
                 else:
                     prior_turn = continuation_turn(step, context, reader, work.linked("results", sid),
                         lambda cid: work.get("calls", cid), work.step, lambda previous: work.get("step_turn", previous))
-                    if prior_turn:
+                    if prior_turn and append(work, prior_turn, step):
                         turn = work.get("turns", prior_turn)
                         work.put("turns", prior_turn, replace(turn, coverage=continuation_coverage(turn)))
-                        append(work, prior_turn, step)
                 continue
             tid = identity("turn", step.source_id, sid, [p.part_id for p in inputs])
             boundary = "inferred" if context.reason in {None, "initial_input"} else "unresolved"
@@ -76,6 +79,13 @@ def build(work, reader):
 
 def append(work, tid, step):
     sid = step.step_id
+    member = work.get("members", sid)
+    known = work.get("turn_identity", tid, (None, None))
+    # Keep the whole turn's reported constraints: a missing intermediate header
+    # must not bridge two explicitly different executors or sessions.
+    if not accepts_turn_identity(known, member):
+        return False
+    work.put("turn_identity", tid, turn_identity(member, known))
     stats = work.get("turn_stats", tid, {"step_count": 0, "errors": 0, "uncertain": 0})
     work.put("step_turn", sid, tid)
     work.put("turn_ordinal", sid, stats["step_count"])
@@ -83,6 +93,7 @@ def append(work, tid, step):
     stats["errors"] += step.status not in {"ok", "pending", "unknown"}
     stats["uncertain"] += work.get("members", sid).confidence != "reported"
     work.put("turn_stats", tid, stats)
+    return True
 
 
 def ancestor(work, parent, child):
