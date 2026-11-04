@@ -23,7 +23,8 @@ from ccwa.timeline.types import RULE_VERSION
 
 
 VERSIONS = {"schema": 1, "parser": PARSER_VERSION, "dialect": DIALECT_VERSION,
-            "known_set": KNOWN_SET_VERSION, "search": SEARCH_VERSION}
+            "known_set": KNOWN_SET_VERSION, "search": SEARCH_VERSION,
+            "replay": "catalog-visible-1"}
 
 
 class ContentSink:
@@ -178,6 +179,13 @@ class ReplayWorkers:
 
     def _replay_day(self, watermark, force, created, facts):
         day = DayRef(watermark["source_id"], watermark["day"])
+        context = {"catalog_revision": self.raw.catalog.revision, "resolved_days": [day.to_dict()],
+                   "commit_seq": [watermark]}
+        # 261104_末条录制派生发布漏调度: raw commit precedes catalog
+        # confirmation. Retry this ordinary writer gap without publishing or
+        # marking its watermark complete; no parser failure has occurred.
+        if not facts.replay_catalog_ready(context):
+            return False
         root = self.derived.get_generation(day)
         info = self.derived.generation_info(day, root) if root else None
         reusable = info and ("timeline" not in info["capabilities"] or self.derived.cache.timeline_ready({str(day.source_id)}))
@@ -190,8 +198,6 @@ class ReplayWorkers:
         vector = {(v["source_id"], v["day"]): v for v in root["raw_watermarks"]} if root else {}
         vector[watermark["source_id"], watermark["day"]] = watermark
         vector = sorted(vector.values(), key=lambda v: (v["source_id"], v["day"]))
-        context = {"catalog_revision": self.raw.catalog.revision, "resolved_days": [day.to_dict()],
-                   "commit_seq": [watermark]}
         before = None
         while self.check_work():
             records = facts.list_records_at(context, limit=32, before_ingest_seq=before)

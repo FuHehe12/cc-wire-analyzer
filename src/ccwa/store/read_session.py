@@ -67,6 +67,32 @@ class FactReadSession:
     def exchange_changes(self, day, after, through):
         return self._day(day).exchange_changes(after, through)
 
+    def replay_catalog_ready(self, context):
+        """Do not certify a raw watermark that hides an unconfirmed exchange.
+
+        The writer commits raw facts before confirming their receipt. Ordinary
+        frozen queries may omit that row; a replay claiming the entire watermark
+        cannot, or confirmation alone would never schedule the missing row.
+        """
+        for item in context['commit_seq']:
+            ref = DayRef(item['source_id'], item['day'])
+            candidates = self.catalog.execute("""SELECT exchange_id,state FROM ingest_receipts
+              WHERE source_id=? AND day=? AND (state='pending' OR
+                (state='ready' AND ready_catalog_revision>?))""",
+                (item['source_id'], item['day'], context['catalog_revision']))
+            for row in candidates:
+                try:
+                    self._day(ref).record(row['exchange_id'], item['commit_seq'])
+                except AppError as error:
+                    if error.code == 'not_found' and (row['state'] == 'pending' or
+                            error.details.get('reason') == 'after_watermark'):
+                        # A reservation without facts, or facts newer than this
+                        # vector, does not block complete replay of this vector.
+                        continue
+                    raise
+                return False
+        return True
+
     def _record(self, key, ref, ingest, watermark, arrivals=False):
         return self._day(ref).record(key.exchange_id, watermark, include_arrivals=arrivals) | {
             "step_id": encode_step_id(key), "source_id": str(key.source_id), "day": ref.day.isoformat(), "ingest_seq": ingest}
