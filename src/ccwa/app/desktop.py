@@ -87,6 +87,11 @@ class DesktopBridge:
             from ccwa.app.desktop_update import mark_desktop_ready
             mark_desktop_ready(self._session.config)
 
+    def _closed(self):
+        # pywebview collects callback results in a set; the session's cleanup
+        # result is a dict and must not escape this event adapter.
+        self._session.close()
+
     def _closing(self):
         if self._update_completed or self._close_approved:
             return True
@@ -137,7 +142,7 @@ def run_desktop(config):
     bridge._window = window
     window.events.loaded += bridge._loaded
     window.events.closing += bridge._closing
-    window.events.closed += session.close
+    window.events.closed += bridge._closed
     root = Path(__file__).resolve().parents[2]
     icon = root/"static"/"icons"/("app.ico" if sys.platform == "win32" else "app-mac.png")
     try:

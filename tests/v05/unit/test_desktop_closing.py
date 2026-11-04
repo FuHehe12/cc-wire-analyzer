@@ -112,3 +112,37 @@ def test_completed_update_keeps_immediate_close_path():
     bridge._update_completed = True
     assert bridge._closing() is True
     assert bridge._close_thread is None and not calls
+
+
+def test_registered_closed_event_ignores_cleanup_result_and_repeats_safely(monkeypatch, caplog):
+    import webview
+    from ccwa.app import desktop, desktop_update
+
+    closes = []
+    session = SimpleNamespace(origin="http://127.0.0.1:5999", detached=False)
+    def close():
+        closes.append(session.detached)
+        session.detached = True
+        return {"detached": True}  # Preserve the actual DesktopSession contract.
+    session.close = close
+    session.start = lambda: session
+    window = SimpleNamespace(events=SimpleNamespace(
+        loaded=Event(None), closing=Event(None, True), closed=Event(None)))
+    monkeypatch.setattr(desktop_update, "recover_pending", lambda config: False)
+    monkeypatch.setattr(desktop, "attach_or_start", lambda config: {})
+    monkeypatch.setattr(desktop, "DesktopSession", lambda config, runtime: session)
+    monkeypatch.setattr(webview, "create_window", lambda *args, **kwargs: window)
+    def start(**kwargs):
+        # Run the subscriber registered by run_desktop through the installed
+        # asynchronous closed Event, including its return-value set handling.
+        finished = threading.Event()
+        window.events.closed += finished.set
+        for _ in range(2):
+            finished.clear()
+            window.events.closed.set()
+            assert finished.wait(2)
+    monkeypatch.setattr(webview, "start", start)
+    with caplog.at_level("ERROR", logger="pywebview"):
+        assert desktop.run_desktop(SimpleNamespace()) == 0
+    assert closes == [False, True, True]  # Two events and existing finally cleanup.
+    assert not [record for record in caplog.records if record.name == "pywebview"]
