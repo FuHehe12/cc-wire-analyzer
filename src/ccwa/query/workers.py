@@ -248,7 +248,9 @@ class ReplayWorkers:
                 raise JobInterrupted()
         staged = []
         try:
-            parts = {part["part_no"]: json.loads(part["result_ref_json"]) for part in job.parts()
+            saved_parts = job.parts()
+            part_hashes = {part["part_no"]: part["input_hash"] for part in saved_parts}
+            parts = {part["part_no"]: json.loads(part["result_ref_json"]) for part in saved_parts
                      if part["state"] == "succeeded" and part["result_ref_json"]}
             if 0 in parts:
                 watermarks = parts[0]["watermarks"]
@@ -272,7 +274,11 @@ class ReplayWorkers:
                 if cached:
                     root = cached["root"]
                     try:
-                        self.derived.validate_ref(DayRef(root["source_id"], root["day"]), root["generation_ref"])
+                        day = DayRef(root["source_id"], root["day"])
+                        self.derived.validate_ref(day, root["generation_ref"])
+                        info = self.derived.generation_info(day, root["generation_ref"])
+                        if {k: v for k, v in info["versions"].items() if k != "timeline"} != VERSIONS:
+                            cached = None
                     except AppError as error:
                         if error.code not in {"source_unavailable", "not_found"}:
                             raise
@@ -281,7 +287,11 @@ class ReplayWorkers:
                     root = self.replay_day(item, force=True)
                     if not root:
                         raise AppError("busy")
-                    job.save_part(index+1, hashlib.sha256(canonical(item | {"versions": VERSIONS})).hexdigest(), {"root": root})
+                    # The task's frozen input identity is immutable across an
+                    # upgrade. Replace only its derived result; every restored
+                    # root is checked against the current versions above.
+                    input_hash = part_hashes.get(index+1) or hashlib.sha256(canonical(item | {"versions": VERSIONS})).hexdigest()
+                    job.save_part(index+1, input_hash, {"root": root})
                 staged.append(root)
             last = [0.0]
             self.local.checkpoint = None
