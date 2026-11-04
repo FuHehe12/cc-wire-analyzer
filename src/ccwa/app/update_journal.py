@@ -31,8 +31,12 @@ def install_status(home):
             return {"install_phase": None, "install_error": None, "recovery_required": False}
         if value.get("phase") not in PHASES:
             raise ValueError("Invalid install phase")
-        return {"install_phase": value["phase"], "install_error": value.get("error"),
-            "recovery_required": value["phase"] not in TERMINAL}
+        # Successful installation and unfinished cleanup are separate facts.
+        # Keep the terminal phase, but expose the existing archive action when
+        # the cleanup plan can no longer be verified (261104 independent review).
+        cleanup_error = value.get("cleanup_error") if value["phase"] in TERMINAL and not value.get("archive") else None
+        return {"install_phase": value["phase"], "install_error": cleanup_error or value.get("error"),
+            "recovery_required": value["phase"] not in TERMINAL or bool(cleanup_error)}
     except (OSError, ValueError):
         return {"install_phase": "recovery_required", "install_error": "install_journal_invalid", "recovery_required": True}
 
@@ -47,7 +51,9 @@ def acknowledge_recovery(home, expected_error, sid):
         if not worker.acquire():
             raise AppError("busy", details={"reason": "update_worker_active"})
         state = install_status(home)
-        if state["install_phase"] != "recovery_required" or state["install_error"] != expected_error:
+        archivable = state["install_phase"] == "recovery_required" or (
+            state["install_phase"] in TERMINAL and state["recovery_required"])
+        if not archivable or state["install_error"] != expected_error:
             raise AppError("revision_conflict", details={"reason": "install_journal_changed"})
         archive = root/("recovery-"+str(uuid4()))
         archive.mkdir()

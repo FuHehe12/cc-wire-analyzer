@@ -3,8 +3,10 @@ import {errorSnapshot} from './errors.mjs';
 import {freezeJson} from '../core/json.mjs';
 import {createReadChannel} from './query.mjs';
 const active=job=>['queued','running','cancelling'].includes(job?.state);
+export const cleanupRecovery=data=>Boolean(data?.recovery_required&&['completed','rolled_back','aborted'].includes(data.install_phase));
+export const canReviewRecovery=data=>Boolean(data?.recovery_required&&(data.install_phase==='recovery_required'||cleanupRecovery(data)));
 export function updateApplyGate(data,{native=false,runtime=null,dirty=false}={}){
-  if(data?.recovery_required)return 'update_recovery_required';
+  if(data?.recovery_required)return cleanupRecovery(data)?'update_cleanup_required':'update_recovery_required';
   if(!native)return 'update_native_required';
   if(data?.apply_reason==='source_run')return 'update_source_run';
   if(!data?.sha256_verified||!data?.download_id)return 'update_not_verified';
@@ -33,7 +35,7 @@ export function createUpdatesController({api,contracts,write,watchJob,getRuntime
     async cancel(){const job=state.job;if(!active(job)||!job.cancellable||!contracts.has('ui.jobs.cancel')||state.busy)return;publish({busy:true});try{const page=await write('ui.jobs.cancel',{}, {id:job.job_id});if(page)watch(page.data);}catch(error){fail(error);}finally{publish({busy:false});}},
     async review(){if(state.busy||active(state.job))return;publish({busy:true,review:null,error:null});try{if(!await load())return;const runtime=await readRuntime(),reason=gate();if(reason)throw Object.assign(Error(reason),{code:reason});publish({review:{download_id:state.data.download_id,version:state.data.latest_version,expected_runtime_revision:runtime.runtime_revision}});}catch(error){fail(error);}finally{publish({busy:false});}},
     dismiss(){if(!state.busy)publish({review:null,recoveryReview:null});},
-    reviewRecovery(){if(!state.busy&&state.data?.install_phase==='recovery_required')publish({recoveryReview:{error:state.data.install_error}});},
+    reviewRecovery(){if(!state.busy&&canReviewRecovery(state.data))publish({recoveryReview:{error:state.data.install_error}});},
     async acknowledge(){if(!state.recoveryReview||state.busy)return;publish({busy:true});try{await write('ui.update.acknowledge',{expected_install_error:state.recoveryReview.error});publish({recoveryReview:null});await load();}catch(error){fail(error);}finally{publish({busy:false});}},
     async apply(){const review=state.review;if(!review||state.busy)return;const reason=gate();if(reason||review.download_id!==state.data.download_id||review.expected_runtime_revision!==getRuntime()?.runtime_revision){fail(Object.assign(Error(reason||'Runtime or package changed; review again'),{code:reason||'revision_conflict'}));return;}publish({busy:true,error:null});try{const result=await native().install_update({download_id:review.download_id,expected_runtime_revision:review.expected_runtime_revision});if(result?.ok!==true)throw Object.assign(Error(result?.code||'native_update_failed'),{code:result?.code||'capability_unavailable',details:result?.details});publish({applying:true,review:null});}catch(error){fail(error);}finally{publish({busy:false});}},
     async releases(){const bridge=native();if(typeof bridge?.open_releases!=='function')return;const result=await bridge.open_releases();if(result?.opened!==true)fail(Object.assign(Error('Release page could not be opened'),{code:'capability_unavailable'}));},

@@ -1,7 +1,33 @@
 """Read-only update status and idle replacement gate never contact real releases."""
+import json
 from uuid import uuid4
 
+import pytest
+
 from test_capture_http import command, line, runtime
+
+
+@pytest.mark.parametrize('phase', ['completed', 'rolled_back', 'aborted'])
+def test_terminal_cleanup_recovery_is_private_idempotent_and_keeps_evidence(server, isolated_env, phase):
+    root = isolated_env.home / 'updates'
+    before = json.dumps({'ticket': str(uuid4()), 'phase': phase, 'error': None,
+                         'cleanup_error': 'update_plan_missing'}).encode()
+    (root / 'install-state.json').write_bytes(before)
+    body = {'expected_install_error': 'update_plan_missing'}
+    assert command(server, '/api/ui/update/acknowledge', body).status_code == 403
+    token = server.exchange()['ui_token']
+    status = server.request('GET', '/api/ui/update', headers={'X-CCWA-UI-Token': token}).json()['data']
+    assert status['install_phase'] == phase and status['recovery_required'] and not status['can_apply']
+    stale = command(server, '/api/ui/update/acknowledge', {'expected_install_error': 'outdated'}, token)
+    assert stale.status_code == 409 and stale.json()['error']['code'] == 'revision_conflict'
+    key = str(uuid4())
+    first = command(server, '/api/ui/update/acknowledge', body, token, key)
+    assert first.status_code == 200, first.text
+    assert not first.json()['data']['recovery_required']
+    repeated = command(server, '/api/ui/update/acknowledge', body, token, key)
+    assert repeated.json()['data'] == first.json()['data']
+    archives = list(root.glob('recovery-*/install-state.json'))
+    assert len(archives) == 1 and archives[0].read_bytes() == before
 
 
 def test_acknowledge_failed_recovery_is_private_and_preserves_evidence(server, isolated_env):

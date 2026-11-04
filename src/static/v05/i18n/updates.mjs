@@ -1,5 +1,8 @@
 // feature_ids: APP-01, APP-02
 export const updateRows={
+  update_cleanup_required:['上次安装已结束，但遗留文件未能安全清理，后续更新已暂停。','The previous installation ended, but its remaining files could not be safely cleaned up. Further updates are paused.','前回のインストールは終了しましたが、残存ファイルを安全に削除できず、次の更新を停止しています。'],
+  update_cleanup_review:['处理遗留更新记录','Review remaining update records','残存する更新記録を確認'],
+  update_cleanup_notice:['确认后保存当前安装记录并解除更新阻塞。程序文件和备份保持不变，之前的安装结果也会保留。','Confirmation preserves the installation record and unblocks updates. Application files, backups and the previous installation outcome remain unchanged.','確認するとインストール記録を保管し、更新を再開できます。アプリ本体・バックアップ・以前のインストール結果は変更しません。'],
   fault_install_journal_invalid:['安装记录无法读取，请保留更新目录并手动恢复。','The installation record is unreadable. Preserve the update directory and recover manually.','インストール記録を読み取れません。更新フォルダーを保持し、手動で復旧してください。'],
   fault_install_plan_changed:['安装计划缺失或已变动，自动恢复已停止。','The installation plan is missing or changed; automatic recovery stopped.','インストール計画がないか変更されたため、自動復旧を停止しました。'],
   fault_install_target_changed:['程序安装位置发生变化，无法安全替换，请手动核对。','The installation location changed. Review it before replacing files.','インストール先が変更されました。置き換え前に確認してください。'],

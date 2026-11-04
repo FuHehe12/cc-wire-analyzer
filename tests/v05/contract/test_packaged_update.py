@@ -1,6 +1,7 @@
 """Opt-in Windows EXE recovery chain, including a real loaded native window.
 
-CCWA_TEST_OLD_EXE/NEW_EXE are local acceptance builds 0.0.1/0.0.2.
+CCWA_TEST_OLD_EXE/NEW_EXE are local acceptance builds. Optional
+CCWA_TEST_OLD_VERSION/NEW_VERSION identify semantic versions (default 0.0.1/0.0.2).
 The checked download is staged locally; this does not test GitHub delivery,
 normal-window install clicks, or macOS. The apply bridge substitutes only frozen
 identity/executable; all process/readiness boundaries use actual packaged programs.
@@ -26,7 +27,7 @@ from ccwa.app.update_journal import InstallJournal
 from ccwa.app.updates import file_digest
 
 
-@pytest.mark.parametrize("entry", ["prepared", "apply"])
+@pytest.mark.parametrize("entry", ["prepared", "apply", "completed_cleanup_missing", "completed_cleanup_invalid"])
 @pytest.mark.manual
 @pytest.mark.skipif(os.name != "nt", reason="Windows packaged process acceptance")
 def test_packaged_update_runs_supervisor_worker_and_window(isolated_env, entry):
@@ -34,6 +35,8 @@ def test_packaged_update_runs_supervisor_worker_and_window(isolated_env, entry):
     if not all(values):
         pytest.skip("Supply two explicitly built Windows acceptance executables")
     old, new = (Path(value).resolve(strict=True) for value in values)
+    old_version = os.environ.get('CCWA_TEST_OLD_VERSION', '0.0.1')
+    new_version = os.environ.get('CCWA_TEST_NEW_VERSION', '0.0.2')
     fixture = isolated_env
     target = fixture.root/"application.exe"
     shutil.copy2(old, target)
@@ -43,8 +46,13 @@ def test_packaged_update_runs_supervisor_worker_and_window(isolated_env, entry):
     staged = root/(identity+".verified")
     shutil.copy2(new, staged)
     expected = file_digest(new)
-    write_json(root/"verified.json", {"download_id":identity, "version":"0.0.2", "platform":"win32",
+    write_json(root/"verified.json", {"download_id":identity, "version":new_version, "platform":"win32",
         "sha256":expected, "asset":{"name":"isolated-acceptance.exe", "size":new.stat().st_size}}, current_user_sid())
+    if entry.startswith('completed_cleanup_'):
+        write_json(root/'install-state.json', {'format': 1, 'ticket': str(uuid4()),
+            'phase': 'completed', 'error': None, 'history': []}, current_user_sid())
+        if entry.endswith('invalid'):
+            (root/'install.json').write_bytes(b'{invalid completed plan')
     config = load_config(fixture.env, user_home=fixture.root/"user", temp_home=fixture.root.parent)
     processes, session, journal = [], None, None
     with (fixture.root/"native.stdout").open("wb") as out, (fixture.root/"native.stderr").open("wb") as err:
@@ -61,10 +69,30 @@ def test_packaged_update_runs_supervisor_worker_and_window(isolated_env, entry):
                         break
                     assert process.poll() is None, (fixture.root/"native.stderr").read_text(errors="replace")
                     time.sleep(.1)
-                assert runtime and runtime["version"] == "0.0.1"
-                if entry == "prepared":
+                assert runtime and runtime["version"] == old_version
+                if entry != "apply":
                     session = DesktopSession(config, runtime).start()
                     token = session.bootstrap(session.origin+"/v05/?desktop=1")["ui_token"]
+                    if entry.startswith('completed_cleanup_'):
+                        headers = {'X-CCWA-UI-Token': token}
+                        state = client.get(session.origin+'/api/runtime').json()['data']
+                        refused = client.post(session.origin+'/api/ui/update/prepare',
+                            json={'download_id': identity, 'expected_runtime_revision': state['runtime_revision']},
+                            headers=headers | {'Idempotency-Key': str(uuid4())})
+                        assert refused.status_code == 409 and refused.json()['error']['code'] == 'busy', refused.text
+                        status = client.get(session.origin+'/api/ui/update', headers=headers).json()['data']
+                        assert status['install_phase'] == 'completed' and status['recovery_required'] and not status['can_apply']
+                        before = (root/'install-state.json').read_bytes()
+                        retained_hash = file_digest(target)
+                        acknowledged = client.post(session.origin+'/api/ui/update/acknowledge',
+                            json={'expected_install_error': status['install_error']},
+                            headers=headers | {'Idempotency-Key': str(uuid4())})
+                        assert acknowledged.status_code == 200, acknowledged.text
+                        assert acknowledged.json()['data']['can_apply'] and not acknowledged.json()['data']['recovery_required']
+                        archived, = root.glob('recovery-*/install-state.json')
+                        assert archived.read_bytes() == before and file_digest(target) == retained_hash
+                        if entry.endswith('invalid'):
+                            assert (archived.parent/'install.json').read_bytes() == b'{invalid completed plan'
                     for _ in range(40):
                         state = client.get(session.origin+"/api/runtime").json()["data"]
                         reply = client.post(session.origin+"/api/ui/update/prepare", json={"download_id":identity,
@@ -118,7 +146,7 @@ def test_packaged_update_runs_supervisor_worker_and_window(isolated_env, entry):
                 ready = read_json(root/("gui-ready-"+ticket+".json"))
                 assert ready and ready["process"] == state["gui_process"]
                 current = read_json(fixture.home/"runtime.json")
-                assert current["boot_id"] != runtime["boot_id"] and current["version"] == "0.0.2"
+                assert current["boot_id"] != runtime["boot_id"] and current["version"] == new_version
                 assert client.get(f"http://127.0.0.1:{current['port']}/api/runtime").status_code == 200
                 assert recovery.wait(timeout=20) == 0
                 if entry == "apply":

@@ -28,6 +28,31 @@ test('failed recovery requires explicit acknowledgment review and offers manual 
   assert.deepEqual(s.writes[0].body,{expected_install_error:'update_backup_invalid'});
 });
 function setup(extra={}){const reads=[],writes=[],installs=[],watches=[];let runtime={...idle};const controller=createUpdatesController({contracts,api:{async read(op){reads.push(op);return envelope(data);}},write:async(op,body,path)=>{writes.push({op,body,path});return envelope({job_id:'job',operation_id:op,state:op==='ui.jobs.cancel'?'cancelling':'queued',cancellable:true,completed_units:0,total_units:100});},watchJob:(...args)=>watches.push(args),getRuntime:()=>runtime,readRuntime:async()=>runtime,native:()=>({install_update:async value=>{installs.push(value);return {ok:true};}}),...extra});return{controller,reads,writes,installs,watches,setRuntime:value=>{runtime=value;}};}
+
+test('terminal cleanup failure can be reviewed and archived without claiming installation failed',async()=>{
+  for(const phase of ['completed','rolled_back','aborted']){
+    const pending={...data,recovery_required:true,install_phase:phase,install_error:'update_plan_missing',can_apply:false};
+    assert.equal(updateApplyGate(pending,{native:true,runtime:idle}),'update_cleanup_required');
+    const s=setup({api:{read:async()=>envelope(pending)}});await s.controller.load();
+    await s.controller.check();await s.controller.download();assert.equal(s.writes.length,0);
+    s.controller.reviewRecovery();
+    for(const language of ['zh','en','ja']){
+      const t=key=>ui(key,language),html=renderUpdates({contracts,updates:s.controller.snapshot(),jobs:[],authorized:true,nativeUpdate:true,runtime:idle},t);
+      assert.ok(html.includes(t('update_cleanup_required')));assert.ok(html.includes(t('update_cleanup_notice')));
+      assert.ok(!html.includes(t('update_manual_recovery')));assert.match(html,/data-action="update-acknowledge"/);
+      assert.ok(html.includes(t('update_install_'+phase)));assert.ok(!html.includes('undefined'));
+    }
+    await s.controller.acknowledge();assert.deepEqual(s.writes[0].body,{expected_install_error:'update_plan_missing'});
+  }
+});
+
+test('active installer cannot be archived through the recovery review',async()=>{
+  const pending={...data,recovery_required:true,install_phase:'restoring_old',install_error:'synthetic_error'};
+  const s=setup({api:{read:async()=>envelope(pending)}});await s.controller.load();s.controller.reviewRecovery();
+  assert.ok(!s.controller.snapshot().recoveryReview);await s.controller.acknowledge();assert.equal(s.writes.length,0);
+  const html=renderUpdates({contracts,updates:s.controller.snapshot(),jobs:[],authorized:true,nativeUpdate:true,runtime:idle},key=>ui(key,'zh'));
+  assert.ok(!html.includes('data-action="update-acknowledge"'));assert.ok(!html.includes('data-action="update-recovery-review"'));
+});
 test('entering updates only reads local status; explicit check/download and cancel use registered jobs',async()=>{
   const s=setup();assert.deepEqual(s.reads,[]);assert.deepEqual(s.writes,[]);await s.controller.load();assert.deepEqual(s.reads,['ui.update.status']);assert.deepEqual(s.writes,[]);await s.controller.check();assert.equal(s.writes[0].op,'ui.update.check');assert.deepEqual(s.writes[0].body,{});await s.controller.check();assert.equal(s.writes.length,1);await s.controller.cancel();assert.equal(s.writes[1].op,'ui.jobs.cancel');assert.equal(s.controller.snapshot().job.state,'cancelling');assert.equal(s.installs.length,0);s.controller.dispose();
   const download=setup();await download.controller.load();await download.controller.download();assert.equal(download.writes[0].op,'ui.update.download');assert.equal(download.watches[0][0].state,'queued');

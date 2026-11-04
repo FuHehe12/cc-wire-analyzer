@@ -476,6 +476,8 @@ def test_completed_cleanup_without_plan_does_not_invalidate_install(install_fixt
         assert update_helper.recover_pending(config) is False
         state = json.loads(journal.path.read_bytes())
         assert state["phase"] == "completed" and state["cleanup_error"]
-        assert not install_status(config.home)["recovery_required"]
+        status = install_status(config.home)
+        assert status["install_phase"] == "completed"
+        assert status["recovery_required"] and status["install_error"] == state["cleanup_error"]
     assert journal.target.read_bytes() == new
     assert journal.sibling("old").read_bytes() == old
