@@ -104,6 +104,23 @@ def test_equal_string_of_wrong_object_type_does_not_resolve_executor():
     assert any(row.get("object_ref") == {"type": "executor", "id": "same"} for row in rows)
 
 
+@pytest.mark.parametrize("parent_type,target_type,state,missing", [
+    ("parent_executor", "executor", "accepted", ["trigger"]),
+    ("parent_session", "executor", "accepted", ["parent_executor", "trigger"]),
+    ("parent_executor", "session", "accepted", ["parent_executor", "trigger"]),
+    ("parent_executor", "executor", "ambiguous", ["parent_executor", "trigger"]),
+])
+def test_missing_parent_evidence_is_separate_from_missing_trigger(parent_type, target_type, state, missing):
+    edge = {"relation_id": "parent", "type": parent_type, "state": state,
+        "from_ref": {"type": "executor", "id": "parent"},
+        "to_ref": {"type": target_type, "id": "child"}}
+    rows = subagent_relations([entry("one", actor="child", edges=[edge]),
+                              entry("two", actor="child")])
+    child, = [row for row in rows if row.get("object_ref") == {"type": "executor", "id": "child"}]
+    assert child["missing_relations"] == missing
+    assert child["reason"] == "trigger_not_recorded"
+
+
 @pytest.mark.parametrize("text", [
     "<system-reminder>unfinished",
     "<system-reminder>outer quotes <system-reminder> literal text</system-reminder>",

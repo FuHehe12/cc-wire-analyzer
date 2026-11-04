@@ -218,6 +218,9 @@ def subagent_relations(entries):
              if edge["type"] in RELATION_TYPES}
     triggers = {(edge["to_ref"]["type"], edge["to_ref"]["id"]) for edge in edges.values()
                 if edge["type"] == "trigger" and edge["state"] == "accepted"}
+    parents = {(edge["type"], edge["to_ref"]["type"], edge["to_ref"]["id"])
+               for edge in edges.values()
+               if edge["type"] in {"parent_session", "parent_executor"} and edge["state"] == "accepted"}
     subjects, unknown_requests = {}, {}
     for entry in entries:
         item = entry["timeline"]
@@ -239,8 +242,13 @@ def subagent_relations(entries):
             target = edge["to_ref"]
             subjects[(target["type"], target["id"])] = target
     rows = [{"kind": "relation", "relation": edge} for edge in edges.values()]
-    rows.extend({"kind": "unresolved", "object_ref": value, "reason": "trigger_not_recorded"}
-                for key, value in subjects.items() if key not in triggers)
+    for key, value in subjects.items():
+        if key in triggers:
+            continue
+        parent_type = "parent_executor" if value["type"] == "executor" else "parent_session"
+        missing = ([] if (parent_type, *key) in parents else [parent_type]) + ["trigger"]
+        rows.append({"kind": "unresolved", "object_ref": value, "reason": "trigger_not_recorded",
+                     "missing_relations": missing})
     for session, step_ids in unknown_requests.items():
         rows.append({"kind": "unresolved_requests", "session_id": session,
             "request_kind": "subagent", "actor_id": None, "agent_count": None,

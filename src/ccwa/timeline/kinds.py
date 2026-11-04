@@ -44,6 +44,11 @@ def classify(step, signals, context, reader):
     if step.client not in {"claude", "claude_code"} or step.client_version not in VERIFIED:
         # Other clients get explicit subagent metadata only when their plugin is
         # verified; no Claude wording or tool-count heuristics leak across clients.
+        reported_children = [s for s in signals if s.type == "subagent"
+                             and s.value == "true" and s.confidence == "reported"]
+        if reported_children:
+            evidence.extend(Evidence("reported_subagent", (s.source_ref,)) for s in reported_children)
+            return result("subagent", "reported_subagent", "reported")
         parents = [s for s in signals if s.type.startswith("parent_") and s.confidence == "reported"]
         if parents:
             evidence.extend(Evidence("reported_parent", (s.source_ref,)) for s in parents)
