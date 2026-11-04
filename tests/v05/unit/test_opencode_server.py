@@ -82,6 +82,7 @@ def harness(monkeypatch):
     state.terminal = terminal
     monkeypatch.setattr(server, "_owner", owner)
     monkeypatch.setattr(server.subprocess, "Popen", popen)
+    monkeypatch.setattr(server.subprocess, "CREATE_NO_WINDOW", getattr(server.subprocess, "CREATE_NO_WINDOW", 0), raising=False)
     monkeypatch.setattr(server, "START_TIMEOUT", .03)
     monkeypatch.setattr(server, "STOP_TIMEOUT", .03)
     return state
