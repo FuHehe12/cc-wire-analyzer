@@ -100,11 +100,11 @@ def link_errors(texts: dict[str, str], root: Path) -> list[str]:
                 continue
             target = ((root / name).parent / parsed.path if parsed.path else root / name).resolve()
             if not target.is_relative_to(root.resolve()):
-                # These two optional workspace entry points have an explicit owner.
+                # Current workspace entry points have an explicit owner.
                 # A missing sibling checkout must not break standalone program CI;
                 # arbitrary escaping links are still errors, even if their file exists.
                 entries = {(root.parent / "planning/docs" / entry).resolve()
-                           for entry in ("README.md", "总览.md")}
+                           for entry in ("AI_文件体系.md", "1_概念设计/概念设计.md")}
                 if target not in entries:
                     errors.append(f"{name} → {href}（越出程序仓库且不是约定的 planning 入口）")
                 continue

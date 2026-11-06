@@ -12,6 +12,8 @@ import re
 import sys
 
 import doc_audit
+from design_audit import audit as audit_structure
+from docs_sources import planning_documents
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_PATH = doc_audit.SOURCE_PATH
@@ -47,22 +49,18 @@ def check_texts(texts: dict[str, str], program: Path, planning: Path,
 
 def audit(planning_root: Path) -> dict:
     planning_root = planning_root.resolve()
-    docs = planning_root / "docs"
-    for category in ("需求", "设计", "参考", "测试"):
-        if not list((docs / category).glob("*.md")):
-            raise ValueError(f"指定 planning 缺少 {category} 正文：{docs / category}")
-    if not (docs / "总览.md").is_file():
-        raise ValueError(f"指定 planning 缺少总览：{docs}")
+    structure_errors, _ = audit_structure(planning_root)
     texts = {}
-    for path in sorted(docs.rglob("*.md")):
-        if not path.resolve().is_relative_to(planning_root):
-            raise ValueError(f"规划文档越界：{path}")
+    for path in planning_documents(planning_root).values():
         texts[path.relative_to(planning_root).as_posix()] = path.read_text(encoding="utf-8")
     candidates = sorted({match[1] for text in texts.values() for match in SOURCE_PATH.finditer(text)
                          if not source_exists(match[1], ROOT, planning_root)})
     ignored = doc_audit._git_ignored(candidates) if candidates else set()
     names = doc_audit._guide_heading_names(doc_audit._guide_all_text())
-    return check_texts(texts, ROOT, planning_root, names, ignored)
+    result = check_texts(texts, ROOT, planning_root, names, ignored)
+    result["structure_errors"] = structure_errors
+    result["ok"] = result["ok"] and not structure_errors
+    return result
 
 
 def main() -> int:
@@ -82,7 +80,7 @@ def main() -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(f"规划正文：{result['documents']} 篇；{result['scope']}")
-        for group in ("missing_paths", "guide_ref_errors", "planned_path_errors"):
+        for group in ("missing_paths", "guide_ref_errors", "planned_path_errors", "structure_errors"):
             for error in result[group]:
                 print(f"FAIL {error}")
         print("通过" if result["ok"] else "失败")

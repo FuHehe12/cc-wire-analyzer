@@ -23,7 +23,7 @@ from pathlib import Path, PurePosixPath
 from feature_index import INDEX, load_index, serialize
 
 ROOT = Path(__file__).resolve().parents[2]
-# 设计依据：架构总览「代码怎么分」及工程与实施。这里只定义静态导入边，
+# 现有程序的设计依据：已归档的架构总览「代码怎么分」及工程与实施。这里只定义静态导入边，
 # query -> launch 的调用必须由 app 注入，不以反向 import 获取服务。
 ALLOWED = {
     "core": {"core"},

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""按改动路径定位 planning 完整需求与当前操作入口，不加载第二套规则正文。
+"""按改动路径定位现有程序的历史功能编号、归档原需求和当前操作入口。
 
 不带文件参数时使用 Git 未提交变化；--check 检查索引和操作文档完整性。
 独立代码检出不需要 planning 或私有 CLAUDE.md，不声称已核对规划正文。
@@ -51,9 +51,9 @@ def changed_files() -> list[str]:
 
 
 def report(entries: dict[str, dict], files: list[str]) -> str:
-    lines = ["按程序索引定位需求；未读取或验证 planning 当前正文："]
+    lines = ["历史功能定位，来源为旧规划归档；当前需求从新概念设计展开："]
     for key, entry, hits in ledger_hits(entries, files):
-        lines.append(f"- {key}：planning/{entry['doc']}（请读完整条目）；涉及 {', '.join(hits[:3])}")
+        lines.append(f"- {key}：工作区 {entry['doc']}；涉及 {', '.join(hits[:3])}")
     if len(lines) == 1:
         lines.append("- 没有索引条目覆盖所列路径。")
     lines.append("\n这次任务的操作入口：")
@@ -64,12 +64,12 @@ def report(entries: dict[str, dict], files: list[str]) -> str:
 
 def self_test() -> bool:
     import tempfile
-    entries = {"APP-03": {"doc": "docs/需求/客户端接入与软件自身.md", "paths": ["src/ccwa/app/"]}}
+    entries = {"APP-03": {"doc": "archive/example/snapshot/main/planning/docs/需求/客户端接入与软件自身.md", "paths": ["src/ccwa/app/"]}}
     assert ledger_hits(entries, ["src\\ccwa\\app\\runtime.py"])[0][0] == "APP-03"
     assert not ledger_hits(entries, ["src/ccwa/proxy/forward.py"])
     assert "docs/操作/发布与恢复.md" in operation_paths(["tools/build/build.py"])
     assert "docs/操作/发布与恢复.md" not in operation_paths(["src/ccwa/proxy/forward.py"])
-    assert "planning/docs/需求/" in report(entries, ["src/ccwa/app/runtime.py"])
+    assert "工作区 archive/example/" in report(entries, ["src/ccwa/app/runtime.py"])
     with tempfile.TemporaryDirectory() as directory:
         assert check(Path(directory)), "缺文档不能静默通过"
     load_index(ROOT)
@@ -94,7 +94,7 @@ def main() -> int:
             if errors:
                 print("\n".join(errors))
                 return 1
-            print("功能索引与现行操作入口检查通过；未核对 planning 正文。")
+            print("历史功能索引与现行操作入口检查通过；未核对归档原件或新规划内容。")
         print(report(entries, args.files or changed_files()))
         return 0
     except (OSError, ValueError) as exc:

@@ -34,8 +34,9 @@ def run():
         for href in ("../nonexistent.md", "../../secret.md", "../planning/docs/不存在.md",
                      "../planning/docs/../private.md"):
             assert audit.link_errors({"README.md": f"[bad]({href})"}, root), href
-        assert not audit.link_errors({"README.md": "[planning](../planning/docs/README.md)"}, root)
-        assert not audit.link_errors({"docs/README.md": "[planning](../../planning/docs/总览.md)"}, root)
+        assert not audit.link_errors({"README.md": "[planning](../planning/docs/AI_文件体系.md)"}, root)
+        assert not audit.link_errors({"docs/README.md": "[planning](../../planning/docs/1_概念设计/概念设计.md)"}, root)
+        assert audit.link_errors({"README.md": "[旧入口](../planning/docs/总览.md)"}, root)
         assert not audit.link_errors({"README.md": "[release](https://example.com/releases)"}, root)
         assert audit.path_errors({"a.md": "`tools/不存在.py`"}, root)
         assert audit.command_path_errors({"a.md": "uv run python tools/missing.py"}, root)

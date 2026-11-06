@@ -10,10 +10,35 @@ import re
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-PROGRAM_GROUPS = {"开发操作", "使用（0.5）"}
 PROGRAM_DIRS = {"操作", "使用"}
-PLANNING_DIRS = {"需求", "设计", "参考", "测试"}
+PLANNING_GROUPS = (
+    ("文件体系", (("AI_文件体系.md", "文件体系"),)),
+    ("概念设计", (("1_概念设计/概念设计.md", "概念设计"),)),
+    ("方案设计", tuple((f"2_方案设计/AI_{name}.md", name) for name in (
+        "业务分析", "设计原则与需求", "运行方案", "架构说明", "人机界面", "开发与验证"))),
+)
+PLANNING_REQUIRED = {"AI_文件体系.md", "1_概念设计/概念设计.md"}
 ASSET_SUFFIXES = {".html", ".css", ".js", ".mjs"}
+
+
+def planning_documents(planning: Path) -> dict[str, Path]:
+    """Collect the current document system; later scheme documents are optional."""
+    folder = planning.resolve() / "docs"
+    if not folder.is_dir():
+        raise ValueError(f"指定规划文档源不存在：{folder}")
+    registered = {relative for _, items in PLANNING_GROUPS for relative, _ in items}
+    pages = {}
+    for source in sorted(folder.rglob("*.md")):
+        if not source.resolve().is_relative_to(folder):
+            raise ValueError(f"规划文档源越界：{source}")
+        relative = source.relative_to(folder).as_posix()
+        if relative not in registered:
+            raise ValueError(f"未登记的当前规划正文：{relative}")
+        pages[relative] = source
+    missing = sorted(PLANNING_REQUIRED - pages.keys())
+    if missing:
+        raise ValueError(f"当前规划缺少入口：{', '.join(missing)}")
+    return pages
 
 
 def collect(program: Path, planning: Path | None = None) -> tuple[dict[str, Path], dict[str, Path]]:
@@ -21,6 +46,7 @@ def collect(program: Path, planning: Path | None = None) -> tuple[dict[str, Path
     assets: dict[str, Path] = {}
     roots = [(program.resolve() / "docs", False)]
     if planning is not None:
+        planning_documents(planning)
         roots.append((planning.resolve() / "docs", True))
     for folder, is_planning in roots:
         if not folder.is_dir():
@@ -33,13 +59,7 @@ def collect(program: Path, planning: Path | None = None) -> tuple[dict[str, Path
             relative = source.relative_to(folder).as_posix()
             category = relative.split("/")[0]
             if source.suffix == ".md":
-                if relative == "README.md":
-                    if planning is not None and not is_planning:
-                        continue  # Combined navigation uses the planning directory guide.
-                elif is_planning:
-                    if category not in PLANNING_DIRS and relative != "总览.md":
-                        raise ValueError(f"规划目录中尚未分类的文档：{source}")
-                elif category not in PROGRAM_DIRS:
+                if not is_planning and relative != "README.md" and category not in PROGRAM_DIRS:
                     raise ValueError(f"程序文档目录仍混有规划材料：{source}")
                 if relative in pages:
                     raise ValueError(f"两处文档占用同一生成路径：{relative}")
@@ -50,16 +70,17 @@ def collect(program: Path, planning: Path | None = None) -> tuple[dict[str, Path
                 assets[relative] = source
     if not any(p.startswith("操作/") for p in pages) or not any(p.startswith("使用/") for p in pages):
         raise ValueError("程序文档缺操作或使用正文")
-    if planning is not None and "总览.md" not in pages:
-        raise ValueError("完整阅读站缺 planning/docs/总览.md")
     return pages, assets
 
 
-def navigation(full_nav: list, workspace: bool) -> list:
+def navigation(program_nav: list, pages: dict[str, Path], workspace: bool) -> list:
+    nav = []
     if workspace:
-        return [(group, list(items)) for group, items in full_nav]
-    return [("从这里开始", [("README.md", "程序文档")])] + [
-        (group, list(items)) for group, items in full_nav if group in PROGRAM_GROUPS]
+        for group, items in PLANNING_GROUPS:
+            present = [(relative, title) for relative, title in items if relative in pages]
+            if present:
+                nav.append((group, present))
+    return nav + [(group, list(items)) for group, items in program_nav]
 
 
 def remap_reference(value: str, source: Path, output: str, mappings: dict[Path, str]) -> str:
@@ -79,7 +100,7 @@ def remap_reference(value: str, source: Path, output: str, mappings: dict[Path, 
 
 
 def archived_reports(planning: Path) -> dict[Path, str]:
-    """Only the two completed reports moved by 261030_工程文档归属拆分.
+    """Explicit historical entry points, never included as current design pages.
 
     Their originals remain in the workspace archive, outside this reading site.
     This explicit list must never hide other missing or out-of-site links.
@@ -88,6 +109,9 @@ def archived_reports(planning: Path) -> dict[Path, str]:
     relative_paths = (
         "archive/legacy-reports-261030/docs/测试/0.5验收记录.md",
         "archive/legacy-reports-261030/docs/参考/通信过程分析独立性验证.md",
+        "archive/planning-docs-261106/CLAUDE.md",
+        "archive/planning-docs-261106/snapshot/main/planning/docs/README.md",
+        "archive/planning-docs-261106/snapshot/main/planning/docs/总览.md",
     )
     return {(workspace / relative).resolve(): relative for relative in relative_paths}
 

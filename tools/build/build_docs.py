@@ -2,7 +2,7 @@
 
 运行：.venv/Scripts/python.exe tools/build/build_docs.py
 
-- 页面顺序和分组写在下面的 NAV 里；docs/ 里新增的 .md 没进 NAV 时会报出来，免得漏编。
+- 程序页面由 NAV 登记；规划页面按 docs_sources 中的体系顺序收录实际正文。
 - Markdown 在浏览器里用 src/static 里打包好的 marked 渲染、DOMPurify 过滤，不新增 Python 依赖。
 - 文档之间的 .md 链接改成 .html；docs/assets/ 原样复制；Mermaid 联网时从 CDN 加载，加载不到就显示原文。
 """
@@ -19,44 +19,11 @@ STATIC = ROOT / 'src' / 'static'
 
 # (分组名, [(相对 docs 的路径, 导航里显示的名字), ...])；路径写 None 的一项是组里的小标题
 NAV = [
-    ('从这里开始', [('总览.md', '总览'), ('README.md', '文档导读')]),
-    ('需求（功能台账）', [
-        ('需求/底座_录制与存储.md', '底座：录制与存储'),
-        ('需求/协议解析.md', '第一层：协议解析'),
-        ('需求/Agent时序.md', '第二层：Agent 时序'),
-        ('需求/处理工具.md', '第三层：处理工具'),
-        ('需求/客户端接入与软件自身.md', '客户端接入与软件自身'),
-        ('需求/整体要求.md', '整体要求'),
-        ('需求/Agent问题清单.md', 'Agent 问题清单'),
-    ]),
-    ('设计', [
-        (None, '架构'),
-        ('设计/架构总览.md', '架构总览'),
-        ('设计/旧代码分析.md', '旧代码分析'),
-        ('设计/工程与实施.md', '工程与实施'),
-        (None, '后端'),
-        ('设计/接入.md', '接入'),
-        ('设计/录制与存储.md', '录制与存储'),
-        ('设计/协议解析.md', '协议解析'),
-        ('设计/Agent时序.md', 'Agent 时序'),
-        ('设计/查询与处理工具.md', '查询与处理工具'),
-        (None, '前端'),
-        ('设计/界面规格.md', '界面规格'),
-        ('设计/前端实现.md', '前端实现'),
-        (None, '对外接口'),
-        ('设计/Agent接口梳理.md', 'Agent 接口梳理'),
-        ('设计/公共接口.md', '公共接口'),
-    ]),
+    ('程序文档', [('README.md', '程序文档入口')]),
     ('开发操作', [
         ('操作/开发与验证.md', '开发与验证'),
         ('操作/发布与恢复.md', '发布与恢复'),
         ('操作/维护记录.md', '维护记录'),
-    ]),
-    ('测试', [('测试/测试计划.md', '测试计划')]),
-    ('参考', [
-        ('参考/三种协议对比.md', '三种协议对比'),
-        ('参考/协议方言与客户端接线调研.md', '协议方言与客户端接线'),
-        ('参考/Claude_Code的请求种类.md', 'Claude Code 的请求种类'),
     ]),
     ('使用（0.5）', [
         ('使用/0.5快速上手.md', '快速上手'),
@@ -227,7 +194,7 @@ def main():
 
 def build(planning_root: Path | None = None):
     pages, assets = collect(ROOT, planning_root)
-    nav = navigation(NAV, planning_root is not None)
+    nav = navigation(NAV, pages, planning_root is not None)
     listed = [r for _, items in nav for r, _ in items if r]
     missing = sorted(set(pages) - set(listed))
     gone = [r for r in listed if r not in pages]
@@ -256,7 +223,7 @@ def build(planning_root: Path | None = None):
         sequence = listed
         i = sequence.index(rel)
         source = pages[rel]
-        archived = archived_reports(planning_root) if planning_root is not None and rel == 'README.md' else None
+        archived = archived_reports(planning_root) if planning_root is not None and rel == 'AI_文件体系.md' else None
         text = remap_text(source.read_text(encoding='utf-8'), source, rel, mappings, archived)
         title = next((line[2:].strip() for line in text.splitlines() if line.startswith('# ')), rel)
         prev = (sequence[i - 1], title_of(sequence[i - 1], nav)) if i else None
@@ -272,7 +239,7 @@ def build(planning_root: Path | None = None):
     scope = '完整工作区阅读站' if planning_root is not None else '程序使用与开发说明（未读取规划材料）'
     print(f'{scope}：已生成 {len(listed)} 页，{output / "index.html"}')
     if planning_root is not None:
-        print('历史范围：两篇已归档报告仅在文档导读显示工作区位置，不收录报告正文。')
+        print('历史资料保留在工作区归档，不作为当前规划正文收录。')
 
 
 def title_of(rel: str, nav=None) -> str:

@@ -31,7 +31,7 @@ STEPS: list[tuple[str, list[str], str]] = [
     ("运行环境", [PY, "tools/checks/runtime_audit.py", "--self-test"], "Python/SQLite 版本边界的坏样例会失败"),
     ("运行环境", [PY, "tools/checks/runtime_audit.py"], "验证和双平台打包使用固定 Python 与满足门槛的 SQLite"),
     ("语法", [PY, "-m", "compileall", "-q", "src", "tests", "tools"], "全部 Python 文件能编译"),
-    ("功能索引", [PY, "tools/checks/feature_index.py"], "只校验仓库内编号/路径索引，不冒充已核对完整规划"),
+    ("功能索引", [PY, "tools/checks/feature_index.py"], "只校验现有程序的历史编号/路径索引及归档来源标记"),
     ("文档分工", [PY, "tests/docs_workspace_selftest.py"], "独立程序和显式工作区两种输入、坏索引和断链边界"),
     ("新架构", [PY, "tools/checks/architecture_audit.py", "--self-test"], "新包反向依赖、动态定位、导入副作用等坏样例必须失败"),
     ("新架构", [PY, "tools/checks/architecture_audit.py"], "新包依赖白名单、功能编号、单一导入身份和500行限制"),
@@ -40,14 +40,14 @@ STEPS: list[tuple[str, list[str], str]] = [
     ("说明书", [PY, "tools/build/build_docs.py"], "只编译仓库内使用说明和开发操作；不要求本机规划材料"),
     ("说明书", [PY, "tools/checks/docs_links_audit.py", "--self-test"], "生成网页链接检查可抓住改写后的断链和目录逃逸"),
     ("说明书", [PY, "tools/checks/docs_links_audit.py"], "检查生成外壳和 Markdown 渲染后的链接、图片及脚本"),
-    ("静态对账", [PY, "tools/checks/design_audit.py", "--self-test"], "规格检查能抓住漏功能、重复接口和坏配图"),
+    ("静态对账", [PY, "tools/checks/design_audit.py", "--self-test"], "当前规划检查能发现缺入口、未登记正文、断链和缺标题"),
 
     ("静态对账", [PY, "tools/checks/doc_audit.py", "--self-test"], "文档检查自己的判据真会响"),
     ("静态对账", [PY, "tools/checks/doc_audit.py"],
      "现行操作与使用说明：完整性、登记接口/CLI、脚本路径、断链、发布及打包约束"),
     ("静态对账", [PY, "tools/checks/rules_for.py", "--self-test"], "任务入口检查的判据自测"),
     ("静态对账", [PY, "tools/checks/rules_for.py", "--check"],
-     "功能索引与当前操作入口完整；按改动定位完整需求及操作说明"),
+     "历史功能索引与当前操作入口完整；按改动定位归档原需求及操作说明"),
     ("静态对账", [PY, "tools/checks/check_i18n_js.py"], "index.html 三语键集同步 + <script> 语法"),
     ("静态对账", [PY, "tools/checks/check_render.py"], "DAG 固定高度卡片的内容不被 overflow 裁掉（v0.4.8 同型防线）"),
     ("静态对账", [PY, "tools/checks/check_refs.py"], "index.html 的 JS 调用与 CSS 类引用都能解析（260807 两个真 bug 的防线）"),
@@ -156,19 +156,22 @@ def main() -> int:
     ap.add_argument("--list", action="store_true", help="只列出会跑哪些、各查什么")
     ap.add_argument("--keep-going", action="store_true", help="失败也继续，最后汇总")
     ap.add_argument("--planning-root", type=Path, help="另核对显式指定的规划材料并构建完整阅读站")
+    ap.add_argument("--archive-root", type=Path, help="另核对历史功能索引的原需求归档，不作为新规划检查")
     args = ap.parse_args()
     steps = list(STEPS)
     if args.planning_root:
         planning = str(args.planning_root.resolve())
         steps += [
-            ("工作区文档", [PY, "tools/checks/feature_index.py", "--planning-root", planning], "生成索引与完整需求台账一致"),
-            ("工作区文档", [PY, "tools/checks/design_audit.py", "--planning-root", planning], "设计正文、覆盖矩阵、接口登记与SVG"),
+            ("工作区文档", [PY, "tools/checks/design_audit.py", "--planning-root", planning], "当前体系入口、实际正文、链接和配图"),
             ("工作区文档", [PY, "tools/checks/planning_audit.py", "--planning-root", planning], "规划正文源码路径及当前操作入口引用逐项检查"),
             ("工作区文档", [PY, "tools/build/build_docs.py", "--planning-root", planning], "合并程序与规划材料的完整阅读站"),
             ("工作区文档", [PY, "tools/checks/docs_links_audit.py", "--root", "build/workspace-docs"], "完整站渲染后的链接与资源"),
         ]
     else:
         print("检查范围：程序仓库；未读取或验证 planning 材料。")
+    if args.archive_root:
+        steps.append(("历史来源", [PY, "tools/checks/feature_index.py", "--archive-root", str(args.archive_root.resolve())],
+                      "历史功能编号与归档原需求独立核对；不作为新规划需求"))
 
     if args.list:
         for i, (stage, cmd, what) in enumerate(steps, 1):

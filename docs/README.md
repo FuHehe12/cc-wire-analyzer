@@ -1,6 +1,6 @@
 # 程序文档入口
 
-程序维护按 CLAUDE.md、CHANGELOG.md、Git tag、commit 和 issue 逐步查阅。本目录只保留当前使用说明和少量操作步骤；产品目标、需求、设计与阶段计划由工程工作区的 planning 维护。
+程序维护按 CLAUDE.md、CHANGELOG.md、Git tag、commit 和 issue 逐步查阅。本目录提供当前程序的使用说明和维护步骤。工程工作区的 planning 从用户编写的概念设计展开产品方向，入口为 `../../planning/docs/AI_文件体系.md`，旧规划资料保存在 `archive/planning-docs-261106/`。
 
 ## 使用程序
 
