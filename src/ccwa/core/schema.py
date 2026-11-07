@@ -39,6 +39,10 @@ def public_definitions() -> dict[str, Any]:
         "until": {"type": ["string", "null"], "format": "date-time"},
         "session": nullable_text, "exclude_session": nullable_text,
         "client_session_id": nullable_text, "tool": nullable_text,
+        "thread_id": nullable_text,
+        "include_descendants": {"type": "boolean"},
+        "launch_id": {"anyOf": [uuid, {"type": "null"}]},
+        "line_id": {"anyOf": [uuid, {"type": "null"}]},
         "star": {"type": ["boolean", "null"]},
         "time_mode": {"enum": ["recent", "explicit", "all", "session", "object"]},
     }

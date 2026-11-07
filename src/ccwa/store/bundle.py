@@ -105,8 +105,21 @@ class BundleManager:
                 finally:
                     raw.close()
             from ccwa.store.artifacts import ArtifactStore
-            annotations = (self.artifacts or ArtifactStore(self.root).start(recover=False)).export_annotations(step_ids)
+            artifacts = self.artifacts or ArtifactStore(self.root).start(recover=False)
+            # Imported labels are durable even before their raw facts have been
+            # replayed. Wait for identity publication instead of exporting a
+            # successful bundle that silently drops those labels.
+            if artifacts.has_thread_annotations(sources) and not self.catalog.thread_lookup_complete(step_ids):
+                raise AppError("capability_unavailable", details={"required_capabilities": ["timeline"],
+                    "state": "building", "reason": "thread_index_required_for_export"})
+            annotations = artifacts.export_annotations(step_ids)
             (staging/"annotations.jsonl").write_text("".join(canonical(value)+"\n" for value in annotations), encoding="utf-8")
+            thread_annotations = artifacts.export_thread_annotations(self.catalog.thread_ids_for_steps(step_ids))
+            if thread_annotations:
+                from ccwa.store.bundle_annotations import validate_threads
+                validate_threads(thread_annotations, sources)
+                manifest["format_version"] = 2
+                (staging/"thread_annotations.jsonl").write_text("".join(canonical(value)+"\n" for value in thread_annotations), encoding="utf-8")
             payloads = sorted(path for path in staging.rglob("*") if path.is_file() and not path.name.endswith(("-wal", "-shm")))
             manifest["file_lengths"] = {path.relative_to(staging).as_posix(): path.stat().st_size for path in payloads}
             atomic_json(staging/"manifest.json", manifest)
@@ -146,7 +159,7 @@ class BundleManager:
                         raise AppError("integrity_failed", details={"reason": "unsafe_zip_member"})
                     folded.add(name.casefold())
                     parts = name.split("/")
-                    allowed = name in ("manifest.json", "checksums.sha256", "annotations.jsonl")
+                    allowed = name in ("manifest.json", "checksums.sha256", "annotations.jsonl", "thread_annotations.jsonl")
                     if len(parts) in (3, 4) and parts[0] == "sources":
                         parse_uuid(parts[1])
                         allowed = len(parts) == 3 and parts[2] == "source.json"
@@ -169,7 +182,7 @@ class BundleManager:
                         destination.flush()
                         os.fsync(destination.fileno())
             manifest = self._validate(staging)
-            conflicts = self._conflicts(manifest)
+            conflicts = self._conflicts(manifest, staging=staging)
             report = {"preview_token": token, "expires_at": self.clock_us()+600*1_000_000,
                       "catalog_revision": self.catalog.revision, "bundle_sha256": file_hash(bundle_path),
                       "manifest": manifest, "conflicts": conflicts, "can_commit": not conflicts,
@@ -186,10 +199,12 @@ class BundleManager:
 
     def _validate(self, staging):
         manifest = _read_json(staging/"manifest.json")
-        if manifest.get("format_version") != 1:
+        if not isinstance(manifest, dict) or type(manifest.get("format_version")) is not int or manifest["format_version"] not in (1, 2):
             raise AppError("source_unavailable", details={"reason": "unsupported_bundle_version"})
         parse_uuid(manifest["bundle_id"], "bundle_id")
         expected = {"manifest.json", "checksums.sha256", "annotations.jsonl"}
+        if manifest["format_version"] == 2:
+            expected.add("thread_annotations.jsonl")
         if not manifest["days"] or not isinstance(manifest["file_lengths"], dict):
             raise AppError("integrity_failed", details={"reason": "invalid_manifest"})
         day_keys = set()
@@ -249,7 +264,14 @@ class BundleManager:
             if step not in step_ids or step in seen_annotations:
                 raise AppError("integrity_failed", details={"reason": "annotation_target"})
             seen_annotations.add(step)
+        from ccwa.store.bundle_annotations import validate_threads
+        validate_threads(self.read_thread_annotations(staging), source_keys)
         return manifest
+
+    @staticmethod
+    def read_thread_annotations(staging):
+        from ccwa.store.bundle_annotations import read_threads
+        return read_threads(staging)
 
     @staticmethod
     def read_annotations(staging):
@@ -261,7 +283,7 @@ class BundleManager:
                 values.append(json.loads(line))
         return values
 
-    def _conflicts(self, manifest):
+    def _conflicts(self, manifest, *, staging=None):
         conflicts = []
         with opened(self.catalog.path, readonly=True) as connection:
             if connection.execute("SELECT 1 FROM imported_bundles WHERE bundle_id=?", (manifest["bundle_id"],)).fetchone():
@@ -271,6 +293,11 @@ class BundleManager:
                 if row:
                     same = row["raw_sha256"] == item["raw_sha256"]
                     conflicts.append({"code": "already_imported" if same else "source_day_conflict", "source_id": item["source_id"], "day": item["day"]})
+        if staging is not None:
+            from ccwa.store.artifacts import ArtifactStore
+            from ccwa.store.bundle_annotations import conflicts as annotation_conflicts
+            artifacts = self.artifacts or ArtifactStore(self.root).start(recover=False)
+            conflicts.extend(annotation_conflicts(artifacts, self.read_annotations(staging), self.read_thread_annotations(staging)))
         return conflicts
 
     def confirm(self, preview_token, *, reservation=None, job_id=None):

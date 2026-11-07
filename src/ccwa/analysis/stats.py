@@ -2,7 +2,7 @@
 """Streaming aggregates keep denominators separate from unknown token values."""
 from ccwa.core.errors import bad_parameter
 
-DIMENSIONS = ("client", "protocol", "provider", "model", "status", "kind", "usage")
+DIMENSIONS = ("client", "protocol", "provider", "model", "status", "kind", "usage", "thread_id")
 USAGE = ("input", "input_total", "output", "cache_read", "cache_write", "reasoning")
 
 

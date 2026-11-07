@@ -43,6 +43,7 @@ def capture_specs(runtime: dict, session: dict) -> tuple[OperationSpec, ...]:
 
 
 def register_capture(registry, runtime_schema: dict, session_schema: dict, handler):
+    from ccwa.query.read_contracts import parameters
     for spec in capture_specs(runtime_schema, session_schema):
         def invoke(arguments, operation=spec.operation_id):
             return handler(operation, arguments)
@@ -50,6 +51,7 @@ def register_capture(registry, runtime_schema: dict, session_schema: dict, handl
     registry.register(OperationSpec("steps.raw", "GET", "/api/steps/{id}/raw",
         "Read original body bytes; direction is required and each range is at most 1 MiB.",
         ("REC-01",), ("Q-05", "Q-14"), object_schema({"direction": {"enum": ["request", "response"]},
-            "snapshot_id": {"type": "string"}}, ["direction"]),
+            **{key: value for key, value in parameters()["properties"].items()
+               if key in {"snapshot_id", "thread_id", "include_descendants", "launch_id", "line_id"}}}, ["direction"]),
         {"type": "string", "contentEncoding": "binary"}, formats=("json",)),
         lambda arguments: handler("steps.raw", arguments))

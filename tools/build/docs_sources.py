@@ -16,6 +16,8 @@ PLANNING_GROUPS = (
     ("概念设计", (("1_概念设计/概念设计.md", "概念设计"),)),
     ("方案设计", tuple((f"2_方案设计/AI_{name}.md", name) for name in (
         "业务分析", "设计原则与需求", "运行方案", "架构说明", "人机界面", "开发与验证"))),
+    ("Agent 接入", tuple((f"2_方案设计/接入/AI_{name}.md", name.replace("_", " ")) for name in (
+        "通用接入方法", "Claude_Code接入", "OpenCode接入", "dsh接入", "pi接入", "Codex接入"))),
 )
 PLANNING_REQUIRED = {"AI_文件体系.md", "1_概念设计/概念设计.md"}
 ASSET_SUFFIXES = {".html", ".css", ".js", ".mjs"}

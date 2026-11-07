@@ -49,7 +49,7 @@ class Maintenance:
         manifest = self.bundles._validate(staging)
         if manifest != report["manifest"]:
             raise AppError("integrity_failed", details={"reason": "preview_changed"})
-        conflicts = self.bundles._conflicts(manifest)
+        conflicts = self.bundles._conflicts(manifest, staging=staging)
         if conflicts:
             raise AppError(conflicts[0]["code"], details={"conflicts": conflicts})
         managed_job = job_id is None
@@ -66,7 +66,8 @@ class Maintenance:
                 connection.execute("INSERT INTO maintenance_intents VALUES(?,?,?,?,?,'prepared',?,?,?,NULL)",
                                    (intent_id, job_id, reservation.principal, reservation.operation, reservation.key,
                                     revision, canonical({"bundle": manifest, "preview_token": token, "managed_job": managed_job,
-                                                         "annotations": self.bundles.read_annotations(staging)}), now_us()))
+                                                         "annotations": self.bundles.read_annotations(staging),
+                                                         "thread_annotations": self.bundles.read_thread_annotations(staging)}), now_us()))
                 for index, day in enumerate(manifest["days"]):
                     source, date = day["source_id"], day["day"]
                     original = f"imports/{source}/{date}"
@@ -152,6 +153,27 @@ class Maintenance:
         importing = intent["operation"] == "ui.storage.import"
         if intent["state"] == "failed":
             raise AppError("integrity_failed", details={"intent_id": intent_id})
+        if importing and self.bundles.artifacts is None:
+            from ccwa.store.artifacts import ArtifactStore
+            self.bundles.artifacts = ArtifactStore(self.root).start(recover=False)
+        if importing and self.bundles.artifacts:
+            metadata = json.loads(intent["manifest_json"])
+            try:
+                self.bundles.artifacts.import_bundle_annotations(metadata.get("annotations", []),
+                    metadata.get("thread_annotations", []), import_id=intent_id)
+            except AppError as error:
+                # New intents import labels before moving any facts. A concurrent
+                # edit can safely reject that prepared intent without blocking
+                # all future startup recovery (261107 unified thread issue).
+                if intent["state"] == "prepared" and all(
+                        safe_child(self.root, item["staging_path"]).exists() and
+                        not safe_child(self.root, item["original_path"]).exists() for item in items):
+                    with opened(self.catalog.path) as connection, transaction(connection):
+                        connection.execute("UPDATE maintenance_intents SET state='failed',error=? WHERE intent_id=?",
+                                           (error.code, intent_id))
+                    self.bundles.artifacts.update_job(intent["job_id"], state="failed", error={"code": error.code})
+                raise
+            self._fault("metadata_imported", intent_id)
         if intent["state"] in ("prepared", "moving"):
             for item in items:
                 original, staged = (safe_child(self.root, item[key]) for key in ("original_path", "staging_path"))
@@ -180,8 +202,6 @@ class Maintenance:
                     shutil.rmtree(staged)
                 self._fault("after_cleanup", item["item_no"])
         else:
-            if self.bundles.artifacts:
-                self.bundles.artifacts.import_annotations(json.loads(intent["manifest_json"]).get("annotations", []))
             preview = json.loads(intent["manifest_json"])["preview_token"]
             staged = self.root/"imports"/".staging"/str(parse_uuid(preview))
             if staged.exists():
@@ -222,6 +242,7 @@ class Maintenance:
                             connection.execute("INSERT INTO exchange_locations VALUES(?,?,?,?)", (item["source_id"], row[0], item["day"], seq))
                 connection.execute("INSERT OR IGNORE INTO imported_bundles VALUES(?,?)", (bundle["bundle_id"], file_hash(self.root/"imports"/".staging"/manifest["preview_token"]/"manifest.json")))
             else:
+                removed = {(item["source_id"], item["day"]) for item in items}
                 for item in items:
                     parameters = (item["source_id"], item["day"])
                     connection.execute("DELETE FROM exchange_locations WHERE source_id=? AND day=?", parameters)
@@ -237,8 +258,10 @@ class Maintenance:
                       SELECT ?,?,?,'deleted' WHERE NOT EXISTS (
                         SELECT 1 FROM ingest_receipts WHERE source_id=? AND exchange_id=?)""",
                         (*identity, pending["day"], *identity))
+                if connection.execute("SELECT 1 FROM sqlite_master WHERE name='thread_members'").fetchone():
+                    from ccwa.store.thread_index import close_members
+                    close_members(connection, removed, revision)
                 if connection.execute("SELECT 1 FROM sqlite_master WHERE name='generation_roots'").fetchone():
-                    removed = {(item["source_id"], item["day"]) for item in items}
                     for source, day in removed:
                         connection.execute("DELETE FROM generation_roots WHERE source_id=? AND day=?", (source, day))
                         connection.execute("UPDATE session_members SET valid_to_catalog_revision=? WHERE source_id=? AND day=? AND valid_to_catalog_revision IS NULL",

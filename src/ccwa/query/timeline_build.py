@@ -87,12 +87,14 @@ def publish(publisher, work, roots, versions, capabilities, created, reader):
                     value = detail(publisher, work, roots, step, reader)
                     entities.append({"kind": "timeline", "id": sid, "data": value})
                     member = value["membership"]
-                    if member["session_id"]:
+                    if member["session_id"] or value.get("thread"):
                         work.put("members_output", (step.source_id, str(step.parsed.exchange_key.exchange_id)), {
                             "session_id": member["session_id"], "source_id": step.source_id,
                             "exchange_id": str(step.parsed.exchange_key.exchange_id), "day": step.day,
                             "started_utc_us": step.order_utc_us, "membership_state": "computed",
-                            "client_session_id": member["client_session_id"]})
+                            "client_session_id": member["client_session_id"],
+                            "thread_id": value.get("thread", {}).get("thread_id"),
+                            "ancestor_thread_ids": value.get("thread", {}).get("ancestor_thread_ids", [])})
             ref = flush()
         if entities or ref is None:
             ref = flush()

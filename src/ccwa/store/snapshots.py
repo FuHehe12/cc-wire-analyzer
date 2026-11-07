@@ -73,6 +73,10 @@ def freeze(store, scope, operation, ordering, resolved_days, *, session_id=None,
                    "expires_at": stamp+int(lifetime_seconds*1_000_000)}
         if lookup and "timeline" in context["capabilities"]:
             context["member_predicate"]["client_session_id"] = scope["client_session_id"]
+        from ccwa.store.thread_index import lookup_ready
+        context["thread_lookup_ready"] = "timeline" in context["capabilities"] and lookup_ready(connection)
+        if context["thread_lookup_ready"] and scope.get("thread_id"):
+            context["member_predicate"].update(thread_id=scope["thread_id"], include_descendants=scope.get("include_descendants", False))
         encoded = canonical(context)
         size = len(encoded.encode("utf-8"))
         if size > max_metadata_bytes or max_snapshots < 1:
@@ -121,6 +125,48 @@ def get_snapshot(store, snapshot_id):
         if context["operation"] not in {"sources.list", "sources.dates"}:
             touch(connection, context["resolved_days"], stamp)
     return context
+
+
+def narrow_snapshot(store, snapshot_id, scope):
+    """Lease the same frozen facts with a stricter thread predicate.
+
+    No current generation or annotation revision is consulted. The parent lease
+    and raw membership restrictions remain intact, including its expiry.
+    """
+    context = get_snapshot(store, snapshot_id)
+    old = context["scope"]
+    allowed = {"thread_id", "include_descendants"}
+    if any(old.get(key) != scope.get(key) for key in (old.keys() | scope.keys()) - allowed):
+        raise AppError("cursor_mismatch", details={"reason": "snapshot_scope_changed"})
+    if not scope.get("thread_id") or (old.get("thread_id") and (
+            scope["thread_id"] != old["thread_id"] and not (old.get("include_descendants") and
+                store.thread_is_descendant(context, scope["thread_id"], old["thread_id"])) or
+            scope.get("include_descendants") and not old.get("include_descendants"))):
+        raise AppError("cursor_mismatch", details={"reason": "snapshot_scope_widened"})
+    stamp = store.clock_us()
+    import hashlib
+    # All analyses reached from the same frozen thread link share one lease.
+    # Repeated navigation must not consume the 128-snapshot budget again.
+    narrowed_id = "qs_" + hashlib.sha256(canonical({"parent": snapshot_id, "scope": scope}).encode("utf-8")).hexdigest()[:32]
+    narrowed = context | {"snapshot_id": narrowed_id, "scope": scope}
+    if context.get("thread_lookup_ready"):
+        narrowed["member_predicate"] = context["member_predicate"] | {
+            "thread_id": scope["thread_id"], "include_descendants": scope.get("include_descendants", False)}
+    encoded = canonical(narrowed)
+    with opened(store.catalog.path) as connection, transaction(connection):
+        connection.execute("DELETE FROM query_snapshots WHERE expires_at<=? OR invalidated=1", (stamp,))
+        existing = connection.execute("SELECT context_json FROM query_snapshots WHERE snapshot_id=?", (narrowed_id,)).fetchone()
+        if existing:
+            if existing[0] != encoded:
+                raise AppError("integrity_failed", details={"reason": "snapshot_identity_conflict"})
+            connection.execute("UPDATE query_snapshots SET last_used_at=? WHERE snapshot_id=?", (stamp, narrowed_id))
+            return narrowed
+        count, size = connection.execute("SELECT COUNT(*),COALESCE(SUM(length(CAST(context_json AS BLOB))),0) FROM query_snapshots").fetchone()
+        if count >= 128 or size + len(encoded.encode("utf-8")) > 256 * 1024 * 1024:
+            raise AppError("busy", details={"reason": "snapshot_budget"})
+        connection.execute("INSERT INTO query_snapshots VALUES(?,?,?,?,?,0)",
+            (narrowed["snapshot_id"], encoded, stamp, context["expires_at"], stamp))
+    return narrowed
 
 
 def retire_generation(store, day, generation_id, *, force=False):

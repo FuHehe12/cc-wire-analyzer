@@ -13,8 +13,10 @@ def parameters(*, extra=None):
     props = dict(public_definitions()["Scope"]["properties"])
     props.pop("time_mode")
     # Null is an internal normalized value, never a query-string value.
-    for name in ("since", "until", "session", "exclude_session", "client_session_id", "tool"):
+    for name in ("since", "until", "session", "exclude_session", "client_session_id", "thread_id", "launch_id", "line_id", "tool"):
         props[name] = TEXT
+    props["thread_id"] = TEXT | {"description": "Stable CCWA conversation thread. All analysis operations use this same scope."}
+    props["include_descendants"] = {"type": "boolean", "description": "Include evidenced descendant threads; requires thread_id. Default false. Missing relationships remain unknown."}
     props["star"] = {"type": "boolean"}
     for name in ("client", "protocol", "provider", "model", "kind", "status"):
         props[name] = dict(props[name], minItems=1)
@@ -43,7 +45,7 @@ def summary_schema():
         "started_at": {"type": "string", "format": "date-time"},
         "fidelity": {"enum": ["exact", "reconstructed"]}, "limitations": {"type": "array", "items": TEXT},
         **{name: TEXT for name in ("capture_state", "parse_state", "status", "membership", "kind", "upstream")},
-        **{name: NULLTEXT for name in ("client_session_id", "session_id", "turn_id", "actor_id", "client", "protocol", "provider", "model", "preview")},
+        **{name: NULLTEXT for name in ("client_session_id", "session_id", "turn_id", "actor_id", "thread_id", "thread_identity_state", "launch_id", "line_id", "client", "protocol", "provider", "model", "preview")},
         "duration": NULLNUMBER, "usage": object_schema({name: {"type": ["integer", "null"], "minimum": 0}
             for name in ("input", "input_total", "output", "cache_read", "cache_write", "reasoning")}),
         "changes": object_schema({"parameters": changes}),

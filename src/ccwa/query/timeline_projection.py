@@ -110,8 +110,10 @@ def summary_membership(row, timeline):
     if timeline is None:
         return row
     member, turn = timeline["membership"], timeline["turn"]
+    thread = timeline.get("thread") or {}
     return row | {"membership": "computed", "client_session_id": member["client_session_id"],
         "session_id": member["session_id"], "actor_id": member["actor_id"],
+        "thread_id": thread.get("thread_id"), "thread_identity_state": thread.get("identity_state"),
         "turn_id": turn["turn_id"] if turn else None, "client": timeline["client"],
         "preview": timeline.get("input_preview"),
         "kind": timeline["classification"]["kind"],

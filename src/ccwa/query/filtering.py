@@ -18,7 +18,7 @@ def matches(row, scope, local_source, *, without=None):
         return False
     if selected("until") and scope.until and instant >= scope.until:
         return False
-    for field in ("session", "client_session_id", "tool", "star"):
+    for field in ("session", "client_session_id", "launch_id", "line_id", "tool", "star"):
         value = getattr(scope, field)
         if value is None or not selected(field):
             continue
@@ -32,6 +32,10 @@ def matches(row, scope, local_source, *, without=None):
             return False
     if scope.exclude_session and selected("exclude_session") and row.get("session_id") == scope.exclude_session:
         return False
+    if scope.thread_id and selected("thread_id"):
+        if row.get("thread_id") != scope.thread_id and not (
+                scope.include_descendants and scope.thread_id in row.get("_thread_ancestor_ids", ())):
+            return False
     for field in ("client", "protocol", "provider", "model", "kind", "status"):
         values = getattr(scope, field)
         if selected(field) and values and row.get(field) not in values:

@@ -2,7 +2,7 @@
 """Immutable input/output contracts for explicit timeline rebuilds."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections.abc import Mapping
 from typing import Any
 import hashlib
@@ -10,7 +10,7 @@ import hashlib
 from ccwa.core.ids import encode_step_id
 from ccwa.protocol.types import NormalizedExchange, ContentRef, to_dict
 
-RULE_VERSION = "2026-11-04.2"
+RULE_VERSION = "2026-11-07.1"
 
 
 def identity(kind, *values):
@@ -245,6 +245,7 @@ class TimelineResult:
     sessions: tuple[Mapping[str, Any], ...]
     graph: Mapping[str, Any]
     coverage: Mapping[str, Any]
+    thread_by_step: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
     def to_dict(self):
         return to_dict(self)

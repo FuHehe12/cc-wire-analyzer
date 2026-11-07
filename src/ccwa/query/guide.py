@@ -4,14 +4,13 @@ from ccwa.core.schema import dumps
 
 
 USAGE = ("Usage: ccwa serve starts service; no arguments opens desktop. "
-         "GET /api/ai-guide?topic=<operation_id> gives parameters, schemas and errors. "
-         "CLI: help <operation_id> --json; query <operation_id> --param KEY=VALUE. "
-         "UTF-8 percent-encode HTTP values; Windows code pages may corrupt them. "
-         "Reads default to recent data; set source/since/until for history and max_bytes for your budget (Q-05 steps.get: 16384). "
-         "Follow next.page/next.parts unchanged. coverage counts steps, not sessions/parts; null means missing evidence. "
-         "For jobs save next.page; poll jobs.get only in queued/running/cancelling. On succeeded follow saved next.page; result_ref may be internal. failed/cancelled/interrupted are terminal. "
-         "Q-06: chronological tool_call_ids in sessions.get/sessions.turns; tools.get defaults distinct, occurrences=all includes history. Q-10: sessions.timeline fields=relations reads subagent evidence. "
-         "Writes need UUID Idempotency-Key; UI operations require desktop capability and are omitted.")
+         "Help: /api/ai-guide?topic=<operation_id>; CLI help <operation_id> --json; query <operation_id> --param KEY=VALUE. "
+         "Find threads via threads.list/resolve; use thread_id across reads and threads.tree for descendants. "
+         "HTTP values use UTF-8. Reads default recent; history uses source/since/until. Set max_bytes (Q-05: 16384). "
+         "Follow next.page/next.parts unchanged; coverage counts steps; null is unknown. "
+         "Jobs: save next.page, poll jobs.get; on succeeded follow saved link. failed/cancelled/interrupted are terminal. "
+         "Q-06: sessions.turns tool_call_ids; tools.get occurrences=all includes history. "
+         "Q-10: threads.tree or sessions.timeline fields=relations. Writes require UUID Idempotency-Key; UI operations omitted.")
 
 
 def document(operations, usage):
@@ -35,7 +34,10 @@ def index(primary, minimal):
                     continue
                 row = {"operation_id": spec.operation_id, "method": spec.method, "path": spec.path}
                 if detailed:
-                    row.update(question_ids=list(spec.question_ids), summary=spec.summary)
+                    # The directory is a first-call index. Topic help retains
+                    # full descriptions and executable contracts for every route.
+                    summary = spec.summary if len(spec.summary) <= 56 else spec.summary[:53].rsplit(" ", 1)[0]+"…"
+                    row.update(question_ids=list(spec.question_ids), summary=summary)
                 rows.append(row)
             data = document(rows, USAGE if detailed else "Route-only fallback: full metadata is unavailable. " + USAGE)
             if rows and len(dumps(data).encode("utf-8")) <= 7500:

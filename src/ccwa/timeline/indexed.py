@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from ccwa.protocol.types import to_dict
-from ccwa.timeline import indexed_context, indexed_turns, indexed_tools
+from ccwa.timeline import indexed_context, indexed_turns, indexed_tools, threads_indexed
 from ccwa.timeline.timing import measure
 from ccwa.timeline.types import Relation, Evidence, ObjectRef, identity
 
@@ -17,6 +17,7 @@ def rebuild(work, reader):
     work.phase("pair", lambda: indexed_tools.pair(work, reader))
     work.phase("turns", lambda: indexed_turns.build(work, reader))
     work.phase("triggers", lambda: indexed_tools.triggers(work, reader))
+    work.phase("threads", lambda: threads_indexed.rebuild(work))
     work.phase("chronological", lambda: chronological(work))
     work.phase("edges", lambda: edges(work))
 
@@ -74,6 +75,7 @@ def projection(work, step):
             for edge in work.linked("edges", target):
                 edges[edge["relation_id"]] = edge
     return {"step_id": sid, "client": step.client, "membership": to_dict(member),
+        "thread": threads_indexed.projection(work, sid),
         "classification": to_dict(classification), "context": to_dict(context), "timing": to_dict(measure(step)),
         "turn": to_dict(replace(turn, step_ids=(sid,))) if turn else None, "turn_ordinal": work.get("turn_ordinal", sid),
         "node": node, "lane": lane, "edges": list(edges.values()), "groups": groups,

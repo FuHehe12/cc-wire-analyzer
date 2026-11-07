@@ -106,6 +106,8 @@ class FactReadSession:
             candidates = self.raw.catalog.list_locations(limit=max(100, limit-len(result)), before_ingest_seq=before_ingest_seq,
                 catalog_revision=context["catalog_revision"], resolved_days=context["resolved_days"],
                 client_session_id=context.get("member_predicate", {}).get("client_session_id"),
+                thread_id=context.get("member_predicate", {}).get("thread_id"),
+                include_descendants=context.get("member_predicate", {}).get("include_descendants", False),
                 membership_revision=context.get("membership_catalog_revision"))
             if not candidates:
                 break

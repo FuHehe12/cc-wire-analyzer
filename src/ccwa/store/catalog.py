@@ -130,7 +130,7 @@ class Catalog:
         return DayRef(key.source_id, row["day"]), row["ingest_seq"]
 
     def list_locations(self, *, limit=100, before_ingest_seq=None, catalog_revision=None, resolved_days=None,
-                       client_session_id=None, membership_revision=None):
+                       client_session_id=None, membership_revision=None, thread_id=None, include_descendants=False):
         revision = self.revision if catalog_revision is None else catalog_revision
         from ccwa.store.db import canonical
         day_filter = ""
@@ -149,6 +149,11 @@ class Catalog:
                 OR NOT EXISTS(SELECT 1 FROM session_members m WHERE m.source_id=r.source_id AND m.exchange_id=r.exchange_id
                 AND m.valid_from_catalog_revision<=? AND (m.valid_to_catalog_revision IS NULL OR m.valid_to_catalog_revision>?)))"""
             values.extend([client_session_id, *([membership_revision]*4)])
+        if thread_id is not None:
+            from ccwa.store.thread_index import predicate_sql
+            predicate, arguments = predicate_sql(thread_id, include_descendants, membership_revision)
+            day_filter += predicate
+            values.extend(arguments)
         values.append(limit)
         with opened(self.path, readonly=True) as connection:
             rows = connection.execute("""SELECT r.* FROM ingest_receipts r JOIN exchange_locations e
@@ -156,6 +161,14 @@ class Catalog:
               WHERE r.state='ready' AND r.ready_catalog_revision<=? AND r.ingest_seq<?"""+day_filter+
               " ORDER BY r.ingest_seq DESC LIMIT ?", values).fetchall()
         return [dict(row) for row in rows]
+
+    def thread_ids_for_steps(self, step_ids):
+        from ccwa.store.thread_index import for_steps
+        return for_steps(self, step_ids)
+
+    def thread_lookup_complete(self, step_ids):
+        from ccwa.store.thread_index import complete_for_steps
+        return complete_for_steps(self, step_ids)
 
     def days(self):
         with opened(self.path, readonly=True) as connection:

@@ -75,6 +75,7 @@ class DiscoveryService:
         options = {"fields": self.fields(raw_fields)} if operation == "ui.filters.get" else {}
         if args.get("snapshot_id"):
             context = self.derived.get_snapshot(args["snapshot_id"])
+            context = self.reads.narrow_context(context, args)
             scope = restored_scope(context["scope"])
             for key, value in args.items():
                 if key in context["scope"] and value != context["scope"][key]:

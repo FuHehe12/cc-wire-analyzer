@@ -27,6 +27,7 @@ def _registry():
     from ccwa.query.job_contracts import register_jobs
     from ccwa.query.settings_contracts import register_settings
     from ccwa.query.timeline_contracts import register_timeline
+    from ccwa.query.thread_contracts import register_threads
     from ccwa.query.management_contracts import register_management
     from ccwa.query.snapshot_reads import register_snapshot_reads
     from ccwa.query.usage import register_usage
@@ -47,6 +48,7 @@ def _registry():
     register_updates(registry, lambda operation, arguments: unavailable(), lambda arguments: unavailable())
     register_system(registry, lambda arguments: unavailable(), lambda arguments: unavailable())
     register_timeline(registry, lambda operation, arguments: unavailable())
+    register_threads(registry, lambda operation, arguments: unavailable())
     register_management(registry, lambda operation, arguments: unavailable(), rebuild_enabled=True)
     register_snapshot_reads(registry, lambda operation, arguments: unavailable())
     register_storage_catalog(registry, lambda arguments: unavailable())
@@ -94,6 +96,9 @@ def _parser() -> argparse.ArgumentParser:
     invoke.add_argument("operation")
     invoke.add_argument("--json", dest="input_json", help="JSON input object; stdin when omitted")
     invoke.add_argument("--idempotency-key", help="Required UUID, reused only for retries of this input")
+    for name in sorted({name for spec in registry.specs() if spec.method == "POST"
+                        for name in re.findall(r"\{([a-z_]+)\}", spec.path)}):
+        invoke.add_argument("--" + name, dest="path_" + name, help="Registered object identifier")
     legacy = sub.add_parser("convert-legacy", help="Convert copies of 0.4 recordings into a verified new .ccwa bundle; never deletes inputs")
     legacy.add_argument("--input", action="append", required=True, help="JSONL, pack directory, .ccwa archive or .ccwz; repeat in original ingest order")
     legacy.add_argument("--output", required=True, help="New .ccwa output file")
@@ -176,7 +181,7 @@ async def _query(config, operation: str, pairs: list[tuple[str, str]], path_valu
         return 1
 
 
-async def _invoke(config, operation, body, key):
+async def _invoke(config, operation, body, key, path_values=None):
     import httpx
     from ccwa.app.discovery import verify
     from ccwa.app.files import read_json
@@ -185,6 +190,13 @@ async def _invoke(config, operation, body, key):
     if spec.audience != "shared" or spec.method != "POST":
         raise AppError("capability_required")
     registry.validate_body(operation, body)
+    from urllib.parse import quote
+    path = spec.path
+    for name in re.findall(r"\{([a-z_]+)\}", path):
+        value = (path_values or {}).get(name)
+        if not value:
+            raise AppError("bad_parameter", details={"field": name, "reason": "object_id_required"})
+        path = path.replace("{" + name + "}", quote(value, safe=""))
     from uuid import UUID
     try:
         if str(UUID(key)) != key.lower():
@@ -196,7 +208,7 @@ async def _invoke(config, operation, body, key):
         raise AppError("capability_unavailable", message="Service unavailable; run serve first")
     try:
         async with httpx.AsyncClient(trust_env=False, timeout=30) as client:
-            response = await client.post(f"http://127.0.0.1:{current['port']}{spec.path}",
+            response = await client.post(f"http://127.0.0.1:{current['port']}{path}",
                                          json=body, headers={"Idempotency-Key": key})
     except httpx.HTTPError:
         raise AppError("capability_unavailable", message="Service unavailable; retry with the same idempotency key") from None
@@ -276,7 +288,8 @@ def main(argv: list[str] | None = None) -> int:
                 body = json.loads(value)
             except (ValueError, UnicodeError):
                 raise AppError("bad_parameter", details={"field": "body", "reason": "invalid_json"}) from None
-            return asyncio.run(_invoke(config, args.operation, body, args.idempotency_key))
+            paths = {name[5:]: value for name, value in vars(args).items() if name.startswith("path_") and value}
+            return asyncio.run(_invoke(config, args.operation, body, args.idempotency_key, paths))
         pairs = []
         for item in args.param:
             key, separator, value = item.partition("=")

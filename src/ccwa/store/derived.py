@@ -68,6 +68,8 @@ class DerivedStore:
                 if connection.execute("SELECT version FROM client_session_lookup_meta").fetchone()[0] != 1:
                     raise AppError("source_unavailable", details={"reason": "client_session_lookup_schema"})
             connection.executescript(PUBLICATION_SCHEMA)
+            from ccwa.store.thread_index import start
+            start(connection)
         self.cache.start()
         return self
 
@@ -252,6 +254,18 @@ class DerivedStore:
     def get_snapshot(self, snapshot_id):
         from ccwa.store.snapshots import get_snapshot
         return get_snapshot(self, snapshot_id)
+
+    def narrow_snapshot(self, snapshot_id, scope):
+        from ccwa.store.snapshots import narrow_snapshot
+        return narrow_snapshot(self, snapshot_id, scope)
+
+    def thread_is_descendant(self, context, child, parent):
+        from ccwa.store.thread_index import is_descendant
+        return is_descendant(self, context, child, parent)
+
+    def thread_history(self, thread_id, context):
+        from ccwa.store.thread_history import resolve
+        return resolve(self, thread_id, context)
 
     def release_snapshot(self, snapshot_id):
         with opened(self.catalog.path) as connection, transaction(connection):

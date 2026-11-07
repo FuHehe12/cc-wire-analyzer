@@ -44,7 +44,26 @@ async def raw_response(request, services, arguments):
     ranges = request.headers.getall("Range", [])
     if len(ranges) > 1:
         raise AppError("range_invalid")
-    context = await asyncio.to_thread(services.capture.derived.get_snapshot, arguments["snapshot_id"]) if arguments.get("snapshot_id") else None
+    context = await asyncio.to_thread(scoped_context, services.capture.reads,
+        request.match_info["id"], arguments)
     data, headers, status = await asyncio.to_thread(read, services.capture.store,
         request.match_info["id"], arguments["direction"], ranges[0] if ranges else None, context)
     return web.Response(body=data, status=status, headers=headers, content_type="application/octet-stream")
+
+
+def scoped_context(reads, step_id, arguments):
+    """Raw bytes honor the same frozen thread scope as their outline links."""
+    from ccwa.query.filtering import matches
+    options = {key: value for key, value in arguments.items() if key != "direction"}
+    if not options:
+        return None
+    options["_context"] = {"path": {"id": step_id}}
+    with reads.derived.read_session():
+        context, scope, *_ = reads.context("steps.raw", options)
+        if scope.thread_id and "timeline" not in context["capabilities"]:
+            raise AppError("capability_unavailable", details={"required_capabilities": ["timeline"]})
+        record = reads.raw.project_at(step_id, context)
+        _, predicate, _, _ = reads.project(record, context)
+        if not matches(predicate, scope, str(reads.raw.catalog.source_id)):
+            raise AppError("not_found")
+        return context

@@ -55,11 +55,13 @@ class ArtifactStore:
         self.clock_us = clock_us or now_us
 
     def start(self, *, recover=True):
+        from ccwa.store.thread_annotations import initialize
         exists = self.path.exists()
         with opened(self.path) as connection:
             if not exists:
                 connection.executescript(ARTIFACT_SCHEMA)
             schema_version(connection)
+            initialize(connection)
             integrity(connection)
         if recover:
             self.recover()
@@ -320,3 +322,42 @@ class ArtifactStore:
                         raise AppError("revision_conflict", details={"field": "annotation"})
                     continue
                 save_annotation(connection, annotation["target_step_id"], 0, annotation["star"], annotation["note"], self.clock_us())
+
+    def get_thread_annotation(self, thread_id, *, as_of_revision=None):
+        from ccwa.store.thread_annotations import get
+        with opened(self.path, readonly=True) as connection:
+            return get(connection, thread_id, as_of_revision)
+
+    def save_thread_annotation(self, thread_id, source_id, *, expected_revision,
+                               title=None, tags=None, note=None, reservation=None):
+        from ccwa.store.thread_annotations import save
+        with opened(self.path) as connection, transaction(connection):
+            stamp = self.clock_us()
+            result = save(connection, thread_id, source_id, expected_revision, stamp,
+                          title=title, tags=tags, note=note)
+            if reservation is not None:
+                self._owned(connection, reservation)
+                connection.execute("""UPDATE idempotency_records SET state='completed',response_ref_json=?,finished_at=?,expires_at=?
+                  WHERE principal_scope=? AND operation_id=? AND idempotency_key=?""",
+                  (canonical({"status": 200, "data": result}), stamp, stamp+86400_000_000,
+                   reservation.principal, reservation.operation, reservation.key))
+            return result
+
+    def export_thread_annotations(self, thread_ids):
+        from ccwa.store.thread_annotations import export
+        with opened(self.path, readonly=True) as connection:
+            return export(connection, thread_ids)
+
+    def has_thread_annotations(self, source_ids):
+        with opened(self.path, readonly=True) as connection:
+            return any(connection.execute("SELECT 1 FROM thread_annotations WHERE source_id=? AND valid_to_revision IS NULL LIMIT 1",
+                (source,)).fetchone() for source in source_ids)
+
+    def import_thread_annotations(self, rows):
+        from ccwa.store.thread_annotations import import_rows
+        with opened(self.path) as connection, transaction(connection):
+            import_rows(connection, rows, self.clock_us)
+
+    def import_bundle_annotations(self, annotations, thread_annotations, *, import_id=None):
+        from ccwa.store.bundle_annotations import import_metadata
+        return import_metadata(self, annotations, thread_annotations, import_id)

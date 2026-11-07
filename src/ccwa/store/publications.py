@@ -30,7 +30,8 @@ def publish_roots(store, refs, members):
                 day = DayRef(key.source_id, member["day"])
                 if (str(day.source_id), day.day.isoformat()) not in keys:
                     raise bad_parameter("members", "duplicate_or_unpublished_member")
-                if not isinstance(member["session_id"], str) or not member["session_id"] or member["membership_state"] != "computed":
+                if (not member.get("session_id") and not member.get("thread_id")) or (
+                        member.get("session_id") is not None and not isinstance(member["session_id"], str)) or member["membership_state"] != "computed":
                     raise bad_parameter("members", "invalid_membership")
                 try:
                     connection.execute("INSERT INTO staged_members VALUES(?,?,?)", (str(key.source_id), str(key.exchange_id), canonical(member)))
@@ -48,11 +49,14 @@ def publish_roots(store, refs, members):
         from ccwa.store.cache_policy import published
         published(connection, keys, store.clock_us(), timeline=members is not None)
         if members is not None:
+            from ccwa.store.thread_index import close_members, publish_member
+            close_members(connection, keys, revision)
             for source, day in keys:
                 connection.execute("UPDATE session_members SET valid_to_catalog_revision=? WHERE source_id=? AND day=? AND valid_to_catalog_revision IS NULL",
                                    (revision, source, day))
             member_digest = hashlib.sha256(b"[")
             client_keys_complete = True
+            thread_keys_complete = True
             for index, staged_member in enumerate(connection.execute("SELECT value FROM staged_members ORDER BY source,exchange")):
                 if index:
                     member_digest.update(b",")
@@ -64,13 +68,17 @@ def publish_roots(store, refs, members):
                                          (member["source_id"], member["exchange_id"])).fetchone()
                 if row is None or row[0] != member["day"]:
                     raise AppError("source_unavailable", details={"reason": "member_fact_missing"})
-                connection.execute("INSERT INTO session_members VALUES(?,?,?,?,NULL,?,?,?,?,?)", (
-                    member["session_id"], member["source_id"], member["exchange_id"], revision, member["day"],
-                    ref["generation_id"], ref["cache_revision"], member["started_utc_us"], member["membership_state"]))
-                connection.execute("INSERT INTO client_session_members VALUES(?,?,?,?)",
-                    (member["source_id"], member["exchange_id"], revision, member.get("client_session_id")))
+                if member["session_id"]:
+                    connection.execute("INSERT INTO session_members VALUES(?,?,?,?,NULL,?,?,?,?,?)", (
+                        member["session_id"], member["source_id"], member["exchange_id"], revision, member["day"],
+                        ref["generation_id"], ref["cache_revision"], member["started_utc_us"], member["membership_state"]))
+                    connection.execute("INSERT INTO client_session_members VALUES(?,?,?,?)",
+                        (member["source_id"], member["exchange_id"], revision, member.get("client_session_id")))
+                thread_keys_complete = publish_member(connection, member, revision) and thread_keys_complete
             if client_keys_complete:
                 connection.execute("INSERT INTO client_session_publications VALUES(?)", (revision,))
+            if thread_keys_complete:
+                connection.execute("INSERT INTO thread_publications VALUES(?)", (revision,))
             sources = {key[0] for key in keys}
             member_digest.update(b"]")
             connection.execute("INSERT INTO timeline_publications VALUES(?,?,?,?,?,'ready')",

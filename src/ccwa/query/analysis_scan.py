@@ -66,8 +66,15 @@ def scan(service, job, run, context):
                         matched = matches(predicate, scope, str(service.raw.catalog.source_id))
                         # Missing parse/membership cannot prove that a content filter excluded a step.
                         uncertain = normalized is None and any((scope.protocol, scope.provider, scope.model, scope.kind, scope.tool))
-                        if matched or uncertain:
+                        from ccwa.query.discovery_facets import match_state
+                        uncertain = uncertain or (bool(scope.thread_id) and
+                            match_state(predicate, scope, str(service.raw.catalog.source_id), normalized) is None)
+                        if matched:
                             add_coverage(state["coverage"], row)
+                        elif uncertain:
+                            state["coverage"]["pending"] += 1
+                            state["coverage"]["complete"] = False
+                            state["coverage"]["reasons"] = sorted(set(state["coverage"]["reasons"] + ["filter_unknown"]))
                         if matched:
                             if operation == "stats.get":
                                 statistics(batch, state, row, options)
@@ -145,6 +152,7 @@ def search(service, batch, state, row, parsed, day, root, options, context, chec
             key = f"{(1 << 63)-row['ingest_seq']:020}/{ordinals[ref['read_ref']]:010}/{start:020}/{end:020}"
             batch.put("items", key, {"step_id": row["step_id"], "source_id": row["source_id"],
                 "session_id": row["session_id"], "client_session_id": row["client_session_id"],
+                "thread_id": row["thread_id"],
                 "part_id": ref["part_id"], "field": ref["field"], "zone": candidate["zone"],
                 "start_char": start, "end_char": end, "snippet": snippet, "source_refs": item["part"]["source_refs"],
                 "match_kind": options["match"], "read_link": service.reads.timeline.part_link(row["step_id"], ref, context["snapshot_id"])})

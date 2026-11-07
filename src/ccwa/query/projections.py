@@ -48,6 +48,8 @@ def summary(record, normalized, annotation, membership=None):
         "limitations": ["from_0.4", "http_bytes_not_recorded", "arrival_times_not_recorded"] if record.get("legacy") else [],
         "status": status(record, normalized), "client_session_id": None,
         "session_id": relation.get("session_id"), "turn_id": relation.get("turn_id"), "actor_id": relation.get("actor_id"),
+        "thread_id": None, "thread_identity_state": None,
+        "launch_id": record.get("launch_id"), "line_id": record.get("line_id"),
         "membership": relation["state"], "client": record["client_hint"],
         "protocol": parsed.get("protocol"), "provider": parsed.get("provider"), "model": request.get("model"),
         "kind": special["kind"] if special else "other", "upstream": record["upstream_safe"],

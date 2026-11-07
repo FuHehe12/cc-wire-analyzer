@@ -70,6 +70,7 @@ class Forwarder:
             if line.capture_enabled:
                 handle = self.recorder.begin({
                     "line_id": line.line_id, "method": request.method,
+                    "launch_id": line.launch_id,
                     "path": recording_target(raw_path), "upstream_safe": authority,
                     "client_hint": line.client, "provider_hint": line.provider_hint,
                     "request_headers": recording_headers(list(request.raw_headers)),

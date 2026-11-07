@@ -16,7 +16,7 @@ REQUEST_KINDS = ("main", "subagent", "title", "compact", "security", "count_toke
 STATUS_VALUES = ("ok", "upstream_error", "network_error", "cancelled", "interrupted", "pending", "unknown")
 REPEATED_FIELDS = frozenset({"client", "protocol", "provider", "model", "kind", "status"})
 SCOPE_FIELDS = REPEATED_FIELDS | frozenset({"source", "since", "until", "session",
-                                          "exclude_session", "client_session_id", "tool", "star"})
+    "exclude_session", "client_session_id", "thread_id", "include_descendants", "launch_id", "line_id", "tool", "star"})
 PAGE_FIELDS = frozenset({"limit", "max_bytes", "view", "format", "cursor", "snapshot_id"})
 QueryInput = Mapping[str, Any] | Iterable[tuple[str, Any]]
 
@@ -90,6 +90,10 @@ class Scope:
     session: str | None = None
     exclude_session: str | None = None
     client_session_id: str | None = None
+    thread_id: str | None = None
+    include_descendants: bool = False
+    launch_id: str | None = None
+    line_id: str | None = None
     client: tuple[str, ...] = ()
     protocol: tuple[str, ...] = ()
     provider: tuple[str, ...] = ()
@@ -104,6 +108,8 @@ class Scope:
         return {"source": self.source, "since": utc_text(self.since), "until": utc_text(self.until),
                 "session": self.session, "exclude_session": self.exclude_session,
                 "client_session_id": self.client_session_id, "client": list(self.client),
+                "thread_id": self.thread_id, "include_descendants": self.include_descendants,
+                "launch_id": self.launch_id, "line_id": self.line_id,
                 "protocol": list(self.protocol), "provider": list(self.provider),
                 "model": list(self.model), "kind": list(self.kind), "status": list(self.status),
                 "tool": self.tool, "star": self.star, "time_mode": self.time_mode}
@@ -142,7 +148,7 @@ def parse_scope_page(params: QueryInput, *, now: datetime,
         if name not in REPEATED_FIELDS and len(raw) != 1:
             raise bad_parameter(name, "duplicate_parameter")
     single = {name: raw[0] for name, raw in values.items() if name not in REPEATED_FIELDS}
-    source = single.get("source", "local")
+    source = single.get("source", "all" if "thread_id" in single else "local")
     if source not in ("local", "all"):
         source = str(parse_uuid(source))
     session = _opaque(single["session"], "session") if "session" in single else None
@@ -150,6 +156,16 @@ def parse_scope_page(params: QueryInput, *, now: datetime,
     if session is not None and excluded is not None:
         raise bad_parameter("exclude_session", "mutually_exclusive_with_session")
     client_session = _text(single["client_session_id"], "client_session_id") if "client_session_id" in single else None
+    thread_id = _opaque(single["thread_id"], "thread_id") if "thread_id" in single else None
+    descendants = single.get("include_descendants", False)
+    if descendants in ("true", "false"):
+        descendants = descendants == "true"
+    if type(descendants) is not bool:
+        raise bad_parameter("include_descendants", "expected_boolean")
+    if descendants and thread_id is None:
+        raise bad_parameter("include_descendants", "thread_id_required")
+    launch_id = str(parse_uuid(single["launch_id"], "launch_id")) if "launch_id" in single else None
+    line_id = str(parse_uuid(single["line_id"], "line_id")) if "line_id" in single else None
     since = parse_timestamp(single["since"], "since") if "since" in single else None
     until = parse_timestamp(single["until"], "until") if "until" in single else None
     current = now.astimezone(timezone.utc)
@@ -159,7 +175,7 @@ def parse_scope_page(params: QueryInput, *, now: datetime,
         time_mode = "explicit"
     elif session is not None:
         time_mode = "session"
-    elif client_session is not None or default_range == "all":
+    elif any((client_session, thread_id, launch_id, line_id)) or default_range == "all":
         time_mode = "all"
     elif default_range == "object":
         time_mode = "object"
@@ -182,6 +198,7 @@ def parse_scope_page(params: QueryInput, *, now: datetime,
             raise bad_parameter("star", "expected_boolean")
     scope = Scope(source=source, since=since, until=until, session=session,
                   exclude_session=excluded, client_session_id=client_session, **repeated,
+                  thread_id=thread_id, include_descendants=descendants, launch_id=launch_id, line_id=line_id,
                   tool=_text(single["tool"], "tool") if "tool" in single else None,
                   star=star, time_mode=time_mode)
     view, format_name = single.get("view", default_view), single.get("format", "json")

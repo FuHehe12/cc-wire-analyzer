@@ -17,6 +17,7 @@ from ccwa.timeline.signals import extract
 from ccwa.timeline.timing import measure
 from ccwa.timeline.tools import pair
 from ccwa.timeline.turns import build_turns
+from ccwa.timeline.threads import build as build_threads
 from ccwa.timeline.types import (TimelineResult, RULE_VERSION, identity, ContextBudget,
                                  RequestClassification, ContextCandidates, Membership)
 
@@ -96,13 +97,14 @@ def rebuild(steps, *, content_reader=None, budget=None, checkpoint=None):
                                 "membership_state": "reported", "coverage": {"days": sorted({s.day for s in entries}),
                                     "reasons": sorted({r for s in entries for r in members[s.step_id].reasons})}}))
     graph = project(steps, members, classifications, relations, turns, retries)
+    threads = build_threads(steps, members, signals, relations, pairing.calls, classifications)
     return TimelineResult(RULE_VERSION, freeze(members), freeze(classifications), freeze(contexts), relations,
                           turns, retries, pairing, freeze(timings), tuple(sessions), graph,
                           freeze({"total_steps": len(steps), "processed_steps": len(steps),
                                   "days": sorted({s.day for s in steps}), "reasons": sorted(set(reasons)),
                                   "reported_memberships": sum(m.confidence == "reported" for m in members.values()),
                                   "unresolved_memberships": sum(m.confidence == "unresolved" for m in members.values()),
-                                  "classification_accuracy": None}))
+                                  "classification_accuracy": None}), freeze(threads))
 
 
 def apply_commits(changed_step_ids, reverse_dependencies, *, rule_version_changed=False, maximum=1000):

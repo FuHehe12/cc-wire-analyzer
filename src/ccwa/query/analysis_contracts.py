@@ -21,7 +21,7 @@ def counts():
 
 def search_hit():
     return object_schema({**{key: TEXT for key in ("step_id", "source_id", "part_id", "field", "zone", "snippet", "read_link")},
-        "session_id": NULLTEXT, "client_session_id": NULLTEXT, "start_char": COUNT, "end_char": COUNT,
+        "session_id": NULLTEXT, "client_session_id": NULLTEXT, "thread_id": NULLTEXT, "start_char": COUNT, "end_char": COUNT,
         "source_refs": OBJECTS, "match_kind": {"enum": ["literal", "fts"]}})
 
 

@@ -13,7 +13,7 @@ CAPABILITIES = {"protocol": "protocol", "provider": "protocol", "model": "protoc
 
 def required(scope):
     result = {CAPABILITIES[field] for field in FIELDS if getattr(scope, field) and field in CAPABILITIES}
-    if scope.session or scope.exclude_session or scope.client_session_id:
+    if scope.session or scope.exclude_session or scope.client_session_id or scope.thread_id:
         result.add("timeline")
     return result
 
@@ -34,13 +34,15 @@ def undecided(row, parsed):
         fields.update(field for field in ("protocol", "provider", "model") if row.get(field) is None)
         fields.add("tool")
     if row.get("membership") in {"not_computed", "pending"}:
-        fields.update(("session", "exclude_session", "client_session_id", "kind"))
+        fields.update(("session", "exclude_session", "client_session_id", "thread_id", "kind"))
+    if row.get("thread_id") is None:
+        fields.add("thread_id")
     return fields
 
 
 def match_state(row, scope, local, parsed, *, without=None):
     unknown = undecided(row, parsed)-{without}
-    changes = {field: None if field in {"tool", "session", "exclude_session", "client_session_id"} else ()
+    changes = {field: None if field in {"tool", "session", "exclude_session", "client_session_id", "thread_id"} else ()
                for field in unknown}
     if not matches(row, replace(scope, **changes), local, without=without):
         return False

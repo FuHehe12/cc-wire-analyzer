@@ -146,6 +146,7 @@ class AnalysisService:
         args.setdefault("max_bytes", BYTE_BUDGETS[operation])
         if args.get("snapshot_id"):
             context = self.derived.get_snapshot(args["snapshot_id"])
+            context = self.reads.narrow_context(context, args)
             scope = restored_scope(context["scope"])
             for key, value in args.items():
                 if key in context["scope"] and value != context["scope"][key]:
@@ -158,10 +159,13 @@ class AnalysisService:
             context = self.derived.freeze(scope.to_dict(), operation, "analysis_stable", self.reads.resolve_days(scope),
                 session_id=scope.session, exclude_session=scope.exclude_session)
         required = "search" if operation == "search.list" else "timeline" if operation == "tools.result" or any(
-            (scope.session, scope.exclude_session, scope.client_session_id, scope.kind)) else "protocol"
+            (scope.session, scope.exclude_session, scope.client_session_id, scope.thread_id, scope.kind,
+             "thread_id" in options.get("group_by", ()))) else "protocol"
         if context["resolved_days"] and required not in context["capabilities"]:
             raise AppError("capability_unavailable", details={"required_capabilities": [required],
                 "enabled_capabilities": context["capabilities"], "state": "not_enabled"})
+        if scope.thread_id and context["resolved_days"] and "timeline" not in context["capabilities"]:
+            raise AppError("capability_unavailable", details={"required_capabilities": ["timeline"], "state": "not_enabled"})
         return context, scope, page, options, path, {}
 
     def link(self, operation, context, scope, page, options, path, position):

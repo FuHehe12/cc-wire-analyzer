@@ -85,6 +85,7 @@ class TimelineService:
             args.setdefault("max_bytes", 32768)
         if args.get("snapshot_id"):
             context = self.derived.get_snapshot(args["snapshot_id"])
+            context = self.reads.narrow_context(context, args)
             scope = self.route_scope(restored_scope(context["scope"]), operation, path)
             for name, item in args.items():
                 if name in context["scope"] and item != scope.to_dict()[name]:
@@ -149,6 +150,8 @@ class TimelineService:
                     continue
                 row = summary_membership(row, item)
                 predicate.update(row)
+                from ccwa.query.thread_scope import predicate_membership
+                predicate_membership(predicate, item)
                 if extras and extras.get("turn_id") and row["turn_id"] != extras["turn_id"]:
                     continue
                 if matches(predicate, scope, str(self.raw.catalog.source_id)):

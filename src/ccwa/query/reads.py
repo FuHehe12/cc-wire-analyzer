@@ -33,6 +33,12 @@ class ReadService:
         # The reciprocal adapter uses this instance, avoiding constructor cycles.
         from ccwa.query.timeline_service import TimelineService
         self.timeline = TimelineService(raw, derived, artifacts, reads=self, jobs=jobs)
+        from ccwa.query.thread_service import ThreadService
+        self.threads = ThreadService(self)
+
+    def narrow_context(self, context, arguments):
+        from ccwa.query.thread_scope import narrow_context
+        return narrow_context(self, context, arguments)
 
     async def execute(self, operation, arguments):
         from ccwa.query.prepared_reads import execute_prepared
@@ -62,6 +68,7 @@ class ReadService:
             return context, scope, page, options, value["p"], path
         if arguments.get("snapshot_id"):
             context = self.derived.get_snapshot(arguments["snapshot_id"])
+            context = self.narrow_context(context, arguments)
             scope = restored_scope(context["scope"])
             for name, item in arguments.items():
                 if name in context["scope"] and item != context["scope"][name]:
@@ -116,13 +123,16 @@ class ReadService:
         if annotation is None:
             annotation = self.artifacts.get_annotation(record["step_id"], as_of_revision=context["annotation_revision"])
         row = summary(record, normalized, annotation)
+        timeline = None
         if membership and "timeline" in context.get("capabilities", ()):
             from ccwa.query.timeline_projection import summary_membership
-            row = summary_membership(row, self.timeline.entity(record, context, compact=compact))
+            timeline = self.timeline.entity(record, context, compact=compact)
+            row = summary_membership(row, timeline)
         predicate = dict(row, started_utc_us=record["started_utc_us"],
             tool_names=[part["payload"].get("name") for part in normalized["parts"]
                         if part["kind"] == "tool_call"] if normalized else [])
-        return row, predicate, normalized, ref
+        from ccwa.query.thread_scope import predicate_membership
+        return row, predicate_membership(predicate, timeline), normalized, ref
 
     @staticmethod
     def envelope(data, context, stats, next_page=None, parts=()):
@@ -142,6 +152,8 @@ class ReadService:
             return self._read(operation, arguments)
 
     def _read(self, operation, arguments):
+        if operation.startswith("threads."):
+            return self.threads.read(operation, arguments)
         if operation.startswith(("sessions.", "tools.")):
             return self.timeline.read(operation, arguments)
         fields = arguments.get("fields", "summary")
@@ -152,7 +164,7 @@ class ReadService:
         if operation == "steps.list" and fields in {"timing", "changes"}:
             return self.timeline.read(operation, arguments)
         context, scope, page, extras, position, path = self.context(operation, arguments)
-        if any((scope.session, scope.exclude_session, scope.client_session_id, scope.kind)) and context["resolved_days"] and "timeline" not in context["capabilities"]:
+        if any((scope.session, scope.exclude_session, scope.client_session_id, scope.thread_id, scope.kind)) and context["resolved_days"] and "timeline" not in context["capabilities"]:
             raise AppError("capability_unavailable", details={"required_capabilities": ["timeline"],
                 "enabled_capabilities": context["capabilities"], "state": "not_enabled"})
         if operation == "steps.list":
@@ -238,7 +250,9 @@ class ReadService:
             for record in records:
                 row, predicate, normalized, _ = self.project(record, context)
                 needs_parse = any(getattr(scope, field) for field in ("protocol", "provider", "model", "kind", "tool"))
-                unknown = needs_parse and normalized is None
+                from ccwa.query.discovery_facets import match_state
+                unknown = (needs_parse and normalized is None) or (
+                    bool(scope.thread_id) and match_state(predicate, scope, str(self.raw.catalog.source_id), normalized) is None)
                 matched = matches(predicate, scope, str(self.raw.catalog.source_id))
                 if matched:
                     candidate = self.envelope({"items": items+[row]}, context, stats,

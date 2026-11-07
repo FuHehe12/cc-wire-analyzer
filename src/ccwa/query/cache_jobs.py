@@ -35,10 +35,10 @@ class CacheJobs:
             timeline=args["timeline"])
 
     def ensure(self, scope, operation, ordering, days):
-        if not days or operation in {"sources.list", "sources.dates", "steps.raw"}:
+        if not days or operation in {"sources.list", "sources.dates"} or (operation == "steps.raw" and not scope.get("thread_id")):
             return
-        timeline = ordering == "timeline_stable" or operation.startswith(("sessions.", "tools.")) or any(
-            scope.get(key) for key in ("session", "exclude_session", "client_session_id", "kind"))
+        timeline = ordering == "timeline_stable" or operation.startswith(("sessions.", "tools.", "threads.")) or any(
+            scope.get(key) for key in ("session", "exclude_session", "client_session_id", "thread_id", "kind"))
         states = self.cache.states()
         sources = {str(day.source_id) for day in days}
         if timeline:

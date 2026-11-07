@@ -152,7 +152,8 @@ def test_storage_failure_keeps_forwarding_and_reports_health(server, fake_upstre
     selected = line(server, fake_upstream.url, token)
     assert start(server, [selected["line_id"]], token).status_code == 200
     # Only this test's new data home: a directory blocks creating raw.sqlite.
-    blocked = isolated_env.home / "local" / datetime.now(timezone.utc).date().isoformat() / "raw.sqlite"
+    # The application partitions captures by the host's local calendar date.
+    blocked = isolated_env.home / "local" / datetime.now().astimezone().date().isoformat() / "raw.sqlite"
     blocked.mkdir(parents=True)
     with httpx.Client(trust_env=False, timeout=5) as client:
         result = client.post(selected["proxy_url"] + "/v1/messages", json={"stream": False})

@@ -24,6 +24,7 @@ from ccwa.query.read_contracts import register_reads
 from ccwa.query.job_contracts import register_jobs
 from ccwa.query.settings_contracts import register_settings
 from ccwa.query.timeline_contracts import register_timeline
+from ccwa.query.thread_contracts import register_threads
 from ccwa.query.management_contracts import register_management
 from ccwa.query.snapshot_reads import register_snapshot_reads
 from ccwa.query.usage import register_usage, read_usage
@@ -98,6 +99,7 @@ class Services:
             register_updates(self.registry, self.capture.update, self.prepare_update)
             register_system(self.registry, self.system_info, self.stop_service)
             register_timeline(self.registry, self.capture.read)
+            register_threads(self.registry, self.capture.read)
             register_management(self.registry, self.capture.manage, rebuild_enabled=True)
             register_snapshot_reads(self.registry, self.capture.snapshots)
             register_storage_catalog(self.registry, self.capture.catalog)
