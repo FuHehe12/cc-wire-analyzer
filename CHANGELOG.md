@@ -1,6 +1,6 @@
 # 变更记录
 
-开头是项目状态卡（只写现在），下面是未发布改动与最新一个版本，仅此一版；更早的全在[变更历史](CHANGELOG-history.md)。两份都只用中文，发版给 GitHub 用的三语正文在 [RELEASE_NOTES.md](RELEASE_NOTES.md)。大体经历查 `git tag -n`，每步改了什么查 `git log`，为什么这么定查本地 `issues/closed/`。怎么写这三份见项目根 `CLAUDE.md` 的「CHANGELOG 纪律」一节（本地开发文件，不随仓库发布）。
+开头是项目状态卡（只写现在），下面是未发布改动与最新一个版本，仅此一版；更早的全在[变更历史](CHANGELOG-history.md)。两份都只用中文，发版给 GitHub 用的三语正文在 [RELEASE_NOTES.md](RELEASE_NOTES.md)。大体经历查 `git tag -n`，每步改了什么查 `git log`，为什么这么定查本地 `issues/`。怎么写这三份见 `docs/操作/维护记录.md` 的「更新状态卡和发布说明」一节。
 
 ## 定位
 

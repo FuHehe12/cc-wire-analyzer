@@ -116,7 +116,7 @@ _RN_LANGS = ("## 中文", "## English", "## 日本語")
 
 
 def _changelog_layout(cur=None, hist=None, notes=None) -> list[str]:
-    """三份变更记录的分层（260913 定，口径见 CLAUDE.md「CHANGELOG 纪律」）。
+    """三份变更记录的分层。
 
     查三件靠人记就一定会漂的事：`CHANGELOG.md` 只准留最新一版（多留一版它就开始变流水账）；
     两份 CHANGELOG 只用中文，不准再出现 `### English` 这类语言小节；三语正文独立在
