@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""本地打包：定版本 → 打 → 改名 → 校验和，与 CI 同一份逻辑（issue 260809）。
+"""本地打包：定版本 → 打包 → 改名 → 校验和，与 CI 同一份逻辑。
 
 用法：
   uv run python tools/build/build.py                    # 读 src/_version.py，没有就是 "dev"
   uv run python tools/build/build.py --version 0.4.11   # 显式版本（也会写回 _version.py）
   uv run python tools/build/build.py --from-git         # 从 git describe --tags 推（版本真源是 tag）
-  uv run python tools/build/build.py --self-test        # 验命名规则与 CI 一致，不真打包
+  uv run python tools/build/build.py --self-test        # 验命名与同步规则，不真打包
 
-为什么要有它：260808 加的版本资源是 spec 内置的，本地 pyinstaller 就能拿到；
-但"资产名带版本"和"SHA256SUMS.txt"此前只在 release.yml 里，本地手动打包产出的
-还是光秃秃的 `cc-wire-analyzer.exe`。两份逻辑（CI 的 bash + 本地的手敲 mv）
-必然分叉——这个脚本把它们收口到一处。
+资产名带版本、`SHA256SUMS.txt` 与 CI 的发布步骤使用同一套命名和校验和规则，
+本地打包得到与 CI 相同名称的产物。
 
-**版本真源仍是 git tag**（操作说明《发布与恢复》）。本脚本绝不写死任何真实版本号，
-只是把"从 tag 取版本"这件事在本地也能做。
+**版本真源仍是 git tag**。本脚本绝不写死任何真实版本号，只是把"从 tag 取版本"
+这件事在本地也能做。
 """
 from __future__ import annotations
 
@@ -43,10 +41,10 @@ SUMS_NAME = "SHA256SUMS.txt"
 def version_from_git() -> str | None:
     """`git describe --tags` → 版本串。无 git / 无 tag 返回 None（让调用方回落）。
 
-    `git describe --tags` 的输出形如 `v0.4.10` 或 `v0.4.10-5-g1a2b3c4`（tag 之后有 5 个 commit）。
+    `git describe --tags` 的输出形如 `vX.Y.Z` 或 `vX.Y.Z-5-g1a2b3c4`（tag 之后有 5 个 commit）。
     后者说明 HEAD 不在某个 tag 上——这是本地打包的常态（正在开发），不是错误，
-    但版本号不该假装是 `0.4.10`（那会与已发布的 tag 混淆）。保留后缀 `-5-g1a2b3c4`，
-    app.py 的 VERSION 原样用，属性页/资产名也原样显示——一眼能看出"不是发版"。
+    但版本号不该假装是 `X.Y.Z`（那会与已发布的 tag 混淆）。保留后缀 `-5-g1a2b3c4`，
+    属性页和资产名也原样显示——一眼能看出"不是发版"。
     """
     try:
         r = subprocess.run(
@@ -67,7 +65,7 @@ def sync_version_file(version: str) -> bool:
     """
     vp = ROOT / "src" / "_version.py"
     line = (f'VERSION = "{version}"'
-            '  # CI 从 tag 注入，勿手改（见 docs/操作/发布与恢复.md）\n')
+            '  # CI 从 tag 注入，勿手改\n')
     try:
         cur = vp.read_text(encoding="utf-8") if vp.exists() else ""
     except OSError:
@@ -83,8 +81,8 @@ def sync_version_file(version: str) -> bool:
 def asset_name(version: str) -> str:
     """产物文件名。**与 release.yml 的 mv 目标完全一致**——同版本同平台必出同名。
 
-    有意抽成函数而不是内联：CI（bash）和本地（Python）各写一次就分叉过了
-    （260808 的教训），用同一个函数生成两边都认的字符串。
+    有意抽成函数而不是内联：CI（bash）和本地（Python）共用同一个函数，
+    避免两处各写一份命名规则后分叉。
     """
     ext = "exe" if PLATFORM == "windows" else "zip"
     return f"cc-wire-analyzer-v{version}-{PLATFORM}.{ext}"
@@ -94,8 +92,8 @@ def write_sha256sums(dist: Path, version: str) -> Path:
     """生成 SHA256SUMS.txt。glob 规则与 release.yml 一致：只 glob `cc-wire-analyzer-*`，
     **不写 `*`**——那会把清单自己也算进去。
 
-    校验和是软件内自动更新比对的那一份（不变量 10 第 3 条）。本地打的包配本地产的
-    校验和，自更新链路在本地也能闭环验证。
+    校验和是软件内自动更新比对的那一份。本地打的包配本地产的校验和，
+    自更新链路在本地也能闭环验证。
     """
     assets = sorted(dist.glob("cc-wire-analyzer-*"))
     sums_path = dist / SUMS_NAME
@@ -123,8 +121,8 @@ def finalize(dist: Path, version: str) -> list[Path]:
     """pyinstaller 跑完后的重命名 + 校验和。返回所有产出文件（含 SHA256SUMS）。
 
     与 release.yml 的「Zip macOS app」「Rename Windows exe」「Checksums」三步对齐：
-    Windows 是 mv .exe；macOS 是 ditto .app → .zip（资源分支保留）。ditto 命令照抄 CI，
-    本开发环境为 Windows，macOS 部分未实测——与 build-mac.spec 同一口径。
+    Windows 是 mv .exe；macOS 是 ditto .app → .zip（资源分支保留）。
+    macOS 部分未在本机验证——本开发环境为 Windows。
     """
     target = dist / asset_name(version)
     if target.exists():
@@ -207,7 +205,7 @@ def self_test() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="ccwa_build_"))
     vp = tmp / "_version.py"
     sync_line = ('VERSION = "0.4.11-test"'
-                 '  # CI 从 tag 注入，勿手改（见 docs/操作/发布与恢复.md）\n')
+                 '  # CI 从 tag 注入，勿手改\n')
     vp.write_text(sync_line, encoding="utf-8")
     m = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', vp.read_text(encoding="utf-8"), re.M)
     check("_version.py 格式可被正则提取", bool(m) and m.group(1) == "0.4.11-test")

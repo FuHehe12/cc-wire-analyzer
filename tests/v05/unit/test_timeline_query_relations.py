@@ -90,7 +90,7 @@ def cc_pair(second_tools, second_messages, **second_extra):
 
 
 def test_unknown_builtin_tool_name_still_compares_request_changes():
-    """R2-H3: a name outside the verified builtin list keeps its definition.
+    """A name outside the verified builtin list keeps its definition.
 
     The row must report the added tool instead of blanking to unknown."""
     first, second = cc_pair([unknown_tool("Synthesizer", "make fixture sounds"),
@@ -106,7 +106,7 @@ def test_unknown_builtin_tool_name_still_compares_request_changes():
 
 
 def test_structural_tool_loss_keeps_only_that_field_unknown():
-    """R2-H3: a non-array tools field drops tool evidence, nothing else."""
+    """A non-array tools field drops tool evidence, nothing else."""
     first, second = cc_pair("broken-tools", [{"role": "user", "content": "again"}])
     row = changes(second, first, reader_for([first, second]))
     assert row["tools_change"] == "unknown"
@@ -116,7 +116,7 @@ def test_structural_tool_loss_keeps_only_that_field_unknown():
 
 
 def test_incomplete_request_capture_keeps_whole_row_unknown():
-    """R2-H3: an unread request body still blocks every request comparison."""
+    """An unread request body still blocks every request comparison."""
     first, second = cc_pair([unknown_tool("Synthesizer", "make fixture sounds")], [{"role": "user", "content": "again"}])
     interrupted = replace(second, request_capture_state="partial")
     row = changes(interrupted, first, reader_for([first, interrupted]))
@@ -126,7 +126,7 @@ def test_incomplete_request_capture_keeps_whole_row_unknown():
 
 
 def test_response_interruption_still_compares_request_fields():
-    """R2-H3: response-side gaps must not block request-side comparisons."""
+    """Response-side gaps must not block request-side comparisons."""
     first, second = cc_pair([unknown_tool("Synthesizer", "make fixture sounds")], [{"role": "user", "content": "again"}])
     broken_response = make_step(3, client="claude", version="2.1.280", headers=cc_headers(),
         system="You are Claude Code.", tools=[unknown_tool("Synthesizer", "make fixture sounds")],

@@ -1,4 +1,4 @@
-"""A0-04: authenticated local exchange, input/origin checks and revocation."""
+"""Authenticated local exchange, input/origin checks and revocation."""
 from datetime import datetime, timezone
 import json
 import os

@@ -140,7 +140,7 @@ def reassembles(a, b, changes):
 
 
 def test_large_delete_keeps_far_edit_local():
-    """R2-M9: deleting ~100K plus a small tail edit must not call the whole text replaced."""
+    """Deleting ~100K plus a small tail edit must not call the whole text replaced."""
     kept = lines("Shared rule", 2400)
     removed = lines("Removed paragraph", 2200)
     cut = len(kept)//2
@@ -155,7 +155,7 @@ def test_large_delete_keeps_far_edit_local():
 
 
 def test_large_insert_keeps_far_edit_local():
-    """R2-M9: inserting ~96K plus a small tail edit must stay local changes."""
+    """Inserting ~96K plus a small tail edit must stay local changes."""
     kept = lines("Shared rule", 2400)
     added = lines("New paragraph", 2200)
     cut = len(kept)//2
@@ -169,7 +169,7 @@ def test_large_insert_keeps_far_edit_local():
 
 
 def test_huge_single_line_edits_stay_local():
-    """R2-M9: local edits in one huge line must not replace the whole line."""
+    """Local edits in one huge line must not replace the whole line."""
     body = "".join(f"field-{i:05d}=value;" for i in range(20000))
     a, b = body+"final=original;", "ab"+body+"final=edited;"
     changes = compare(a, b)["changes"]
@@ -180,7 +180,7 @@ def test_huge_single_line_edits_stay_local():
 
 
 def test_disjoint_large_texts_still_report_full_extent():
-    """R2-M9: with no shared content the whole region stays reported."""
+    """With no shared content the whole region stays reported."""
     left, right = lines("Alpha only", 3000), lines("Beta only", 3000)
     changes = compare(left, right)["changes"]
     assert reassembles(left, right, changes)

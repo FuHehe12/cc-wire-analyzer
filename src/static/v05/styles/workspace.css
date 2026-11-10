@@ -1,4 +1,4 @@
-/* feature_ids: APP-02, PRO-05, SEQ-05. B reading deck and panoramic reader. */
+/* feature_ids: APP-02, PRO-05, SEQ-05. Reading deck and panoramic reader. */
 @import url('./analysis.css');
 * { box-sizing: border-box; }
 html, body, #app { margin: 0; height: 100%; }

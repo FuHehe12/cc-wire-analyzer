@@ -1,4 +1,4 @@
-"""A0-01: cleanup failure must not allow a second data-directory owner."""
+"""Cleanup failure must not allow a second data-directory owner."""
 import asyncio
 
 import pytest

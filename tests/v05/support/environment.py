@@ -1,4 +1,4 @@
-"""A0 isolation fixtures (NFR-05/07): synthetic files, never user copies."""
+"""Isolation fixtures (NFR-05/07): synthetic files, never user copies."""
 from __future__ import annotations
 
 import json

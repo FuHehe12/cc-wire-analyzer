@@ -1,5 +1,5 @@
 # feature_ids: PRO-03, PRO-04
-"""Versioned known sets, based on repository protocol references (2026-09-26).
+"""Versioned known sets, based on repository protocol references.
 
 Only this module declares protocol vocabulary. Arbitrary tool names, schemas,
 and user payloads are not protocol vocabulary and are never recursively scanned.

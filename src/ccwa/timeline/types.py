@@ -46,7 +46,7 @@ class Step:
     status: str = "unknown"
     capture_state: str = "complete"
     # Request-body capture health alone; response gaps must not block
-    # request-side comparisons (R2-H3).
+    # request-side comparisons.
     request_capture_state: str = "complete"
     clock_discontinuity: bool = False
 

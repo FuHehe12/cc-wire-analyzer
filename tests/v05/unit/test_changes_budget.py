@@ -1,4 +1,4 @@
-"""M-02/Q-09: 300 step change rows fit a single 32 KiB response."""
+"""300 step change rows fit a single 32 KiB response."""
 from ccwa.query.cursors import canonical
 from ccwa.core.scope import PageRequest
 from test_timeline_store import system, record, publish, read

@@ -1,6 +1,5 @@
 // feature_ids: TOOL-01, TOOL-03, TOOL-04, TOOL-05, TOOL-07, NFR-11
-// Analysis page actions (queries, branches, comparison sections, tool details). Moved out of app.mjs
-// so that file stays under 500 lines (issue 261013_界面复查与重新设计); behaviour is unchanged.
+// Analysis page actions: queries, branches, comparison sections and tool details.
 import {createAnalysisController,analysisOperations,analysisItems} from './analysis.mjs';
 import {continuation} from './query.mjs';
 import {comparisonParams} from '../core/compare.mjs';

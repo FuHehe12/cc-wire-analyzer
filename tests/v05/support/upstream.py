@@ -1,4 +1,4 @@
-"""Owned loopback fake server with byte-level observations and fault gates (A0)."""
+"""Owned loopback fake server with byte-level observations and fault gates."""
 from __future__ import annotations
 
 import gzip

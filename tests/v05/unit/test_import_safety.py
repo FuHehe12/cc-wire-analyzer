@@ -1,4 +1,4 @@
-"""A0-03 import-only verification plus bad examples proving the guard fires."""
+"""Import-only verification plus bad examples proving the guard fires."""
 import json
 
 import pytest

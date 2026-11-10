@@ -1,4 +1,4 @@
-"""Trial D: actual capture -> public HTTP/CLI, with independent synthetic truth."""
+"""Actual capture -> public HTTP/CLI, with independent synthetic truth."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit

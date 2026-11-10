@@ -1,4 +1,4 @@
-"""A0-07: fixture shape/transport tests, not product recording acceptance."""
+"""Fixture shape/transport tests, not product recording acceptance."""
 from concurrent.futures import ThreadPoolExecutor
 import gzip
 import json

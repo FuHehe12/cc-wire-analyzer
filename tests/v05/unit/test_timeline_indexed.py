@@ -64,7 +64,7 @@ def test_indexed_preserves_tool_pairing_and_retry(tmp_path):
 
 
 def test_tool_pairing_does_not_reload_whole_histories_per_occurrence(tmp_path, monkeypatch):
-    """M-20: order checks on repeated history use the existing order index."""
+    """Order checks on repeated history use the existing order index."""
     from ccwa.timeline import indexed_tools
     messages, steps = [{"role":"user", "content":"hello"}], []
     for number in range(18):

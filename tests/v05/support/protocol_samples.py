@@ -1,8 +1,6 @@
-"""Artificial, credential-free A0 samples; not vendor compatibility evidence.
+"""Artificial, credential-free protocol samples; not vendor compatibility evidence.
 
-Shape sources: docs/参考/协议方言与客户端接线调研.md and the Messages
-envelopes in tests/proxy_selftest.py. Text, IDs, usage and timing are synthetic.
-These fixtures exercise six HTTP shapes; B1 adds independently annotated samples.
+Text, IDs, usage and timing are synthetic.
 """
 from __future__ import annotations
 

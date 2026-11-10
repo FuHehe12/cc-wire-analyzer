@@ -1,4 +1,4 @@
-"""First-page Q budgets against the real 535-record / 300-step fixture."""
+"""First-page question budgets against the real 535-record / 300-step fixture."""
 import asyncio
 import json
 import time

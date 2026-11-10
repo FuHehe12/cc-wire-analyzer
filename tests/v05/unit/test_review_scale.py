@@ -1,4 +1,4 @@
-"""Review M-20 and Q scale: actual 535-record store, including a 300-step tool loop."""
+"""Actual 535-record store, including a 300-step tool loop."""
 import json
 import time
 

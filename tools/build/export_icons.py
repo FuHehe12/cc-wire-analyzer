@@ -18,7 +18,7 @@ ICONS = ROOT / "src" / "static" / "icons"
 
 # macOS 图标网格（Apple HIG）：图形区占 824/1024 居中、板外**透明**；圆角用
 # rounded-rect 近似 squircle（连续曲率的常规替代）。macOS **不会自动裁形**——
-# icns 画布不透明时 Dock 呈直角白卡（260919 实测，全 Dock 唯一直角白矩形）。
+# icns 画布不透明时 Dock 呈直角白卡。
 # 只作用于 icns 出口：Windows .ico 与网页用图平台惯例不同，各自不动。
 _MAC_PLATE = 824 / 1024          # 板占画布比例
 _MAC_CORNER = 185 / 1024         # 圆角半径比例（约 0.225 × 板宽）
@@ -26,8 +26,7 @@ _MAC_CORNER = 185 / 1024         # 圆角半径比例（约 0.225 × 板宽）
 
 def _mac_masked(master: Image.Image) -> Image.Image:
     """对原画应用 mac 网格遮罩：板外透明。原画（app.png）保持已采纳设计不动。
-    原画自己已按 mac 网格画好、板外透明（260927 起的光谱镜片就是）时原样返回，
-    否则会把画在板外的投影切掉。"""
+    原画已按 mac 网格画好、板外透明时原样返回；否则遮罩会切掉画在板外的投影。"""
     if _corners_transparent(master):
         return master
     size = master.width
@@ -60,7 +59,7 @@ def main() -> None:
     master.resize((256, 256), Image.Resampling.LANCZOS).save(
         ICONS / "app.ico", sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)])
     mac = _mac_masked(master)
-    # 守住 260919 的教训：mac 两个出口四角必须透明，否则程序坞里是直角白卡
+    # mac 两个出口四角必须透明，否则程序坞里是直角白卡
     if not _corners_transparent(mac):
         raise ValueError("mac icon corners are not transparent; Dock would show a square white card")
     mac.resize((1024, 1024), Image.Resampling.LANCZOS).save(ICONS / "app.icns")

@@ -1,6 +1,5 @@
-"""Independent synthetic trial truth: two clients, four sessions, three protocols.
+"""Independent synthetic wire truth across clients, sessions and protocols.
 
-Uses the protocol shapes in protocol_samples and existing timeline fixtures.
 IDs deliberately collide across sessions; text and expectations are artificial,
 not evidence of compatibility with an installed client or live provider.
 """

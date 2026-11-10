@@ -1,7 +1,6 @@
-"""B1 annotated synthetic protocol cases; no vendor calls or real recordings.
+"""Annotated synthetic protocol cases; no vendor calls or real recordings.
 
-Shapes derive from docs/参考/三种协议对比.md (2026-09-26) and the A0
-fixture. Expected values below are independent hand calculations.
+Expected values below are independent hand calculations.
 """
 from dataclasses import replace
 import json

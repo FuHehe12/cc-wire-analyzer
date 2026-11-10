@@ -1,4 +1,4 @@
-"""A0 test collection and isolated fixtures (APP-03/04, NFR-05/07)."""
+"""Test collection and isolated fixtures (APP-03/04, NFR-05/07)."""
 from __future__ import annotations
 
 import sys

@@ -1,4 +1,4 @@
-"""A0-04/08 validation must precede creating any runtime/control files."""
+"""Validation must precede creating any runtime/control files."""
 import json
 import os
 from pathlib import Path

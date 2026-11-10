@@ -1,7 +1,7 @@
-"""R2 synthetic wire counterexamples, with independently stated turn boundaries.
+"""Synthetic wire counterexamples, with independently stated turn boundaries.
 
-Shapes follow the review's multi-step Claude reminders and DeepSeek Chat loops;
-these are semantic regressions, not a real-client accuracy measurement.
+The cases model multi-step Claude reminders and DeepSeek Chat loops as semantic
+regressions, not a real-client accuracy measurement.
 """
 from copy import deepcopy
 from dataclasses import replace

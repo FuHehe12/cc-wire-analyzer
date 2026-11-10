@@ -26,7 +26,8 @@ class Recording:
         if any(line.origin_kind not in expected for line in lines):
             raise bad_parameter("mode", "line_mode_mismatch")
         if mode == "takeover" and not allow_takeover:
-            # Installed by A3's durable guard transaction, never silently manual.
+            # Takeover requires an available client guard, never a manual
+            # fallback.
             raise AppError("capability_unavailable")
         for session in self.sessions.values():
             if session["state"] not in ("recording", "starting", "stopping") or not set(ids).intersection(session["line_ids"]):

@@ -139,8 +139,8 @@ class ServeProcess:
                     pipe.close()
 
 
-def run_cli(isolated, *args, old=False, timeout=12.0):
-    entry = ROOT / "src" / ("desktop.py" if old else "main.py")
+def run_cli(isolated, *args, timeout=12.0):
+    entry = ROOT / "src/main.py"
     return subprocess.run([sys.executable, "-B", str(entry), *args], cwd=ROOT,
                           env=isolated.env, capture_output=True, text=True,
                           encoding="utf-8", timeout=timeout)

@@ -1,4 +1,4 @@
-"""A0-10: actual CLI-derived output detects missing or manually edited artifacts."""
+"""Actual CLI-derived output detects missing or manually edited artifacts."""
 import json
 from pathlib import Path
 import subprocess

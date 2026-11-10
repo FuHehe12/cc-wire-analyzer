@@ -1,5 +1,5 @@
 // feature_ids: APP-02
-// The top bar has four groups (issue 261013_界面复查与重新设计). Analysis and setup each hold several
+// The top bar has four groups. Analysis and setup each hold several
 // sub-views; the group button reopens the sub-view the user last visited in that group.
 const analysisOperations={tools:'tools.list',search:'search.list',stats:'stats.get',timing:'steps.list',changes:'steps.list',errors:'errors.list',unknowns:'unknowns.list',instructions:'instructions.list',compare:'compare.get',snapshots:'snapshots.list'};
 export const setupViews=['connect','data','jobs','settings'];

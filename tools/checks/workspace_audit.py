@@ -16,9 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def readme_errors(path: Path) -> list[str]:
     text = path.read_text(encoding='utf-8')
-    # 260925：本仓库的 github.com 链接解禁（发版已恢复，README 的 Releases 入口是正版引导，
-    # issue 260925_语义偏差裁决与修正）；继续禁的只剩旧披露站 fuhehe12.github.io——
-    # 那是冻结期的临时公开面，README 不该再往那里引。
+    # README 的 Releases 入口指向正式仓库，不引用已停用的 GitHub Pages 披露站。
     disclosure = re.compile(r'https?://fuhehe12\.github\.io', re.I)
     errors = [f'Disclosure link remains in {path}' for _ in disclosure.finditer(text)]
     for href in re.findall(r'\[[^\]]*\]\(([^)]+)\)', text):
@@ -34,19 +32,22 @@ def readme_errors(path: Path) -> list[str]:
 def audit() -> dict:
     errors: list[str] = []
     # CLAUDE.md 不进公开仓库（私有账本管），worktree 里没有它，不列入。
-    # guides/、manual/、site/ 是 main（0.4）的目录，rewrite-0.5 的 docs/ 不含它们。
+    # 当前 docs 只保留 0.5 的操作与使用说明；旧版分层目录列入 retired。
     required = ['README.md', 'CHANGELOG.md', 'docs/README.md',
                 'docs/操作/开发与验证.md', 'docs/操作/发布与恢复.md', 'docs/操作/维护记录.md',
                 'docs/使用/0.5快速上手.md', 'docs/使用/0.5Agent使用.md', 'tools/checks/data/feature-index.json',
-                'tools/checks/doc_audit.py', 'src/legacy_resources/AI_USAGE.md']
+                'tools/checks/doc_audit.py']
     errors.extend(f'Required current file missing: {name}' for name in required if not (ROOT / name).is_file())
-    # public/ 是重构前的旧披露快照，260925 整个删除（issue 260925_public清空与界面导览挪位）。
-    # local/ 是旧的临时目录，260925 删除并由 tmp/ 取代（issue 260925_local清理与定位）。
-    # docs/ 260925 按「需求 → 设计 → 开发 → 使用」分层，旧的三个目录不许回来（issue 260925_docs按流程分层重构）。
-    # rewrite-0.5 的 docs/ 260927 改成和网页导航一致的 需求/设计/开发/测试/参考/使用（issue 260927_文档目录按层对齐）。
+    # 以下路径不属于当前仓库结构：旧披露快照、临时目录、按流程分层的 docs 目录、
+    # 已退役的源码与前端资源。出现即视为旧结构回流。
     retired = ['public', 'local', 'docs/development', 'docs/usage', 'docs/product', 'docs/reference', 'docs/1-requirements', 'docs/2-design', 'docs/3-development', 'docs/4-usage', 'docs/功能', 'docs/product-manual.html', 'handbook', 'research',
                'qa', 'README.zh.md', 'README.ja.md', '.github/workflows/pages.yml', 'docs/开发',
-               'docs/使用/AI_USAGE.md', 'docs/使用/API契约.md', 'docs/使用/界面导览.md']
+               'docs/使用/AI_USAGE.md', 'docs/使用/API契约.md', 'docs/使用/界面导览.md',
+               'src/legacy_resources', 'src/static/ui', 'src/templates/index.html', 'src/templates/view.html',
+               'tools/checks/check_i18n_js.py', 'tools/checks/check_render.py', 'tools/checks/check_refs.py',
+               'tools/checks/check_tokens.py', 'tools/checks/contrast_probe.js', 'tools/checks/smoke_probe.js',
+               'tools/probes/agent_id_probe.py', 'tools/probes/lane_probe.py',
+               'tools/probes/official_fields_probe.py', 'tools/probes/origin_probe.py']
     errors.extend(f'Retired maintenance path still exists: {name}' for name in retired if (ROOT / name).exists())
     errors.extend(f'Test still mixed into runtime source: {p.name}' for p in (ROOT / 'src').glob('*selftest.py'))
     readmes = [ROOT / 'README.md']
@@ -55,19 +56,17 @@ def audit() -> dict:
     for p in readmes:
         if p.is_file():
             errors.extend(readme_errors(p))
-    # 260908：发版恢复启用，所以 `push: tags:` 与 `contents: write` 不再是错误——
-    # 它们正是发 Release 需要的。仍然禁止的三件事，各自防一个具体的坑：
+    # `push: tags:` 与 `contents: write` 是发 Release 需要的，允许保留。仍然禁止三件事：
     #   · `pages: write` —— 部署 Pages 会改动线上网站，那不是发版工作流该做的事
     #   · `schedule:`    —— 无人值守的定时任务会在没人看的时候改动对外产物
     #   · `push: branches:` —— 每次提交都发布，等于取消「验证通过再发」这道人工闸门
-    # 260925：验证清单只在 tools/checks/verify_all.py 维护，发版工作流只调它、不再逐条列自测
-    # （以前两处各列一份，曾经漏登；issue 260925_一条命令跑全部检查与清理uv缓存）。
+    # 验证清单只在 tools/checks/verify_all.py 维护，发版工作流只调它、不再逐条列自测。
     release = ROOT / '.github/workflows/release.yml'
     if release.is_file():
         text = release.read_text(encoding='utf-8')
         if 'tools/checks/verify_all.py' not in text:
             errors.append('release.yml does not run tools/checks/verify_all.py')
-        # 只看会执行的行：文件头的历史注释里提到过老路径 src/proxy_selftest.py
+        # 注释行不执行，只检查会执行的行。
         if re.search(r'^[^#\n]*_selftest\.(py|js)', text, re.M):
             errors.append('release.yml lists self-tests directly; register them in verify_all.py instead')
     for p in (ROOT / '.github/workflows').glob('*.yml'):

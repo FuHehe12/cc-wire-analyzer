@@ -33,7 +33,7 @@ def install_status(home):
             raise ValueError("Invalid install phase")
         # Successful installation and unfinished cleanup are separate facts.
         # Keep the terminal phase, but expose the existing archive action when
-        # the cleanup plan can no longer be verified (261104 independent review).
+        # the cleanup plan can no longer be verified.
         cleanup_error = value.get("cleanup_error") if value["phase"] in TERMINAL and not value.get("archive") else None
         return {"install_phase": value["phase"], "install_error": cleanup_error or value.get("error"),
             "recovery_required": value["phase"] not in TERMINAL or bool(cleanup_error)}

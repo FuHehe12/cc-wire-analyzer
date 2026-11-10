@@ -1,4 +1,4 @@
-"""A0-04/08/09: path isolation, boot-scoped capability and runtime gates."""
+"""Path isolation, boot-scoped capability and runtime gates."""
 from pathlib import Path
 
 import pytest

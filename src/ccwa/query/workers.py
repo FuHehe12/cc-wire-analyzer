@@ -181,9 +181,9 @@ class ReplayWorkers:
         day = DayRef(watermark["source_id"], watermark["day"])
         context = {"catalog_revision": self.raw.catalog.revision, "resolved_days": [day.to_dict()],
                    "commit_seq": [watermark]}
-        # 261104_末条录制派生发布漏调度: raw commit precedes catalog
-        # confirmation. Retry this ordinary writer gap without publishing or
-        # marking its watermark complete; no parser failure has occurred.
+        # Raw commit precedes catalog confirmation. Retry this ordinary writer
+        # gap without publishing or marking its watermark complete; no parser
+        # failure has occurred.
         if not facts.replay_catalog_ready(context):
             return False
         root = self.derived.get_generation(day)

@@ -1,4 +1,4 @@
-"""M-20: repetitive protocol metadata should not dwarf compressed wire facts."""
+"""Repetitive protocol metadata should not dwarf compressed wire facts."""
 import json
 import sqlite3
 import pytest

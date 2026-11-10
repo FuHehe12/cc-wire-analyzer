@@ -1,4 +1,4 @@
-"""A0: newly added suites cannot silently disappear from the default checks."""
+"""Newly added suites cannot silently disappear from the default checks."""
 import importlib.util
 from pathlib import Path
 

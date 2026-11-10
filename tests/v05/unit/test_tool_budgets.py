@@ -1,4 +1,4 @@
-"""M-01: inline tool evidence uses the response budget without rereading prefixes."""
+"""Inline tool evidence uses the response budget without rereading prefixes."""
 import json
 from urllib.parse import parse_qs, urlsplit
 

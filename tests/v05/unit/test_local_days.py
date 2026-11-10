@@ -1,4 +1,4 @@
-"""Review M-05: local calendar boundaries for recording and interface usage."""
+"""Local calendar boundaries for recording and interface usage."""
 from datetime import datetime, timezone, timedelta
 
 from ccwa.store import CaptureStore, ExchangeStart

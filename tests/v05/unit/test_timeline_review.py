@@ -1,6 +1,5 @@
-"""Review C-02/H-01..04/M-12..13/L-02: annotated multi-step tool loops.
+"""Annotated multi-step tool loops.
 
-Synthetic shapes follow the 260928 Claude Code review, without private content.
 Both engines must satisfy the same independent turn/call expectations.
 """
 from dataclasses import replace

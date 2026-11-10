@@ -164,7 +164,7 @@ class Maintenance:
             except AppError as error:
                 # New intents import labels before moving any facts. A concurrent
                 # edit can safely reject that prepared intent without blocking
-                # all future startup recovery (261107 unified thread issue).
+                # all future startup recovery.
                 if intent["state"] == "prepared" and all(
                         safe_child(self.root, item["staging_path"]).exists() and
                         not safe_child(self.root, item["original_path"]).exists() for item in items):
@@ -251,7 +251,6 @@ class Maintenance:
                 # A failed reserve may have no receipt yet. Persist only the
                 # identities captured at the writer barrier, in this deletion's
                 # commit, so retries cannot resurrect them or ban future captures.
-                # issue 261104_开发完成后独立检查
                 for pending in manifest.get("pending_captures", []):
                     identity = (pending["source_id"], pending["exchange_id"])
                     connection.execute("""INSERT INTO ingest_receipts(source_id,exchange_id,day,state)

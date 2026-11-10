@@ -1,4 +1,4 @@
-"""A1 real isolated HTTP: durable commands, transparent gzip and ownership."""
+"""Real isolated HTTP: durable commands, transparent gzip and ownership."""
 import gzip
 import json
 from uuid import uuid4

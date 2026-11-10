@@ -1,4 +1,4 @@
-"""C1 independent annotated cases; synthetic wire evidence, not accuracy claims."""
+"""Independent annotated cases; synthetic wire evidence, not accuracy claims."""
 from dataclasses import replace
 from uuid import UUID
 import pytest

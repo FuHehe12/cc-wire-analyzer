@@ -110,7 +110,7 @@ def build_turns(steps, memberships, contexts, signals, reader, classifications, 
                     ti = step_turn[context.predecessors[0]]
                     # Exact context can be copied by another executor/session.
                     # No new input means an unassigned, still queryable step,
-                    # not a fabricated turn (261104 independent review).
+                    # not a fabricated turn.
                     append(ti, step)
                 else:
                     ti = continuation_turn(step, context, reader, results[sid], calls.get, by_id.get, step_turn.get)

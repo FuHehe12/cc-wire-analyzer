@@ -1,4 +1,4 @@
-"""Trial B counterexamples: synthetic records, not current-client accuracy."""
+"""Counterexamples with synthetic records, not current-client accuracy."""
 from dataclasses import replace
 import json
 from urllib.parse import parse_qs, urlsplit

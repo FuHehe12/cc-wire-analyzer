@@ -130,7 +130,7 @@ class Takeover:
                 original = lease["original_value"] if lease["original_present"] else MISSING
                 if original is not MISSING:
                     # Restoring a previously validated value must work offline.
-                    # Still reject literals/known listeners without DNS (C-01).
+                    # Still reject literals/known listeners without DNS.
                     self.restore_check(original)
                 updated = patch_field(raw, FIELD, lease["patched_value"], original)
                 if not lease["env_present"] and document(updated)[1].get("env") == {}:

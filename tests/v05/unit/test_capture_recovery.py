@@ -1,4 +1,4 @@
-"""Review H-05/H-06: live recovery without a service restart."""
+"""Live recovery without a service restart."""
 import errno
 import sqlite3
 import time

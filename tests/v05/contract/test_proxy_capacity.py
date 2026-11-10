@@ -1,4 +1,4 @@
-"""A1-04: saturating the actual relay must not starve management HTTP."""
+"""Saturating the actual relay must not starve management HTTP."""
 import asyncio
 
 from aiohttp import ClientSession, ClientTimeout, TCPConnector

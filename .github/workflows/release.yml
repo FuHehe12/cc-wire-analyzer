@@ -1,9 +1,6 @@
 name: build-release
 
 # 触发：推 v* tag → 双平台打包 + 发 GitHub Release；workflow_dispatch 做测试构建（不出 release）。
-# 260906 曾因公开披露冻结改成只手动、只读权限并删掉 release job；260908 用户决定恢复发版，
-# **按当时的路径重组后的现状还原**——直接 git 还原冻结前那份会带回 tools/doc_audit.py、
-# src/proxy_selftest.py 这些已经不存在的老路径。
 on:
   push:
     tags: ['v*']
@@ -13,21 +10,17 @@ permissions:
   contents: write   # release job 发 release 需要
 
 jobs:
-  # 260808 新增。此前这个 workflow 从 checkout 直接到 PyInstaller 再到发 release，
-  # **中间没有任何验证**——一次没跑过自测的 tag 可以直接产出 release。
+  # 发布前的自测与文档闸门：验证不过就不进 PyInstaller，也不产出 release。
   #
-  # 为什么跑在 windows-latest 而不是更快的 ubuntu：这批自测（尤其 cli_selftest 真起 daemon、
-  # 真 patch/restore settings.json）只在 Windows 上有实证，项目一直在 Windows 上开发。
-  # 换平台省几分钟、换来一个从没跑通过的环境，第一次发版就会红在与代码无关的地方。
-  # 要上 Linux 应该单独做一次验证再改，不该顺手夹带在闸门这件事里。
+  # 为什么跑在 windows-latest 而不是更快的 ubuntu：0.5 合约测试要真起服务和本地合成
+  # 上游，目前只在 Windows 上有实证，项目一直在 Windows 上开发。换平台省几分钟、换来
+  # 一个从没跑通过的环境，第一次发版就会红在与代码无关的地方。要上 Linux 应单独验证后再改。
   verify:
     name: Verify (self-tests + doc gate)
     runs-on: windows-latest
-    # 显式 bash 让多命令 step 中任意一条失败立即停止。
-    # Actions 在 pwsh 下只把**最后一条命令**的 `$LASTEXITCODE` 当作 step 结果：
-    #      一个 step 里写多行命令时，前面几条全失败、只要最后一条成功，step 就是绿的，
-    #      **闸门会在 CI 里静默失效**。现在验证只剩一条命令，保留 bash 是防以后有人加多行时踩坑。
-    #      bash 由 Actions 以 `-eo pipefail` 启动，第一条失败就停。
+    # 显式 bash 让多命令 step 中任意一条失败立即停止：Actions 在 pwsh 下只把最后一条
+    # 命令的 $LASTEXITCODE 当作 step 结果，多行命令前面的失败会被静默吞掉。bash 由
+    # Actions 以 -eo pipefail 启动，第一条失败就停。
     defaults:
       run:
         shell: bash
@@ -43,13 +36,10 @@ jobs:
         run: uv run python tools/checks/runtime_audit.py
 
       # 全部检查（语法 → 说明书构建 → 静态对账 → 自测）由 verify_all.py 按顺序跑，第一条失败就停。
-      # 清单只在那个脚本里维护，这里不再逐条列：以前两处各列一份，update_selftest 曾在这里跑、
-      # 文档里漏登。doc_audit 是其中的闸门：文档说了代码里不成立的事就退出 1；「代码有、文档没写」
-      # 只提示不挡，否则第一个有意不公开的内部端点就会卡住发版。判据见 doc_audit.py 的 _rows()。
+      # 清单只在那个脚本里维护，这里不逐条列。doc_audit 是其中的闸门：文档说了代码里不成立的
+      # 事就退出 1；「代码有、文档没写」只提示不挡，否则第一个有意不公开的内部端点就会卡住发版。
+      # 判据见 doc_audit.py 的 _rows()。
       - name: Verify all
-        env:
-          CCWA_HOME: ${{ runner.temp }}/ccwa-legacy-verify
-          CCWA_CLAUDE_SETTINGS: ${{ runner.temp }}/ccwa-legacy-verify/settings.json
         run: uv run python tools/checks/verify_all.py
 
   build:
@@ -59,8 +49,8 @@ jobs:
       fail-fast: false   # 一个平台失败不影响另一个
       matrix:
         include:
-          # 产物名从 260808 起带版本号（`cc-wire-analyzer-v0.4.11-windows.exe`）：下载目录里
-          # 躺着的就是文件名，而属性页要点三下。所以这里用通配，具体名字在重命名步骤里拼。
+          # 产物名带版本号（cc-wire-analyzer-vX.Y.Z-windows.exe）；具体名字在重命名步骤里拼，
+          # 这里用通配。
           - os: windows-latest
             spec: build.spec
             extra: ''
@@ -103,11 +93,11 @@ jobs:
           echo "APP_VERSION=$V" >> "$GITHUB_ENV"
           echo "Injected version: $V"
 
-      # 单 exe（260713 合并）：无参/双击开 GUI，`serve` 起 headless 服务给 AI，`--help` 打印说明。
-      # 不再单独出 CLI 二进制——AI 走 HTTP API（/api/proxy/*、/api/captures…），
-      # 结构化 JSON 比 stdout 更合适，也免得维护第二套面向 agent 的接口。
-      # （别写"noconsole 没有 stdout"——260801 实测：管道/重定向启动时 fd 1 有效，
-      #   `--help` 正是靠这个打印的。操作步骤见 docs/操作/发布与恢复.md。）
+      # 单 exe：无参/双击开 GUI，serve 起 headless 服务给 AI，--help 打印说明。
+      # 不单独出 CLI 二进制——AI 走 HTTP API（/api/proxy/*、/api/captures…），结构化 JSON
+      # 比 stdout 更合适，也免得维护第二套面向 agent 的接口。
+      # noconsole 构建在管道/重定向启动时 fd 1 仍有效，--help 靠这个打印；操作步骤见
+      # docs/操作/发布与恢复.md。
       - name: Build with PyInstaller
         run: uv run pyinstaller ${{ matrix.spec }} --noconfirm --clean
 
@@ -121,16 +111,15 @@ jobs:
 
       # macOS：把 .app 打成 zip（.app 是目录，artifact/release 需单文件）
       # ditto --sequesterRsrc --keepParent 保留资源分支与目录结构（普通 zip 会丢）
-      # 命名（260730）：双平台统一 kebab + 完整 OS 名 —— 原为 CCWireAnalyzer-mac.zip，
-      # 与 Windows 侧的 cc-wire-analyzer-windows.exe 看着像两个项目的产物。
+      # 命名与 Windows 侧统一为 kebab-case + 完整 OS 名。
       - name: Zip macOS app
         if: runner.os == 'macOS'
         run: cd dist && ditto -c -k --sequesterRsrc --keepParent cc-wire-analyzer.app "cc-wire-analyzer-v${APP_VERSION}-macos.zip"
 
-      # dmg 是**首装**形态（260919_dmg首装资产）：双击挂载 → 拖进「应用程序」，用户主动移动
-      # 从源头消灭 App Translocation（zip 解压后从 Downloads 直接跑会中招，一键换版退回手动）。
-      # zip 资产保留：应用内更新器 `_pick_asset` 按 (.zip, macos) 匹配，dmg 不会被选中，
-      # 更新链路零改动——两份并存，人装 dmg、更新器吃 zip。
+      # dmg 是首装形态：双击挂载 → 拖进「应用程序」，用户主动移动，避免 App Translocation
+      # （zip 解压后从 Downloads 直接跑会中招）。
+      # zip 资产保留：应用内更新器 _pick_asset 按 (.zip, macos) 匹配，dmg 不会被选中，
+      # 两份并存，人装 dmg、更新器吃 zip。
       # hdiutil 是 macOS 自带；staging 里的 Applications 符号链接就是拖拽窗口的目标箭头。
       # 无公证账号，首启会有一次系统「仍要打开」——点过即消，更新换入的新包不带隔离属性，
       # 不会再弹（更新器下载不设 quarantine，urllib 不走 LaunchServices）。
@@ -157,8 +146,8 @@ jobs:
           if-no-files-found: error   # 产物缺失则构建失败，不静默放过
 
   # 单独 release job：等两个平台都构建完，下载所有产物后一次性 attach。
-  # 为什么不放每个 build job 里：两个 build job 各自 attach 时会并发写同一 release，
-  # 后到的基于不完整状态更新、覆盖先到的 asset —— v0.1.0 首发就这样丢了 Windows exe。
+  # 不放每个 build job 里：两个 build job 各自 attach 时会并发写同一 release，
+  # 后到的基于不完整状态更新、覆盖先到的 asset。
   release:
     name: Publish release
     needs: build
@@ -167,14 +156,9 @@ jobs:
     steps:
       - name: Checkout（取 RELEASE_NOTES.md 做 release notes）
         uses: actions/checkout@v4
-        # 不加 fetch-tags: true —— tag 触发时 checkout 本身就把触发 commit 的 SHA fetch 到
-        # refs/tags/<tag>，与 fetch-tags 要拉的 annotated tag 对象同 ref 不同目标，git 直接
-        # fatal "Cannot fetch both ..."（v0.3.0 首次 tag 触发实测，重试三次后 job 失败）。
-
-      # 260913 删掉了原来的 "Fetch annotated tag" 一步：它唯一的用途是把 tag message 取回来做
-      # fallback notes（checkout 会把 refs/tags/<tag> 指到触发 commit，%(contents) 读不到
-      # annotated message，需要强制覆盖回真 tag 对象）。fallback 已随 release notes 改为硬失败
-      # 而取消，这一步不再喂任何东西。要恢复 tag message 做正文时把它加回来。
+        # 不加 fetch-tags: true —— tag 触发时 checkout 已把触发 commit 的 SHA fetch 到
+        # refs/tags/<tag>，与 fetch-tags 要拉的 annotated tag 对象同 ref 不同目标，git 会
+        # fatal "Cannot fetch both ..."。
 
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
@@ -182,29 +166,26 @@ jobs:
           path: artifacts
           merge-multiple: true   # 各平台 artifact 的文件合并到同一目录
 
-      # 校验和清单（260808）：软件内的「下载并安装」会取这个文件比对下载到的字节，
-      # 对不上就拒绝替换。没有清单、条目缺失或格式错误也必须拒绝更新，不能降级跳过校验。
-      # 所以这一步不能悄悄失效。只 glob 产物名，不写 `*`：那会把清单自己也算进去。
+      # 校验和清单：软件内的「下载并安装」会取这个文件比对下载到的字节，对不上就拒绝替换。
+      # 没有清单、条目缺失或格式错误也必须拒绝更新，不能降级跳过校验，所以这一步不能悄悄
+      # 失效。只 glob 产物名，不写 *：那会把清单自己也算进去。
       - name: Checksums
         run: |
           cd artifacts
           sha256sum cc-wire-analyzer-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      # release notes 取 RELEASE_NOTES.md 全文（260913 起）。此前取的是 CHANGELOG.md 的
-      # "## <TAG>" 段落，同一天用户把根目录两份 CHANGELOG 定为**只用中文**（本地自己看，
-      # 没有第二个读者），而 GitHub 发布仍要中英日三语——继续从 CHANGELOG 取就会静默发出
-      # 单语 release。于是三语正文独立成 RELEASE_NOTES.md，只装本次这一版，发完被下一版覆盖。
+      # release notes 取 RELEASE_NOTES.md 全文：三语正文只装本次这一版，发完被下一版覆盖；
+      # 根目录两份 CHANGELOG 只用中文，不用于 GitHub 发布。
       #
       # 不用 generate_release_notes：它按 PR 分组列 "What's Changed"，本项目是单人直接
-      # push commit（无 PR），结果只剩一行 Full Changelog 链接——v0.1.0/v0.2.0 即如此（260714 修）。
+      # push commit（无 PR），结果只剩一行 Full Changelog 链接。
       #
-      # **tag 对不上就硬失败**，不再保留「CHANGELOG → tag message → 占位」那三层兜底。
-      # 那三层防的是「正文空白」，代价是正文错了也照发。发版是外向不可逆动作：拿上一版的
-      # 说明发出去，比 job 红一次糟得多，而红了只需改文件、删 tag、重推。
+      # tag 对不上就硬失败，不保留兜底：发版是外向不可逆动作，拿上一版的说明发出去，
+      # 比 job 红一次糟得多；红了只需改文件、删 tag、重推。
       - name: Build release notes
         run: |
-          TAG="${GITHUB_REF_NAME}"   # 例 v0.4.38
+          TAG="${GITHUB_REF_NAME}"   # 例 vX.Y.Z
           if [ ! -f RELEASE_NOTES.md ]; then
             echo "::error::RELEASE_NOTES.md 不存在。GitHub 发布的三语正文取自它，发版前必须先写好。"
             exit 1

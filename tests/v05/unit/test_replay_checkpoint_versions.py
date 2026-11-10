@@ -1,5 +1,5 @@
 # feature_ids: REC-04, REC-06, PRO-01, NFR-04
-"""261104_末条录制派生发布漏调度: an upgrade must reject stale private roots."""
+"""An upgrade must reject stale private roots."""
 import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor

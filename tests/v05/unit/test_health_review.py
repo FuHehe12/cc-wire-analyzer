@@ -1,4 +1,4 @@
-"""H-08/M-07: local listener evidence, credential expiry, safe remediation."""
+"""Local listener evidence, credential expiry, safe remediation."""
 import json
 import socket
 

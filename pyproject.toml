@@ -1,27 +1,25 @@
 [project]
 name = "cc-wire-analyzer"
-version = "0.4.1"
+version = "0.5.0"
 description = "Record and inspect every HTTP request Claude Code makes — a local MITM proxy with a desktop GUI and an agent-drivable HTTP API. Setup is one settings field."
 readme = "README.md"
 requires-python = ">=3.10"
 # 代码 MIT；文档 CC BY 4.0（见 LICENSE）。包元数据按代码协议 MIT。
 license = { text = "MIT" }
 dependencies = [
-    "aiohttp==3.14.3",  # 0.5 async HTTP server; old Flask entry stays until D3
+    "aiohttp==3.14.3",  # 0.5 async HTTP server
     "jsonschema>=4.23,<5",  # shared 0.5 input/output contracts
-    "flask>=3.0",
     "httpx>=0.27",
     "pywebview>=5.0",
     "pyinstaller>=6.0",   # bundling tool kept in main deps so CI/build machines get it on `uv sync`
-    # 录制侧解压能力必须覆盖 CC 声明的全部 Accept-Encoding（gzip/deflate/br/zstd）：
-    # gzip/deflate 是 Python 标准库，br/zstd 需第三方包（issue 260731：缺 brotli 曾致
-    # DeepSeek 对非流式 security 响应的 body 全丢）。两个都是 C 扩展，PyInstaller 打包
-    # 时 build.spec 的 hiddenimports 也要带上。
+    # 录制侧解压必须覆盖 CC 声明的全部 Accept-Encoding（gzip/deflate/br/zstd）：
+    # gzip/deflate 用标准库，br/zstd 依赖这两个 C 扩展；打包时由
+    # tools/build/package_inputs.py 的 hiddenimports 带上。
     "brotli>=1.2",
     "zstandard>=0.22",
-    # 冻结态的 CA 信任源（issue 260916）：CPython 的 ssl 在 macOS 不读钥匙串，冻结后
-    # 编译期证书路径也不存在，mac 包的更新检查因此必挂 CERTIFICATE_VERIFY_FAILED。
-    # updater 显式用 certifi 的 bundle；Windows 走系统证书存储本来就通，不用它。
+    # 冻结态的 CA 信任源：CPython 的 ssl 在 macOS 不读钥匙串，冻结后编译期证书路径
+    # 也不存在，更新检查会 CERTIFICATE_VERIFY_FAILED。updater 显式使用 certifi 的
+    # bundle；Windows 走系统证书存储，不用它。
     "certifi>=2024.0",
     "tzdata>=2025.2",
     "regex>=2025.7.34,<2027",

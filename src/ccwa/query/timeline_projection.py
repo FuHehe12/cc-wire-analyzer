@@ -42,7 +42,7 @@ TOOL_EVIDENCE_LOST = frozenset({"tools_not_array", "invalid_tool_definition"})
 
 
 def request_field_support(step):
-    """Which request-side comparisons this step can still support (R2-H3).
+    """Which request-side comparisons this step can still support.
 
     Unknown names keep their data and never block a comparison; only missing
     evidence does: an unread request body, interrupted request parsing, no
@@ -77,7 +77,7 @@ def changes(step, predecessor, reader):
     if predecessor is None:
         return result
     # Compare each field only where both sides still hold its evidence; a
-    # partial parse must not blank the whole row into unknowns (R2-H3).
+    # partial parse must not blank the whole row into unknowns.
     support = request_field_support(step)
     base = request_field_support(predecessor)
     def comparable(name):

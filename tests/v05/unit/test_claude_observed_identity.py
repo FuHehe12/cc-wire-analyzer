@@ -1,8 +1,7 @@
-"""261104 observed CC 2.1.296 identity shape, with synthetic bodies and IDs.
+"""CC 2.1.296 identity shape, with synthetic bodies and IDs.
 
-The isolated real client produced one and two Explore children (10 requests):
-each child had a stable agent header and cc_is_subagent=true, the four parent
-requests had neither. No parent-agent header or call-to-child ID was on wire.
+Each child had a stable agent header and cc_is_subagent=true; parent requests
+had neither. No parent-agent header or call-to-child ID was on wire.
 These regressions verify that narrow rule, not the entire version's templates.
 """
 from dataclasses import replace

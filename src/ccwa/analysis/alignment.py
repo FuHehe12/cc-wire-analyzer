@@ -101,7 +101,7 @@ def inline_aligned(a, b, a0, a1, b0, b1, depth=0):
         return
     anchor = a0 + (a1-a0)//2
     # A recursive region may end before the underlying text. Borrowing its
-    # suffix makes the next region start beyond a1 (261104 independent review).
+    # suffix makes the next region start beyond a1.
     needle = a.peek(anchor, min(ANCHOR, a1-anchor))
     position, found = b0, None
     while position < b1 and len(needle) == ANCHOR:

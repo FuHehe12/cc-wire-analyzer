@@ -2,7 +2,7 @@
 """Stable observed thread identity, independent of timeline rule revisions.
 
 Native sessions and executors are different facts. A session without an
-executor is a session scope, never an invented main agent (261107 issue).
+executor is a session scope, never an invented main agent.
 """
 from collections import defaultdict
 import hashlib

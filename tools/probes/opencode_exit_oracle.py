@@ -5,7 +5,7 @@ This never starts a client or reads its database. The probe must supply observed
 process timestamps (Windows FILETIME), sanitized cleanup commands, completed
 sessions, exact wire hashes, and independently measured cleanup postconditions.
 Private exit 1 is accepted only during its owner's successful taskkill, after
-task completion. See local issue 261104_OpenCode并发启动WAL锁与退出判据.
+task completion.
 
 Upstream v2.1.4: packages/cli/src/services/standalone.ts and
 packages/util/src/cross-spawn-spawner.ts (killGroup/stop/finalizer).

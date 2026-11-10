@@ -1,5 +1,5 @@
 # feature_ids: REC-04, PRO-01, NFR-04
-"""261104_末条录制派生发布漏调度: raw commit precedes catalog visibility."""
+"""Raw commit precedes catalog visibility."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import threading

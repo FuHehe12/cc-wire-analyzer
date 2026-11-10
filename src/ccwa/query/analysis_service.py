@@ -37,7 +37,6 @@ def run_identity(operation, options, path, snapshot_id):
 def check_run_version(run):
     # Completed results bypass comparison(), so admission and continuation must
     # enforce the version too. Never replace rows behind an old frozen cursor.
-    # issue 261104_开发完成后独立检查
     identity = run["options"]
     if identity["operation"] == "compare.get" and identity.get("comparison_algorithm") != ALGORITHM:
         raise AppError("cursor_expired", details={"reason": "comparison_algorithm_changed"})

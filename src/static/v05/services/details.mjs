@@ -62,8 +62,8 @@ export function createDetailsController({api, contracts, cache, origin, onChange
       channel.cancel(); const ticket = outlineChannel.begin(stableJson(fixed)); clear();
       publish({ref: fixed, status: 'loading', outlineKey: null, outlineNext: null, outlineStatus: 'loading', outlineOperation: direction ? `steps.${direction}` : 'steps.get', part: null, pageKeys: [], readChars: 0, totalChars: null, contentHash: null, complete: false, next: null, error: null, inlineParts:{}});
       // A list snapshot already fixes the source scope (often 'local'); sending the step's concrete
-      // source id as well changes that scope and the server answers cursor_mismatch
-      // (issue 261013_界面复查与重新设计). The source check on the returned step still applies.
+      // source id as well changes that scope and the server answers cursor_mismatch.
+      // The source check on the returned step still applies.
       const params = snapshotId ? {view: 'outline', snapshot_id: snapshotId} : {source: fixed.source_id, view: 'outline'};
       await outlineChannel.settle(ticket, async signal => {
         const page = await api.read('steps.get', {path: {id: fixed.id}, params, signal});

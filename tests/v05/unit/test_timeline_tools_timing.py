@@ -1,4 +1,4 @@
-"""C1/C2 call occurrence semantics and independently calculated arrival times."""
+"""Call occurrence semantics and independently calculated arrival times."""
 from dataclasses import replace
 import pytest
 

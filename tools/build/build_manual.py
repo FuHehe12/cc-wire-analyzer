@@ -13,7 +13,7 @@ def main():
         raise SystemExit('Manual build requires Python 3.12+; use the project virtual environment.')
     subprocess.run([sys.executable, str(ROOT / 'tools/build/manual/build_product.py')], cwd=ROOT, check=True)
     # 成品就留在 build/manual：说明书只在本机看，不随 Release 发布，也不打进程序，
-    # dist/ 只放要发出去的东西（issue 260925_说明书只放build）。
+    # dist/ 只放要发出去的东西。
     print(f'Local manual: {ROOT / "build/manual/index.html"}')
 
 if __name__ == '__main__':

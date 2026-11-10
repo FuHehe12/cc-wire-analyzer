@@ -1,4 +1,4 @@
-"""A0-01/06/08/09: actual subprocess identity, lifecycle and isolation."""
+"""Actual subprocess identity, lifecycle and isolation."""
 import json
 import os
 import socket
@@ -160,15 +160,13 @@ def test_all_candidates_busy_exits_without_ready(serve_factory, isolated_env):
             sock.close()
 
 
-@pytest.mark.parametrize("old", [False, True], ids=["new", "legacy"])
-def test_new_and_old_help_use_their_own_entry(isolated_env, old):
+def test_help_uses_the_0_5_entry(isolated_env):
     before = set(isolated_env.home.rglob("*"))
-    result = run_cli(isolated_env, "--help", old=old)
+    result = run_cli(isolated_env, "--help")
     assert result.returncode == 0, result.stderr
-    assert ("CC Wire Analyzer" in result.stdout and "serve" in result.stdout) if old else "usage:" in result.stdout.lower()
-    if not old:
-        assert set(isolated_env.home.rglob("*")) == before
-        assert not list(isolated_env.discovery.iterdir())
+    assert "usage:" in result.stdout.lower()
+    assert set(isolated_env.home.rglob("*")) == before
+    assert not list(isolated_env.discovery.iterdir())
     isolated_env.assert_untouched()
 
 

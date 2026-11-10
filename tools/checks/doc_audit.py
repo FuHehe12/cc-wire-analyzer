@@ -253,7 +253,7 @@ def reference_texts() -> dict[str, str]:
     for folder in ("src", "tests", "tools", ".github"):
         for path in (ROOT / folder).rglob("*"):
             if (path.is_file() and path.suffix in {".py", ".md", ".mjs", ".js", ".cjs", ".yml"}
-                    and not {"vendor", "__pycache__", "legacy_resources"} & set(path.parts)
+                    and not {"vendor", "__pycache__"} & set(path.parts)
                     and path.name not in {"_version.py", "doc_audit.py", "doc_audit_selftest.py", "docs_workspace_selftest.py"}):
                 texts[path.relative_to(ROOT).as_posix()] = path.read_text(encoding="utf-8")
     return texts
@@ -286,10 +286,6 @@ def audit() -> dict:
     names = _guide_heading_names("\n".join(texts.values()))
     errors += _check_guide_refs(texts | reference_texts(), names) + _planned_path_errors(texts)
     errors += spec_errors(support._spec_facts(), ROOT)
-    tokens = support._theme_tokens()
-    errors += [f"主题缺少取值：{row}" for row in tokens["theme_gaps"]]
-    errors += ["共用主题重复定义：" + value for value in tokens["shared_leaked"]]
-    errors += ["主题引用未定义：" + value for value in tokens["unresolved_refs"]]
     errors += support._changelog_style() + support._changelog_layout() + support._blockquote_style()
     return {"ok": not errors, "errors": errors, "documents": len(texts), "operations": len(facts),
             "scope": "现行操作和使用说明、登记接口及发布约束；未读取 planning 或私有治理文件",

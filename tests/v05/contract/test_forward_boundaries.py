@@ -1,4 +1,4 @@
-"""A1-04/05 + R2-L8: production forwarding over sockets, real captured terminal facts."""
+"""Production forwarding over sockets, real captured terminal facts."""
 import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -180,7 +180,7 @@ def test_injected_connect_timeout_preserves_pre_response_boundary(tmp_path):
 
 
 def test_observation_failure_never_blocks_forwarding(tmp_path):
-    """R2-L8: observation is auxiliary; its failure must not fail the request."""
+    """Observation is auxiliary; its failure must not fail the request."""
     def broken_observer(*args, **kwargs):
         raise RuntimeError("observer crashed")
     async def run():
@@ -196,7 +196,7 @@ def test_observation_failure_never_blocks_forwarding(tmp_path):
 
 
 def test_percent_encoded_non_ascii_path_forwards_verbatim(tmp_path):
-    """R2-L8: raw non-ASCII bytes are rejected by the HTTP parser itself, so the
+    """Raw non-ASCII bytes are rejected by the HTTP parser itself, so the
     real shape is percent-encoded ASCII; it must forward and record verbatim."""
     async def run():
         async with origin("empty") as upstream:
@@ -212,7 +212,7 @@ def test_percent_encoded_non_ascii_path_forwards_verbatim(tmp_path):
 
 
 def test_clients_observe_records_diagnostic_instead_of_raising():
-    """R2-L8: a broken planner surfaces client_observation_failed, never an exception."""
+    """A broken planner surfaces client_observation_failed, never an exception."""
     class CrashingPlanner:
         def observe(self, *args, **kwargs):
             raise KeyError("plan internals changed")
