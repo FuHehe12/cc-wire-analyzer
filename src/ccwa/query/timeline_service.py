@@ -360,9 +360,10 @@ class TimelineService:
                 grouped[sid].append(entry)
         result = []
         for sid, values in grouped.items():
+            values.sort(key=lambda e: (e["row"]["started_at"], e["row"]["step_id"]))
             rows = [e["row"] for e in values]
-            first, last = min(rows, key=lambda r: r["started_at"]), max(rows, key=lambda r: r["started_at"])
-            previews = sorted((e for e in values if e["timeline"]["input_preview"]), key=lambda e: e["row"]["started_at"])
+            first, last = rows[0], rows[-1]
+            previews = [e for e in values if e["timeline"]["input_preview"]]
             result.append({"session_id": sid, "source_id": first["source_id"], "client": first["client"],
                 "client_session_id": first["client_session_id"], "first_seen_at": first["started_at"], "last_seen_at": last["started_at"],
                 "input_preview": previews[0]["timeline"]["input_preview"] if previews else None,

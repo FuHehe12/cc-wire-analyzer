@@ -254,3 +254,26 @@ def test_background_thread_pages_use_thread_routes_and_frozen_totals(system):
         assert len(ids) == len(set(ids)) == 3
     finally:
         manager.close()
+
+
+def test_whole_second_precedes_fraction_and_ties_use_same_step_order(system):
+    from test_timeline_store import read
+    stamp = 1780185600000000
+    later = record(system, stamp=stamp+1, session="shared")
+    first = record(system, stamp=stamp, session="shared")
+    tied = record(system, stamp=stamp, session="shared")
+    record(system, stamp=stamp, session="earlier")
+    publish(system)
+    bounds = {"since": "0001-01-01T00:00:00Z", "until": "9999-12-31T23:59:59Z", "limit": 1}
+    page = query(system, params=bounds)
+    item, = page["data"]["items"]
+    expected = min(first.step_id, tied.step_id)
+    assert item["first_step_id"] == expected and item["preview_step_id"] == expected
+    assert item["first_seen_at"] < item["last_seen_at"]
+    other = follow(system, "threads.list", page["next"]["page"])
+    assert other["data"]["items"][0]["thread_id"] != item["thread_id"]
+    assert other["snapshot_id"] == page["snapshot_id"]
+    session, = read(system, params={"client_session_id": "shared"})["data"]["items"]
+    assert session["preview_step_id"] == expected
+    assert session["last_seen_at"] == item["last_seen_at"]
+    assert later.step_id != expected

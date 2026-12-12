@@ -2,7 +2,7 @@
 """Frozen queries shared by HTTP, CLI and the desktop adapter."""
 import asyncio
 from dataclasses import replace
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 import time
 from urllib.parse import quote, urlencode
 
@@ -96,8 +96,8 @@ class ReadService:
             raise AppError("not_found", details={"field": "source"})
         # Capture-day names may use the source's timezone. One-day margins prune
         # remote history safely; exact timestamp filtering still happens on rows.
-        lower = (scope.since-timedelta(days=1)).date().isoformat() if scope.since else None
-        upper = (scope.until+timedelta(days=1)).date().isoformat() if scope.until else None
+        lower = (scope.since.date()-timedelta(days=1)).isoformat() if scope.since and scope.since.date() > date.min else None
+        upper = (scope.until.date()+timedelta(days=1)).isoformat() if scope.until and scope.until.date() < date.max else None
         return [DayRef(item["source_id"], item["day"]) for item in self.raw.get_days()
                 if item["state"] == "ready" and (chosen == "all" or chosen == item["source_id"])
                 and (lower is None or item["day"] >= lower) and (upper is None or item["day"] <= upper)]

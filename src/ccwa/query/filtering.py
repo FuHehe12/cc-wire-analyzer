@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 
 
 def timestamp(microseconds):
-    return datetime.fromtimestamp(microseconds / 1_000_000, timezone.utc).isoformat().replace("+00:00", "Z")
+    # Directory, session and aggregate keys compare the UTC text directly.
+    # A bare Z sorts after .000001Z even though the whole second is earlier.
+    return datetime.fromtimestamp(microseconds / 1_000_000, timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def matches(row, scope, local_source, *, without=None):
