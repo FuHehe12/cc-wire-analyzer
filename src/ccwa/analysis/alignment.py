@@ -1,8 +1,9 @@
 # feature_ids: TOOL-03
 """Align line boundaries with bounded text windows; emit exact original ranges."""
 from bisect import bisect_left
+from difflib import SequenceMatcher
 
-ALGORITHM = "section_line_aligned_v5"
+ALGORITHM = "section_line_aligned_v6"
 MAX_MATCHES_PER_LINE = 8
 RESYNC_BYTES = 2097152
 RESYNC_LINES = 32768
@@ -90,15 +91,19 @@ def anchors(a, b, a0, a1, b0, b1, limits):
         hits = positions.setdefault(line, [])
         if len(hits) <= MAX_MATCHES_PER_LINE:
             hits.append(offset)
+    return increasing_matches((offset, positions[line], len(line))
+        for offset, line in lines(a, a0, a1, limits)
+        if line in positions and len(positions[line]) <= MAX_MATCHES_PER_LINE)
+
+
+def increasing_matches(candidates):
+    """Choose a monotone chain from (left offset, ascending right offsets, size)."""
     ends, tails = [], []
-    for offset, line in lines(a, a0, a1, limits):
-        hits = positions.get(line, ())
-        if len(hits) > MAX_MATCHES_PER_LINE:
-            continue
-        # Descending matches prevent reusing one source line twice.
+    for offset, hits, size in candidates:
+        # Descending matches prevent reusing the same input twice.
         for target in reversed(hits):
             index = bisect_left(ends, target)
-            node = (offset, target, len(line), tails[index-1] if index else None)
+            node = (offset, target, size, tails[index-1] if index else None)
             if index == len(ends):
                 ends.append(target)
                 tails.append(node)
@@ -167,3 +172,59 @@ def aligned(a, b, *, limits=None):
         a0, b0 = left+size, right+size
     gap = trimmed(a, b, a0, a1, b0, b1)
     yield from inline_aligned(a, b, *gap, limits)
+
+
+def section_gaps(a, b, check, limits):
+    """Trim equal ends, then pair sections without expanding a repeated-key product."""
+    start, end_a, end_b = 0, len(a), len(b)
+    while start < min(end_a, end_b) and a[start] == b[start]:
+        if start % 128 == 0:
+            check()
+        start += 1
+    while start < min(end_a, end_b) and a[end_a-1] == b[end_b-1]:
+        if end_a % 128 == 0:
+            check()
+        end_a -= 1
+        end_b -= 1
+    if start == end_a or start == end_b:
+        if end_a != end_b:
+            yield start, end_a, start, end_b
+        return
+    if max(end_a, end_b)-start <= 128:
+        matcher = SequenceMatcher(None, a[start:end_a], b[start:end_b], autojunk=False)
+        for op, i, j, k, stop in matcher.get_opcodes():
+            if op != "equal":
+                yield start+i, start+j, start+k, start+stop
+        return
+
+    positions = {}
+    for j in range(start, end_b):
+        if j % 128 == 0:
+            check()
+        positions.setdefault(b[j], []).append(j)
+
+    def candidates():
+        for i in range(start, end_a):
+            if i % 128 == 0:
+                check()
+            hits = positions.get(a[i], ())
+            if len(hits) > 8:
+                # Keep nearby matches from both ends of a shifted periodic run.
+                limits.add("section_repetition")
+                near = set()
+                for expected in (i, i+end_b-end_a):
+                    mid = bisect_left(hits, expected)
+                    near.update(hits[max(0, mid-2):mid+2])
+                hits = sorted(near)
+            if hits:
+                yield i, hits, 1
+
+    left = right = start
+    for i, j, _ in increasing_matches(candidates()):
+        if i % 128 == 0:
+            check()
+        if left < i or right < j:
+            yield left, i, right, j
+        left, right = i+1, j+1
+    if left < end_a or right < end_b:
+        yield left, end_a, right, end_b

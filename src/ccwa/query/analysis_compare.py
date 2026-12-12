@@ -3,10 +3,9 @@
 import codecs
 import hashlib
 from itertools import zip_longest
-from difflib import SequenceMatcher
 
 from ccwa.analysis.compare import special_characters, NORMALIZATION_VERSION
-from ccwa.analysis.alignment import aligned, ALGORITHM
+from ccwa.analysis.alignment import aligned, ALGORITHM, section_gaps
 from ccwa.analysis.normalization import Reader, normalized_chunks
 from ccwa.core.errors import AppError
 from ccwa.core.ids import decode_step_id, DayRef
@@ -123,13 +122,14 @@ def sections(service, run_id, side):
 def normalized_equal(service, run, state, check, enabled):
     same_shape, equal = True, True
     for first, second in zip_longest(sections(service, run["id"], "a"), sections(service, run["id"], "b")):
+        check()
         if first is None or second is None:
             same_shape, equal = False, False
             continue
         same_type = (first["kind"], first["field"], first["role"]) == (second["kind"], second["field"], second["role"])
         same_shape &= same_type and first["length"] == second["length"]
         equal &= same_type
-        if enabled and equal:
+        if enabled and equal and first["digest"] != second["digest"]:
             readers = {}
             for side, section in (("a", first), ("b", second)):
                 readers[side] = Reader(lambda start, size, side=side, section=section: service.cache.texts(run["id"], side,
@@ -191,21 +191,26 @@ def _comparison(service, job, run, context, writer):
 
 
 def section_changes(service, run, check, limits):
-    selected = {side:list(sections(service,run['id'],side)) for side in ('a','b')}
-    keys = {side:[(row['kind'],row['field'],row['role'],row['digest']) for row in selected[side]] for side in ('a','b')}
-    for op,i,j,k,l in SequenceMatcher(None,keys['a'],keys['b'],autojunk=False).get_opcodes():
-        if op == 'equal':
-            continue
-        anchor_a = selected['a'][j-1]['end_char'] if j>i else selected['a'][i]['start_char'] if i<len(selected['a']) else run['state']['inputs']['a']['length']
-        anchor_b = selected['b'][l-1]['end_char'] if l>k else selected['b'][k]['start_char'] if k<len(selected['b']) else run['state']['inputs']['b']['length']
-        for first,second in zip_longest(selected['a'][i:j],selected['b'][k:l]):
+    keys, bounds = {}, {}
+    for side in ("a", "b"):
+        keys[side], bounds[side] = [], []
+        for index, row in enumerate(sections(service, run["id"], side)):
+            if index % 128 == 0:
+                check()
+            keys[side].append((row["kind"], row["field"], row["role"], row["digest"]))
+            bounds[side].append(row["start_char"])
+        bounds[side].append(run["state"]["inputs"][side]["length"])
+    for i, j, k, stop in section_gaps(keys["a"], keys["b"], check, limits):
+        for first, second in zip_longest(range(i, j), range(k, stop)):
             check()
             readers, starts = {}, {}
-            for side,section,anchor in (('a',first,anchor_a),('b',second,anchor_b)):
-                start = section['start_char'] if section else anchor
-                length = section['end_char']-start if section else 0
+            for side, index, end in (("a", first, j), ("b", second, stop)):
+                start = bounds[side][end if index is None else index]
+                length = 0 if index is None else bounds[side][index+1]-start
                 starts[side] = start
-                readers[side] = Reader(lambda offset,n,side=side,start=start: service.cache.texts(run['id'],side,offset=start+offset,length=n),length,check,block_size=65536)
+                readers[side] = Reader(lambda offset, n, side=side, start=start:
+                    service.cache.texts(run["id"], side, offset=start+offset, length=n),
+                    length, check, block_size=65536)
             for change in aligned(readers['a'], readers['b'], limits=limits):
                 for side in ('a','b'):
                     change[side+'_start'] += starts[side]
