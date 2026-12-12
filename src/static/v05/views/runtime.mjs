@@ -10,11 +10,18 @@ export function recordingWarning(runtime,t) {
   const health=runtime?.health||{},capture=health.capture||{},messages=[];
   if(health.recording==='degraded')messages.push(`<strong>${t('recording_degraded')}</strong> ${t('failed_records')} ${capture.failed_count??'—'} · ${t('dropped_records')} ${capture.dropped_count??'—'}${capture.last_error?`<p>${e(faultText(capture.last_error,t))}</p>`:''}`);
   if(['external_change','retry_required'].includes(health.restore?.status))messages.push(t(`restore_${health.restore.status}`));
-  if(health.clients?.last_error)messages.push(`${t('client_start_failed')} · ${e(faultText(health.clients.last_error,t))}`);
+  const clients=health.clients||{};
+  const codes=clients.errors??(clients.last_error?[clients.last_error]:[]);
+  for(const code of codes){
+    if(code==='launch_cleanup_unresolved')continue;
+    const detail=e(faultText(code,t));
+    messages.push(code==='client_observation_failed'?detail:t('client_start_failed')+' · '+detail);
+  }
+  const cleanup=codes.includes('launch_cleanup_unresolved')?`<div class="notice" role="status">${e(t('fault_launch_cleanup_unresolved'))}</div>`:'';
   const warnings=(health.upstreams||[]).flatMap(item=>item.warnings||[]);
   const error=messages.length?`<div class="error" role="alert">${messages.map(text=>`<div>${text}</div>`).join('')}${button(t('inspect_connection'),'view','connect','class="raised"')}</div>`:'';
   const warning=warnings.includes('loopback_upstream')?`<div class="notice" role="status">${t('fault_loopback_upstream')}</div>`:'';
-  return error+warning;
+  return error+warning+cleanup;
 }
 export function renderRuntime(state,t) {
   const runtime=state.runtime,system=state.system?.data;

@@ -19,6 +19,7 @@ export const faultRows={
   fault_login_expired:['已保存的订阅登录已过期，请在客户端重新登录。','Saved subscription credentials have expired. Sign in again in the client.','保存されたサブスクリプション認証は期限切れです。クライアントで再ログインしてください。'],
   restore_external_change:['配置被外部修改，录制已停止；保留外部修改，请在接入页面检查上游。','External configuration changes stopped recording. Those changes were preserved; review the upstream in Connections.','外部の設定変更により記録を停止しました。変更は保持されています。接続画面で上流を確認してください。'],
   restore_retry_required:['配置尚未恢复，程序会重试；请保持服务运行并检查配置文件权限。','Configuration recovery is pending and will be retried. Keep the service running and check file permissions.','設定はまだ復元されていません。再試行するためサービスを維持し、ファイル権限を確認してください。'],
+  fault_launch_cleanup_unresolved:['无法确认启动文件是否仍在使用，已保留文件。','Launch files may still be in use and were kept.','起動ファイルが使用中の可能性があるため保持しました。'],
   client_start_failed:['客户端接入或自动录制未成功','Client connection or automatic recording failed','クライアント接続または自動記録が失敗しました'],
   inspect_connection:['检查接入配置','Review connections','接続設定を確認'],
 };

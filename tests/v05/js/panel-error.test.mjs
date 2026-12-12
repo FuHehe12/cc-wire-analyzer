@@ -32,3 +32,15 @@ test('R2-L8 observation failure has a localized fault in every language',()=>{
     assert.ok(text.length>8);
   }
 });
+
+
+import {recordingWarning} from '../../../src/static/v05/views/runtime.mjs';
+test('cleanup remains a translated notice alongside observation failures',()=>{
+  for(const language of ['zh','en','ja']){
+    const t=key=>ui(key,language);
+    const html=recordingWarning({health:{clients:{errors:['client_observation_failed','launch_cleanup_unresolved']}}},t);
+    assert.ok(html.includes(t('fault_launch_cleanup_unresolved'))&&html.includes(t('fault_client_observation_failed')));
+    assert.ok(!html.includes('launch_cleanup_unresolved'));
+    assert.ok(!recordingWarning({health:{clients:{last_error:'launch_cleanup_unresolved'}}},t).includes('role="alert"'));
+  }
+});

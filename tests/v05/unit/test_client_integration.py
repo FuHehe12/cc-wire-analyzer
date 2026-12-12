@@ -150,3 +150,30 @@ def test_registered_launch_observation_and_exit_only_stop_its_own_recording(setu
         assert clients.planner.plans[prepared["plan_id"]].state == "exited"
         assert [item["line_ids"] for item in recording.active()] == [[other.line_id]]
     asyncio.run(scenario())
+
+
+def test_cleanup_and_observation_errors_clear_only_their_own_failure(setup):
+    config, env, _, _, _ = setup
+    runtime = SimpleNamespace(port=5210, changed=lambda: None)
+    capture = SimpleNamespace(runtime=runtime, config=config, sid=None, guard=None, check_line=lambda _: None)
+    clients = Clients(capture, environ=env, user_home=config.test_root)
+    clients.last_reap = -100
+    clients.artifacts.reap = lambda: 1
+    clients._error(("poll", "one"), "busy")
+    clients._error(("poll", "two"), "storage_unavailable")
+    def fail(*args):
+        raise ValueError()
+    clients.planner.observe = fail
+    clients.observe("a")
+    clients.observe("b")
+    asyncio.run(clients.maintain())
+    clients.planner.observe = lambda line: None
+    clients.observe("a")
+    assert clients.last_error == "storage_unavailable"
+    assert clients.errors == ["busy", "storage_unavailable", "client_observation_failed", "launch_cleanup_unresolved"]
+    clients.observe("b")
+    clients._error(("poll", "two"))
+    clients.last_reap = -100
+    clients.artifacts.reap = lambda: 0
+    asyncio.run(clients.maintain())
+    assert clients.errors == ["busy"] and clients.last_error == "busy"

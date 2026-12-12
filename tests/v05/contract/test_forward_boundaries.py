@@ -225,7 +225,8 @@ def test_clients_observe_records_diagnostic_instead_of_raising():
         def changed(self):
             self.changed_calls += 1
     runtime = Runtime()
-    manager = SimpleNamespace(planner=CrashingPlanner(), runtime=runtime, last_error=None)
+    manager = object.__new__(Clients)
+    manager.planner, manager.runtime, manager._errors = CrashingPlanner(), runtime, {}
     Clients.observe(manager, "line-1", user_agent="agent", path="/v1/messages")
     assert manager.last_error == "client_observation_failed" and runtime.changed_calls == 1
     Clients.observe(manager, "line-1", user_agent="agent", path="/v1/messages")

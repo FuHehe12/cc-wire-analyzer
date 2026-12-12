@@ -41,7 +41,7 @@ class Clients:
             begin_capture=self.begin, end_capture=self.end,
             artifact_event=lambda plan, event: asyncio.to_thread(self.artifacts.event, plan, event))
         self.restoring = False
-        self.last_error = None
+        self._errors = {}
         self.start_revisions = {}
 
     async def register(self, line):
@@ -69,6 +69,7 @@ class Clients:
 
     async def retire(self, line_id):
         self.capture.routes.retire(line_id)
+        self._error(("observation", line_id))
         self.capture.line_specs.pop(line_id, None)
         await self.capture._save_lines()
         self.runtime.changed()
@@ -80,19 +81,35 @@ class Clients:
     def end(self, session_id):
         self.capture.recording.stop_session(session_id)
 
+    @property
+    def errors(self):
+        return list(dict.fromkeys(self._errors.values()))
+
+    @property
+    def last_error(self):
+        # Keep existing callers useful even when maintenance runs every minute.
+        return next((code for code in reversed(self._errors.values())
+                     if code not in {"launch_cleanup_unresolved", "client_observation_failed"}),
+                    next(reversed(self._errors.values()), None))
+
+    def _error(self, owner, code=None):
+        if self._errors.get(owner) == code:
+            return
+        self._errors.pop(owner, None)
+        if code:
+            self._errors[owner] = code
+        self.runtime.changed()
+
     def observe(self, line_id, **observation):
-        """Traffic observation is auxiliary; forward it to the planner or record
-        client_observation_failed, but never raise into the forwarding path."""
+        owner = ("observation", line_id)
         try:
             matched = self.planner.observe(line_id, **observation)
         except Exception:
-            if self.last_error != "client_observation_failed":
-                self.last_error = "client_observation_failed"
-                self.runtime.changed()
+            self._error(owner, "client_observation_failed")
             return
-        if matched or self.last_error == "client_observation_failed":
-            if self.last_error == "client_observation_failed":
-                self.last_error = None
+        if owner in self._errors:
+            self._error(owner)
+        elif matched:
             self.runtime.changed()
 
     def profile(self, profile_id, client=None):
@@ -133,25 +150,24 @@ class Clients:
         if time.monotonic() - self.last_reap >= 60:
             self.last_reap = time.monotonic()
             remaining = await asyncio.to_thread(self.artifacts.reap)
-            if remaining:
-                self.last_error = "launch_cleanup_unresolved"
-            elif self.last_error == "launch_cleanup_unresolved":
-                self.last_error = None
+            self._error("cleanup", "launch_cleanup_unresolved" if remaining else None)
         if self.history and not self.restoring and not self.capture.guard_lock.locked():
             try:
                 async with self.capture.guard_lock:
                     await asyncio.to_thread(self.history.observe)
+                self._error("history")
             except (AppError, OSError) as error:
-                self.last_error = error.code if isinstance(error, AppError) else "storage_unavailable"
+                self._error("history", error.code if isinstance(error, AppError) else "storage_unavailable")
         for key, plan in tuple(self.planner.plans.items()):
             if plan.state.startswith("running_"):
                 try:
                     before = plan.state
                     await self.planner.poll(key)
+                    self._error(("poll", key))
                     if before != plan.state:
                         self.runtime.changed()
                 except AppError as error:
-                    self.last_error = error.code
+                    self._error(("poll", key), error.code)
 
     def queue_auto_start(self, owner):
         if self.capture.settings.view()["recording"]["auto_start"] and not self.capture.recording.active():
@@ -170,10 +186,9 @@ class Clients:
                 await self.capture.check_line(self.capture.routes.resolve(line_id))
             await self.capture.execute("recording.start", {"_body": {"mode": settings["default_mode"],
                 "line_ids": settings["line_ids"], "expected_runtime_revision": self.runtime.revision}, "_context": {"owner": owner}})
-            self.last_error = None
+            self._error("auto")
         except AppError as error:
-            self.last_error = error.code
-            self.runtime.changed()
+            self._error("auto", error.code)
 
     async def execute(self, operation, args):
         context, body = args.get("_context", {}), args.get("_body", {})
