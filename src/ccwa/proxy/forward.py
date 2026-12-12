@@ -21,7 +21,11 @@ class Forwarder:
 
     async def start(self) -> None:
         import httpx
-        self.client = httpx.AsyncClient(trust_env=False, follow_redirects=False, verify=self.tls,
+        from http.cookiejar import CookieJar, DefaultCookiePolicy
+        # Pool connections, never cookies. Explicit Cookie and Set-Cookie fields
+        # remain ordinary forwarded headers owned by the two endpoints.
+        cookies = CookieJar(policy=DefaultCookiePolicy(allowed_domains=()))
+        self.client = httpx.AsyncClient(cookies=cookies, trust_env=False, follow_redirects=False, verify=self.tls,
             timeout=httpx.Timeout(connect=10, write=60, pool=5, read=180),
             limits=httpx.Limits(max_connections=64, max_keepalive_connections=32))
 

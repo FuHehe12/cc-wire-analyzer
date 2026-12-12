@@ -234,3 +234,36 @@ def test_clients_observe_records_diagnostic_instead_of_raising():
     manager.planner = HealthyPlanner()
     Clients.observe(manager, "line-1", user_agent="agent", path="/v1/messages")
     assert manager.last_error is None and runtime.changed_calls == 2  # recovery clears the notice
+
+
+def test_proxy_never_replays_a_previous_callers_cookie(isolated_env):
+    async def run():
+        received = []
+        async def endpoint(request):
+            received.append(request.headers.getall("Cookie", []))
+            response = web.Response(body=b"ok")
+            response.headers.add("Set-Cookie", "first=synthetic; Path=/")
+            response.headers.add("Set-Cookie", "second=value; Path=/")
+            return response
+        app = web.Application()
+        app.router.add_get("/api", endpoint)
+        runner = web.AppRunner(app, access_log=None)
+        await runner.setup()
+        try:
+            await web.TCPSite(runner, "127.0.0.1", 0).start()
+            address = f"http://127.0.0.1:{runner.addresses[0][1]}"
+            async with relay(isolated_env.home, address) as proxy:
+                for headers in ({}, {}, {"Cookie": "third=explicit"}):
+                    async with ClientSession() as client:
+                        async with client.get(proxy.url+"/api", headers=headers) as response:
+                            assert await response.read() == b"ok"
+                            assert response.headers.getall("Set-Cookie") == [
+                                "first=synthetic; Path=/", "second=value; Path=/"]
+                assert received == [[], [], ["third=explicit"]]
+                assert not proxy.forward.client.cookies
+                rows = await completed(proxy)
+                assert len(rows) == 3
+                assert all("third=explicit" not in str(row) and "first=synthetic" not in str(row) for row in rows)
+        finally:
+            await runner.cleanup()
+    asyncio.run(run())
