@@ -1,4 +1,8 @@
 """Identity corrections retain old references without silently merging labels."""
+import pytest
+
+from ccwa.core.errors import AppError
+from ccwa.store import snapshots
 from ccwa.store.db import opened, transaction
 from ccwa.timeline.threads import stable_id
 from test_thread_queries import system, wire, publish, query
@@ -61,3 +65,25 @@ def test_repeated_thread_navigation_reuses_the_same_frozen_lease(system):
     narrowed = {reads.narrow_context(context, {"thread_id": thread})["snapshot_id"] for _ in range(130)}
     assert len(narrowed) == 1
     assert next(iter(narrowed)) != context["snapshot_id"]
+
+
+@pytest.mark.parametrize("cause", ["evicted", "expired"])
+def test_narrow_cannot_recreate_lost_parent_lease(system, monkeypatch, cause):
+    handle = wire(system)
+    publish(system)
+    directory = query(system, "threads.resolve", {"step_id": handle.step_id})
+    thread = directory["data"]["candidates"][0]["thread_id"]
+    derived = system[2]
+    context = derived.get_snapshot(directory["snapshot_id"])
+    original = snapshots.get_snapshot
+    def race(store, key):
+        parent = original(store, key)
+        if cause == "evicted":
+            store.freeze(context["scope"], "threads.list", "timeline_stable", [], max_snapshots=1)
+        else:
+            monkeypatch.setattr(store, "clock_us", lambda: parent["expires_at"])
+        return parent
+    monkeypatch.setattr(snapshots, "get_snapshot", race)
+    with pytest.raises(AppError) as error:
+        system[3].reads.narrow_context(context, {"thread_id": thread})
+    assert error.value.code == "cursor_expired"

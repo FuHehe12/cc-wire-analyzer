@@ -143,7 +143,6 @@ def narrow_snapshot(store, snapshot_id, scope):
                 store.thread_is_descendant(context, scope["thread_id"], old["thread_id"])) or
             scope.get("include_descendants") and not old.get("include_descendants"))):
         raise AppError("cursor_mismatch", details={"reason": "snapshot_scope_widened"})
-    stamp = store.clock_us()
     import hashlib
     # All analyses reached from the same frozen thread link share one lease.
     # Repeated navigation must not consume the 128-snapshot budget again.
@@ -154,6 +153,12 @@ def narrow_snapshot(store, snapshot_id, scope):
             "thread_id": scope["thread_id"], "include_descendants": scope.get("include_descendants", False)}
     encoded = canonical(narrowed)
     with opened(store.catalog.path) as connection, transaction(connection):
+        # Removal, eviction or expiry can race the earlier read of the parent.
+        # Validate it under the same write lock that creates the narrower lease.
+        stamp = store.clock_us()
+        if not connection.execute("""SELECT 1 FROM query_snapshots
+                WHERE snapshot_id=? AND expires_at>? AND invalidated=0""", (snapshot_id, stamp)).fetchone():
+            raise AppError("cursor_expired")
         connection.execute("DELETE FROM query_snapshots WHERE expires_at<=? OR invalidated=1", (stamp,))
         existing = connection.execute("SELECT context_json FROM query_snapshots WHERE snapshot_id=?", (narrowed_id,)).fetchone()
         if existing:
