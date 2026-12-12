@@ -219,7 +219,7 @@ class CaptureStore:
             return {"active": len(self._active), "queue_bytes": self._queued_bytes, "queue_segments": self._queued_segments,
                     "failed_count": self._failed_count, "dropped_count": self._dropped_count,
                     "degraded": bool(self._last_error or any(h.abandoned for h in self._active.values())),
-                    "pending_recovery": len(self._recovery.pending), "recovery_dropped_count": self._recovery.dropped,
+                    **self._recovery.backlog(), "recovery_dropped_count": self._recovery.dropped,
                     "last_error": self._last_error, "catalog_revision": self.catalog_revision}
 
     def flush(self, timeout=5):

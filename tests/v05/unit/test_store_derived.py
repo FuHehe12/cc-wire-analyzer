@@ -161,3 +161,20 @@ def test_raw_page_freezes_completion_and_admission(setup_store):
     second = recorder.list_records_at(context, limit=1, before_ingest_seq=first[0]["ingest_seq"])
     assert second[0]["step_id"] == handles[0].step_id
     assert second[0]["day"] == day.day.isoformat()
+
+
+def test_snapshot_health_distinguishes_expiry_removal_and_unknown_ids(setup_store):
+    _, _, store, _ = setup_store
+    clock = [1_000_000]
+    store.clock_us = lambda: clock[0]
+    old = store.freeze({}, "steps.list", "ingest_desc", [], lifetime_seconds=1)
+    clock[0] += 1_000_000
+    for key in [old["snapshot_id"], "unknown"]:
+        with pytest.raises(AppError) as error:
+            store.get_snapshot(key)
+        assert error.value.code == "cursor_expired"
+    assert store.snapshot_health() == {"expired_snapshot_reads": 1, "expired_snapshots_removed": 0}
+    current = store.freeze({}, "steps.list", "ingest_desc", [])
+    store.release_snapshot(current["snapshot_id"])
+    store.freeze({}, "steps.list", "ingest_desc", [])
+    assert store.snapshot_health() == {"expired_snapshot_reads": 1, "expired_snapshots_removed": 1}

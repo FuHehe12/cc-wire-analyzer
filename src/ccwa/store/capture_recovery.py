@@ -4,6 +4,8 @@ from collections import OrderedDict
 import errno
 from itertools import islice
 import sqlite3
+import threading
+import time
 
 from ccwa.core.errors import AppError
 from ccwa.store.db import canonical
@@ -28,6 +30,21 @@ class CaptureRecovery:
         self.max_count, self.max_bytes = max_count, max_bytes
         self.pending, self.bytes, self.dropped = OrderedDict(), 0, 0
 
+        # Fair retries rotate pending. Keep first-failure order separately.
+        self._since = OrderedDict()
+        self._stats_lock = threading.Lock()
+
+    def backlog(self):
+        with self._stats_lock:
+            oldest = next(iter(self._since.values()), None)
+            age = None if oldest is None else (time.monotonic_ns()-oldest)//1_000_000
+            return {"pending_recovery": len(self._since), "oldest_recovery_ms": age}
+
+    def _forget(self, key):
+        self.bytes -= self.pending.pop(key)["bytes"]
+        with self._stats_lock:
+            del self._since[key]
+
     def remember(self, messages, reason):
         for kind, handle, data, _ in messages:
             key = str(handle.key.exchange_id)
@@ -38,13 +55,14 @@ class CaptureRecovery:
                     continue
                 entry = {"handle": handle, "begin": None, "finish": None, "reason": reason, "bytes": 2048}
                 self.pending[key] = entry
+                with self._stats_lock:
+                    self._since[key] = time.monotonic_ns()
                 self.bytes += 2048
             if kind == "begin" and entry["begin"] is None:
                 size = len(canonical({k: str(v) if k == "exchange_id" else v for k,v in vars(data["meta"]).items()}).encode())
                 if self.bytes+size > self.max_bytes:
                     self.dropped += 1
-                    self.bytes -= entry["bytes"]
-                    del self.pending[key]
+                    self._forget(key)
                     continue
                 entry["begin"] = data
                 self.bytes += size
@@ -72,8 +90,7 @@ class CaptureRecovery:
                 continue
             state = catalog.recovery_state(handle.key, handle.day)
             if state == "deleted":
-                self.bytes -= entry["bytes"]
-                del self.pending[key]
+                self._forget(key)
                 continue
             if state == "busy":
                 continue
@@ -90,8 +107,7 @@ class CaptureRecovery:
                 if begin is None:
                     # A rejected reservation cannot be reconstructed without its metadata.
                     self.dropped += 1
-                    self.bytes -= entry["bytes"]
-                    del self.pending[key]
+                    self._forget(key)
                     continue
                 begin["ingest_seq"] = catalog.reserve(handle.key, handle.day)
                 messages.append(("begin", handle, begin))
@@ -107,7 +123,6 @@ class CaptureRecovery:
                 fault("after_raw_commit", messages)
             catalog.confirm(handle.key)
             handle.failed = False
-            self.bytes -= entry["bytes"]
-            del self.pending[key]
+            self._forget(key)
             recovered += 1
         return recovered

@@ -209,6 +209,9 @@ class Capture:
     def view(self):
         active = self.recording.active()
         health = self.store.health() if self.store else {}
+        derivation = dict(self.workers.health) if self.workers else {}
+        if self.derived:
+            derivation.update(self.derived.snapshot_health())
         return {"recording_state": "recording" if active else "stopped",
                 "recording_sessions": active,
                 "active_connections": self.forwarder.active if self.forwarder else 0,
@@ -217,7 +220,7 @@ class Capture:
                 "config_revision": self.settings.view()["revision"] if self.settings else 0,
                 "health": {"recording": "degraded" if health.get("degraded") else "healthy",
                            "capture": health,
-                           "derivation": dict(self.workers.health) if self.workers else {},
+                           "derivation": derivation,
                            "clients": {"last_error": self.clients.last_error if self.clients else None,
                                        "errors": self.clients.errors if self.clients else []},
                            "retention": {"last_error": self.retention.last_error if self.retention else None,

@@ -60,6 +60,17 @@ class DerivedStore:
         from ccwa.store.cache_policy import CachePolicy
         self.cache = CachePolicy(self)
         self.before_freeze = None
+        self._snapshot_lock = threading.Lock()
+        self._snapshot_stats = {"expired_snapshot_reads": 0, "expired_snapshots_removed": 0}
+
+    def snapshot_health(self):
+        with self._snapshot_lock:
+            return dict(self._snapshot_stats)
+
+    def _count_expired(self, *, reads=0, removed=0):
+        with self._snapshot_lock:
+            self._snapshot_stats["expired_snapshot_reads"] += reads
+            self._snapshot_stats["expired_snapshots_removed"] += removed
 
     def start(self):
         with opened(self.catalog.path) as connection:

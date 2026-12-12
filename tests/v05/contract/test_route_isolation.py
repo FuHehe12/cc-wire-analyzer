@@ -59,4 +59,7 @@ def test_two_upstreams_keep_eighteen_concurrent_protocol_requests_separate(serve
         health=server.request("GET","/api/runtime").json()["data"]["health"]
         assert health["capture"]["failed_count"] == 0 and health["capture"]["dropped_count"] == 0
         assert health["derivation"]["failed_count"] == 0
+        assert health["capture"]["oldest_recovery_ms"] is None
+        assert health["derivation"]["expired_snapshot_reads"] == 0
+        assert health["derivation"]["expired_snapshots_removed"] == 0
         isolated_env.assert_untouched()

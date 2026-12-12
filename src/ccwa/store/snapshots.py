@@ -12,6 +12,12 @@ from ccwa.store.db import opened, transaction, canonical
 from ccwa.store.cache_policy import touch, timeline_ready
 
 
+def _prune(connection, stamp):
+    rows = connection.execute("""DELETE FROM query_snapshots WHERE expires_at<=? OR invalidated=1
+        RETURNING expires_at,invalidated""", (stamp,))
+    return sum(not invalid and expiry <= stamp for expiry, invalid in rows)
+
+
 def freeze(store, scope, operation, ordering, resolved_days, *, session_id=None, exclude_session=None,
            lifetime_seconds=600, max_snapshots=128, max_metadata_bytes=256*1024*1024):
     stamp = store.clock_us()
@@ -81,7 +87,7 @@ def freeze(store, scope, operation, ordering, resolved_days, *, session_id=None,
         size = len(encoded.encode("utf-8"))
         if size > max_metadata_bytes or max_snapshots < 1:
             raise AppError("input_too_large", details={"reason": "snapshot_budget"})
-        connection.execute("DELETE FROM query_snapshots WHERE expires_at<=? OR invalidated=1", (stamp,))
+        expired = _prune(connection, stamp)
         rows = connection.execute("SELECT snapshot_id,length(CAST(context_json AS BLOB)) FROM query_snapshots ORDER BY last_used_at,created_at,snapshot_id").fetchall()
         total = sum(row[1] for row in rows)
         while rows and (len(rows) >= max_snapshots or total+size > max_metadata_bytes):
@@ -92,6 +98,7 @@ def freeze(store, scope, operation, ordering, resolved_days, *, session_id=None,
         # Browsing the date directory must not heat every listed day.
         if operation not in {"sources.list", "sources.dates"}:
             touch(connection, context["resolved_days"], stamp)
+    store._count_expired(removed=expired)
     return context
 
 
@@ -99,7 +106,10 @@ def get_snapshot(store, snapshot_id):
     stamp = store.clock_us()
     with opened(store.catalog.path) as connection, transaction(connection):
         row = connection.execute("SELECT * FROM query_snapshots WHERE snapshot_id=?", (snapshot_id,)).fetchone()
-        if row is None or row["invalidated"] or row["expires_at"] <= stamp:
+        if row is None or row["invalidated"]:
+            raise AppError("cursor_expired")
+        if row["expires_at"] <= stamp:
+            store._count_expired(reads=1)
             raise AppError("cursor_expired")
         context = json.loads(row["context_json"])
         checked = set()
@@ -159,18 +169,19 @@ def narrow_snapshot(store, snapshot_id, scope):
         if not connection.execute("""SELECT 1 FROM query_snapshots
                 WHERE snapshot_id=? AND expires_at>? AND invalidated=0""", (snapshot_id, stamp)).fetchone():
             raise AppError("cursor_expired")
-        connection.execute("DELETE FROM query_snapshots WHERE expires_at<=? OR invalidated=1", (stamp,))
+        expired = _prune(connection, stamp)
         existing = connection.execute("SELECT context_json FROM query_snapshots WHERE snapshot_id=?", (narrowed_id,)).fetchone()
         if existing:
             if existing[0] != encoded:
                 raise AppError("integrity_failed", details={"reason": "snapshot_identity_conflict"})
             connection.execute("UPDATE query_snapshots SET last_used_at=? WHERE snapshot_id=?", (stamp, narrowed_id))
-            return narrowed
-        count, size = connection.execute("SELECT COUNT(*),COALESCE(SUM(length(CAST(context_json AS BLOB))),0) FROM query_snapshots").fetchone()
-        if count >= 128 or size + len(encoded.encode("utf-8")) > 256 * 1024 * 1024:
-            raise AppError("busy", details={"reason": "snapshot_budget"})
-        connection.execute("INSERT INTO query_snapshots VALUES(?,?,?,?,?,0)",
-            (narrowed["snapshot_id"], encoded, stamp, context["expires_at"], stamp))
+        else:
+            count, size = connection.execute("SELECT COUNT(*),COALESCE(SUM(length(CAST(context_json AS BLOB))),0) FROM query_snapshots").fetchone()
+            if count >= 128 or size + len(encoded.encode("utf-8")) > 256 * 1024 * 1024:
+                raise AppError("busy", details={"reason": "snapshot_budget"})
+            connection.execute("INSERT INTO query_snapshots VALUES(?,?,?,?,?,0)",
+                (narrowed["snapshot_id"], encoded, stamp, context["expires_at"], stamp))
+    store._count_expired(removed=expired)
     return narrowed
 
 

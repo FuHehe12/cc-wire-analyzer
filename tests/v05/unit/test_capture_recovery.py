@@ -180,3 +180,32 @@ def test_recovery_advances_past_one_blocked_batch(cause):
             break
     assert confirmed == [handles[-1].key]
     assert len(pending.pending) == 32 and pending.bytes == 32*2048 and not pending.dropped
+
+
+def test_oldest_failure_is_stable_across_retry_rotation_and_later_messages(monkeypatch):
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from ccwa.core.ids import ExchangeKey
+    from ccwa.store.types import CaptureHandle
+    from ccwa.store import capture_recovery
+    clock = [0]
+    monkeypatch.setattr(capture_recovery, "time", SimpleNamespace(monotonic_ns=lambda: clock[0]))
+    tracker = capture_recovery.CaptureRecovery(8, 65536)
+    assert tracker.backlog()["oldest_recovery_ms"] is None
+    one, two = [CaptureHandle(ExchangeKey(uuid4(), uuid4()), "2026-01-01") for _ in range(2)]
+    tracker.remember([("finish", one, {}, 0)], "database_busy")
+    clock[0] = 10_000_000
+    tracker.remember([("finish", two, {}, 0), ("finish", one, {}, 0)], "database_busy")
+    def locked(*_):
+        raise sqlite3.OperationalError("database is locked")
+    catalog = SimpleNamespace(recovery_state=locked)
+    with pytest.raises(sqlite3.OperationalError):
+        tracker.retry(catalog, None, None)
+    assert tracker.backlog() == {"oldest_recovery_ms": 10, "pending_recovery": 2}
+    catalog.recovery_state = lambda key, day: "busy" if key == two.key else "deleted"
+    tracker.retry(catalog, None, None)
+    clock[0] += 2_000_000
+    assert tracker.backlog() == {"oldest_recovery_ms": 2, "pending_recovery": 1}
+    catalog.recovery_state = lambda *_: "deleted"
+    tracker.retry(catalog, None, None)
+    assert tracker.backlog() == {"oldest_recovery_ms": None, "pending_recovery": 0}
