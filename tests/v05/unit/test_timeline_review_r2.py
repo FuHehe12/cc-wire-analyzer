@@ -220,3 +220,30 @@ def test_quoted_tag_in_reminder_never_absorbs_following_human_input(run):
     reminder = '<system-reminder>Use "<system-reminder>" here.</system-reminder>'
     rows = run(changed_loop(reminder=reminder + "new instruction" + REMINDER))
     assert len(turn_ids(rows)) == 2 and rows[3]["turn"]["origin"] == "human"
+
+
+@pytest.mark.parametrize("sent,returned,keep", [
+    (9007199254740993, 9007199254740992, True),
+    (-9007199254740993, -9007199254740992, True),
+    (1000000000000000128, 1000000000000000100, True),
+    (9007199254740993, 9007199254740994, False),
+    (9007199254740992, 9007199254740993, False),
+    (9007199254740993, "9007199254740992", False),
+    (10**400, 0, False),
+])
+def test_large_argument_echo_keeps_only_proven_turn_not_exact_history(run, sent, returned, keep):
+    messages = [{"role": "user", "content": "read"}]
+    call = {"type": "tool_use", "id": "one", "name": "Read", "input": {"nested": [sent, True]}}
+    options = dict(headers=cc_headers(), client="claude", version="2.1.280")
+    first = make_step(1, messages=messages, response=reply("") | {"content": [call], "stop_reason": "tool_use"}, **options)
+    second = make_step(2, messages=messages + [
+        {"role": "assistant", "content": [call | {"input": {"nested": [returned, True]}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "one", "content": "ok"}]}], **options)
+    rows = run([first, second])
+    assert rows[1]["context"]["reason"] == "context_break"
+    assert rows[1]["context"]["predecessors"] == []
+    if keep:
+        assert rows[1]["turn"]["turn_id"] == rows[0]["turn"]["turn_id"]
+        assert "tool_result_continuation" in rows[1]["turn"]["coverage"]
+    else:
+        assert rows[1]["turn"] is None

@@ -1,7 +1,31 @@
 # feature_ids: SEQ-01, SEQ-02
 """Tool evidence may preserve a turn while exact context remains broken."""
-from ccwa.timeline.content import parts_in, normalized_part
+import json
+
+from ccwa.timeline.content import parts_in, normalized_part, js_echo
 from ccwa.timeline.kinds import is_sidecar
+from ccwa.timeline.signals.claude import VERIFIED as CLAUDE
+from ccwa.timeline.signals.opencode import VERIFIED as OPENCODE
+
+
+def matches_echo(source, step, original, echoed, reader):
+    expected = normalized_part(original, reader)
+    actual = normalized_part(echoed, reader)
+    if expected == actual:
+        return True
+    if (source.client, source.client_version) != (step.client, step.client_version):
+        return False
+    if not ((step.client in {"claude", "claude_code"} and step.client_version in CLAUDE)
+            or (step.client == "opencode" and step.client_version in OPENCODE)):
+        return False
+    if any("parsed_arguments" not in p.payload or p.payload.get("argument_error") is not None
+           for p in (original, echoed)) or "arguments" not in expected:
+        return False
+    # Only the paired result can keep the turn. Lossy rounding never proves
+    # exact history equality, nor may it merge distinct requests on retry.
+    expected["arguments"] = json.dumps(js_echo(json.loads(expected["arguments"])), ensure_ascii=False,
+                                       sort_keys=True, separators=(",", ":"))
+    return expected == actual
 
 
 def continuation_turn(step, context, reader, results, call_for, step_for, turn_for):
@@ -50,7 +74,7 @@ def continuation_turn(step, context, reader, results, call_for, step_for, turn_f
         if source.order() >= step.order() or source.upstream_scope != step.upstream_scope:
             return None
         original = next((part for part in source.parsed.parts if part.part_id == call.part_id), None)
-        if original is None or normalized_part(original, reader) != normalized_part(echoes[0], reader):
+        if original is None or not matches_echo(source, step, original, echoes[0], reader):
             return None
         turn = turn_for(call.step_id)
         if turn is None:

@@ -1,5 +1,6 @@
 # feature_ids: SEQ-01, SEQ-02
 """Read normalized content through an injected reader, never from raw files."""
+from decimal import Decimal
 import hashlib
 import json
 import re
@@ -93,6 +94,23 @@ def json_numbers(value):
         return [json_numbers(item) for item in value]
     if isinstance(value, dict):
         return {key: json_numbers(item) for key, item in value.items()}
+    return value
+
+
+def js_echo(value):
+    """Project only the outgoing argument to the integer a JS echo would carry."""
+    if type(value) is int and abs(value) > 2**53:
+        try:
+            rounded = float(value)
+        except OverflowError:
+            return value
+        # JSON.stringify uses ordinary decimal notation below 1e21. Larger
+        # numbers return through our JSON float parser before json_numbers.
+        return int(Decimal(repr(rounded))) if abs(rounded) < 1e21 else int(rounded)
+    if isinstance(value, list):
+        return [js_echo(item) for item in value]
+    if isinstance(value, dict):
+        return {key: js_echo(item) for key, item in value.items()}
     return value
 
 
