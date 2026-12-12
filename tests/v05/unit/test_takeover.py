@@ -158,3 +158,40 @@ def test_absent_config_is_removed_only_when_owned_and_unchanged(tmp_path, restar
         if external == "unrelated":
             assert json.loads(subject.path.read_bytes())["theme"] == "user-change"
         assert field_value(subject.path.read_bytes()) is MISSING
+
+
+@pytest.mark.parametrize("damage", ["deep", "missing", "bad_boolean", "duplicate", "not_object"])
+def test_malformed_recovery_cannot_take_ownership_or_leak_lock(tmp_path, damage):
+    first = guard(tmp_path)
+    first.acquire("http://127.0.0.1:6000/r/test", "owner", "recording")
+    first.lock.close()
+    marker = first.root / "lease.json"
+    before, valid = first.path.read_bytes(), marker.read_bytes()
+    broken = dict(first.lease)
+    broken.pop("patched_value")
+    bad = {"deep": "["*3000+"]"*3000, "missing": json.dumps(broken),
+           "bad_boolean": json.dumps(first.lease | {"original_present": "no"}),
+           "duplicate": '{"patched_value":"other",'+valid.decode()[1:], "not_object": "[]"}
+    marker.write_text(bad[damage])
+    restarted = guard(tmp_path)
+    with pytest.raises(AppError) as caught:
+        restarted.recover()
+    assert caught.value.code == "client_config_invalid"
+    assert first.path.read_bytes() == before and marker.read_text() == bad[damage]
+    assert restarted.lock is None and restarted.lease is None
+    marker.write_bytes(valid)
+    assert guard(tmp_path).recover()["status"] == "restored"
+    assert restarted.recover()["status"] == "already_restored"
+
+
+def test_marker_removed_before_lock_is_not_applied_again(tmp_path, monkeypatch):
+    first = guard(tmp_path)
+    first.acquire("http://127.0.0.1:6000/r/test", "owner", "recording")
+    second = guard(tmp_path)
+    lock = second._lock
+    def after_release():
+        assert first.release()["status"] == "restored"
+        return lock()
+    monkeypatch.setattr(second, "_lock", after_release)
+    assert second.recover()["status"] == "already_restored"
+    assert second.lock is None and field_value(second.path.read_bytes()) == "https://old"

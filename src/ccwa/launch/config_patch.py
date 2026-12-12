@@ -30,7 +30,7 @@ def document(raw: bytes):
         if not isinstance(value, dict):
             raise ValueError
         return text, value
-    except (ValueError, UnicodeError):
+    except (ValueError, UnicodeError, RecursionError):
         raise AppError("client_config_invalid") from None
 
 

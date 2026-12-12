@@ -59,9 +59,9 @@ class Takeover:
                 record = json.loads(marker.read_text(encoding="utf-8"))
             except FileNotFoundError:
                 continue
-            except (ValueError, OSError):
+            except (ValueError, OSError, RecursionError):
                 raise AppError("takeover_conflict") from None
-            if record.get("listen") == value:
+            if not isinstance(record, dict) or record.get("listen") == value:
                 raise AppError("takeover_conflict")
 
     def acquire(self, patched: str, owner: str, session_id: str):
@@ -164,15 +164,33 @@ class Takeover:
         marker = self.root / "lease.json"
         if not marker.exists():
             return {"lease_id": None, "status": "already_restored"}
-        if marker.stat().st_size > 65536:
-            raise AppError("client_config_invalid")
-        lease = json.loads(marker.read_text(encoding="utf-8"))
+        if self.lease is not None:
+            raise AppError("takeover_conflict")
         identity = self._lock()
-        if lease.get("config_identity") != identity:
-            self.lock.close()
-            self.lock = None
-            raise AppError("config_changed")
-        self.lease = lease
+        try:
+            # Another instance may have completed recovery before lock acquisition.
+            try:
+                if marker.stat().st_size > 65536:
+                    raise AppError("client_config_invalid")
+                _, lease = document(marker.read_bytes())
+            except FileNotFoundError:
+                return {"lease_id": None, "status": "already_restored"}
+            if lease.get("config_identity") != identity:
+                raise AppError("config_changed")
+            if (lease.get("client") != "claude"
+                    or lease.get("state") not in ("prepared", "active", "restore_pending")
+                    or any(not isinstance(lease.get(k), str) or not lease[k] for k in
+                           ("lease_id", "patched_value", "control_session_id", "recording_session_id"))
+                    or type(lease.get("env_present")) is not bool
+                    or type(lease.get("original_present")) is not bool
+                    or lease["original_present"] and not isinstance(lease.get("original_value"), str)
+                    or "config_present" in lease and type(lease["config_present"]) is not bool):
+                raise AppError("client_config_invalid")
+            self.lease = lease
+        finally:
+            if self.lease is None:
+                self.lock.close()
+                self.lock = None
         return self.release()
 
     def inspect_external_change(self):
