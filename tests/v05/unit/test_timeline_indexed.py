@@ -30,6 +30,7 @@ def compare(tmp_path, steps):
             sid = step.step_id
             actual = projection(work, step)
             assert actual["membership"] == to_dict(expected.memberships[sid])
+            assert actual["thread"] == to_dict(expected.thread_by_step[sid])
             assert actual["classification"] == to_dict(expected.classifications[sid])
             assert actual["context"] == to_dict(expected.contexts[sid])
             assert actual["timing"] == to_dict(expected.timings[sid])
