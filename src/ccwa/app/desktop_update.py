@@ -7,7 +7,7 @@ import time
 from uuid import UUID, uuid4
 
 from ccwa.app.desktop_launcher import service_command, service_environment, discover_current
-from ccwa.app.files import HomeLock, read_json
+from ccwa.app.files import HomeLock, current_user_sid, read_json
 from ccwa.app.update_install import install_plan, recover_files
 from ccwa.app.update_journal import InstallJournal
 from ccwa.app.update_process import ProcessIdentity, stop_record, descendant
@@ -223,7 +223,13 @@ def apply(session, args):
     UUID(args["download_id"])
     if not getattr(sys, "frozen", False):
         raise AppError("capability_unavailable", details={"reason": "installed_application_required"})
-    from ccwa.app.update_helper import prepare_helper, launch_helper
+    from ccwa.app.update_helper import _log_failure, prepare_helper, launch_helper
+    # Resolve permissions before the service accepts a draining request.
+    try:
+        sid = current_user_sid()
+    except (OSError, AppError, subprocess.SubprocessError) as error:
+        _log_failure(error)
+        raise AppError("capability_unavailable", details={"reason": "update_helper_start_failed"}) from None
     token = session.bootstrap(session.origin+"/v05/?desktop=1")["ui_token"]
     response = session.client.post(session.origin+"/api/ui/update/prepare", json=args,
         headers={"X-CCWA-UI-Token": token, "Idempotency-Key": str(uuid4())})
@@ -231,7 +237,7 @@ def apply(session, args):
     if response.status_code != 200:
         error = reply.get("error", {})
         raise AppError(error.get("code", "busy"), details=error.get("details", {}))
-    journal = InstallJournal(session.config.home, reply["data"]["ticket"])
+    journal = InstallJournal(session.config.home, reply["data"]["ticket"], sid=sid)
     try:
         witness = ProcessIdentity(os.getpid())
         try:
@@ -250,7 +256,6 @@ def apply(session, args):
                 break
             time.sleep(.1)
     except (OSError, AppError, subprocess.SubprocessError) as error:
-        from ccwa.app.update_helper import _log_failure
         _log_failure(error)
     # A launch failure happened after the service accepted draining. Restore the
     # old service and a fresh leased UI without touching any executable bytes.
@@ -268,7 +273,8 @@ def apply(session, args):
 
 
 def _rollback_handoff(session, journal):
-    journal.refresh()
+    if journal.refresh()["phase"] != "prepared":
+        raise AppError("revision_conflict", details={"reason": "install_journal_changed"})
     try:
         journal.mark("restarting_old", error="update_helper_start_failed")
         native = NativeInstall(session.config, journal)

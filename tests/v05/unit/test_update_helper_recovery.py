@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 from uuid import uuid4
@@ -134,3 +135,79 @@ def test_bad_metadata_cannot_close_desktop(install_fixture, monkeypatch, malform
         assert not update_helper.recover_pending(config)
         assert install_status(config.home)["recovery_required"]
         assert journal.target.read_bytes() == old
+
+
+@pytest.mark.parametrize("change", ["new_ticket", "worker", "advanced", "fast_exit"])
+def test_late_launch_failure_does_not_replace_someone_elses_state(install_fixture, monkeypatch, change):
+    config, journal, old, _ = install_fixture
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(update_helper.sys, "executable", str(journal.target))
+    journal.mark("prepared", helper={"path": "synthetic"})
+    worker = update_helper.HomeLock(journal.root/"install-worker.lock")
+    saved = []
+    def launch(config, active, pid):
+        if change == "new_ticket":
+            journal.path.write_text(json.dumps({"ticket": str(uuid4()), "phase": "prepared"}))
+        elif change == "worker":
+            assert worker.acquire()
+        else:
+            journal.refresh()
+            journal.mark("starting_service", worker_ready=True)
+        saved.append(journal.path.read_bytes())
+        if change == "fast_exit":
+            return SimpleNamespace(wait=lambda timeout: 1)
+        raise subprocess.CalledProcessError(1, "synthetic")
+    monkeypatch.setattr(update_helper, "launch_helper", launch)
+    try:
+        result = update_helper.recover_pending(config)
+        assert journal.path.read_bytes() == saved[0]
+        assert journal.target.read_bytes() == old
+        if change == "worker":
+            assert result is True
+    finally:
+        worker.close()
+
+
+def test_delayed_helper_rechecks_phase_after_lock(install_fixture, monkeypatch):
+    import os
+    config, journal, _, _ = install_fixture
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(update_helper, "helper_path", lambda _: Path(update_helper.sys.executable).resolve())
+    journal.mark("prepared", original_gui={"pid": os.getpid()})
+    acquire = update_helper.HomeLock.acquire
+    def completed(lock):
+        journal.mark("rolled_back")
+        return acquire(lock)
+    monkeypatch.setattr(update_helper.HomeLock, "acquire", completed)
+    monkeypatch.setattr(update_helper, "launch_helper", lambda *a, **k: pytest.fail("Stale helper launched a worker"))
+    assert update_helper.run_helper(config, journal.ticket, os.getpid()) == 0
+    assert journal.refresh()["phase"] == "rolled_back"
+
+
+def test_failed_handoff_cannot_reopen_completed_transaction(install_fixture, monkeypatch):
+    from ccwa.app import desktop_update
+    from ccwa.core.errors import AppError
+    config, journal, _, _ = install_fixture
+    monkeypatch.setattr(desktop_update, "NativeInstall", lambda *args: pytest.fail("Relaunch after rollback"))
+    journal.mark("rolled_back")
+    saved = journal.path.read_bytes()
+    with pytest.raises(AppError) as error:
+        desktop_update._rollback_handoff(SimpleNamespace(config=config), journal)
+    assert error.value.code == "revision_conflict"
+    assert journal.path.read_bytes() == saved
+
+
+def test_gui_permission_lookup_failure_does_not_begin_draining(install_fixture, monkeypatch):
+    from ccwa.app import desktop_update
+    from ccwa.core.errors import AppError
+    config, journal, _, _ = install_fixture
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    def fail_sid():
+        raise subprocess.TimeoutExpired("whoami", 5)
+    monkeypatch.setattr(desktop_update, "current_user_sid", fail_sid)
+    client = SimpleNamespace(post=lambda *a, **k: pytest.fail("Server would start draining"))
+    session = SimpleNamespace(config=config, origin="http://127.0.0.1:12345",
+        bootstrap=lambda url: {"ui_token": "synthetic"}, client=client)
+    with pytest.raises(AppError) as error:
+        desktop_update.apply(session, {"download_id": journal.plan["download_id"], "expected_runtime_revision": 0})
+    assert error.value.code == "capability_unavailable"
