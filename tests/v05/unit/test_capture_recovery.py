@@ -147,3 +147,36 @@ def test_delete_day_cancels_failed_write_recovery_without_reopening(tmp_path, mo
         assert not restarted.health()["degraded"]
     finally:
         restarted.close()
+
+
+@pytest.mark.parametrize("cause", ["blocked", "busy", "locked"])
+def test_recovery_advances_past_one_blocked_batch(cause):
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from ccwa.core.ids import ExchangeKey
+    from ccwa.store.types import CaptureHandle
+    from ccwa.store.capture_recovery import CaptureRecovery
+    source = uuid4()
+    pending = CaptureRecovery(64, 1024*1024)
+    handles = [CaptureHandle(ExchangeKey(source, uuid4()), "2026-01-01" if i < 32 else "2026-01-02")
+               for i in range(33)]
+    pending.remember([("finish", h, {}, 0) for h in handles], "database_busy")
+    def state(key, day):
+        if day == "2026-01-01":
+            if cause == "locked":
+                raise sqlite3.OperationalError("database is locked")
+            return "busy"
+        return "writable"
+    confirmed = []
+    catalog = SimpleNamespace(recovery_state=state, confirm=confirmed.append)
+    raw = SimpleNamespace(record=lambda _: {"events": [{"kind": "exchange_end"}]})
+    blocked = {(str(source), "2026-01-01")} if cause == "blocked" else set()
+    for _ in range(34):
+        try:
+            pending.retry(catalog, lambda _: raw, lambda *_: None, blocked=blocked)
+        except sqlite3.OperationalError:
+            assert cause == "locked"
+        if confirmed:
+            break
+    assert confirmed == [handles[-1].key]
+    assert len(pending.pending) == 32 and pending.bytes == 32*2048 and not pending.dropped

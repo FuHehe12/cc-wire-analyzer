@@ -1,6 +1,8 @@
 # feature_ids: REC-01, REC-09, NFR-04
 """Bounded lost-write summaries, retried only by the fact writer."""
+from collections import OrderedDict
 import errno
+from itertools import islice
 import sqlite3
 
 from ccwa.core.errors import AppError
@@ -24,7 +26,7 @@ def failure_reason(error):
 class CaptureRecovery:
     def __init__(self, max_count, max_bytes):
         self.max_count, self.max_bytes = max_count, max_bytes
-        self.pending, self.bytes, self.dropped = {}, 0, 0
+        self.pending, self.bytes, self.dropped = OrderedDict(), 0, 0
 
     def remember(self, messages, reason):
         for kind, handle, data, _ in messages:
@@ -62,7 +64,9 @@ class CaptureRecovery:
 
     def retry(self, catalog, open_day, fault, *, blocked=()):
         recovered = 0
-        for key, entry in list(self.pending.items())[:32]:
+        for key, entry in list(islice(self.pending.items(), 32)):
+            # A locked day or failed write must not monopolize the next pass.
+            self.pending.move_to_end(key)
             handle = entry["handle"]
             if (str(handle.key.source_id), handle.day) in blocked:
                 continue
