@@ -32,3 +32,35 @@ test('message directory distinguishes roles, named parameters and latest input w
   assert.equal(preferredPart(parts).part_id,'new');assert.match(partLabel(parts[0],'zh').identity,/model/);assert.match(partLabel(parts[2],'zh').identity,/用户.*#9/);assert.equal(visibleParts(parts,'new synthetic','en').length,1);
   assert.ok(!partLabel({...parts[0],role:null},'zh').identity.includes('用户'));
 });
+
+test('changing snapshots immediately retires the old directory and pending text',async()=>{
+  const late=deferred(),next=deferred(),pages=[detail('a'),late.promise,next.promise];
+  const reader=createSnapshotsController({api:{async read(){return pages.shift();}},contracts:registry,cache:createCache(),origin:'http://localhost'});
+  await reader.open('a');
+  const pending=reader.select('0'),opening=reader.open('b');
+  assert.equal(reader.snapshot().detail,null);
+  await assert.rejects(reader.select('0'),{code:'contract_invalid'});
+  next.resolve(detail('b'));await opening;
+  late.resolve(text('old',0,true));await pending;
+  assert.equal(reader.snapshot().detail.data.snapshot.prompt_snapshot_id,'b');
+  assert.equal(reader.text(),'');assert.equal(reader.snapshot().part,null);reader.dispose();
+});
+test('snapshot readers reject oversized or falsely final text and non-progressing directories',async()=>{
+  for(const bad of [text('four',0,true),text('a',0,true),{...text('abc',0,true),data:{...text('abc',0,true).data,next_offset_chars:3}}]){
+    const pages=[detail('a'),bad];
+    const reader=createSnapshotsController({api:{async read(){return pages.shift();}},contracts:registry,cache:createCache(),origin:'http://localhost'});
+    await reader.open('a');await reader.select('0');
+    assert.equal(reader.snapshot().status,'error');assert.equal(reader.text(),'');reader.dispose();
+  }
+  for(const mode of ['object','repeat','time','empty']){
+    const first=detail('a'),next=detail('a');let calls=0;
+    first.next.page=mode==='object'?'/api/snapshots/b?cursor=next':'/api/snapshots/a?cursor=next';
+    if(mode==='time'){next.as_of='other';next.data.sections=[{...section,section_id:'1'}];}
+    if(mode==='empty'){next.data.sections=[];next.next.page=first.next.page;}
+    const reader=createSnapshotsController({api:{async read(){return ++calls===1?first:next;}},contracts:registry,cache:createCache(),origin:'http://localhost'});
+    await reader.open('a');
+    if(mode==='object'){await assert.rejects(reader.open('a',{append:true}),{code:'contract_invalid'});assert.equal(calls,1);}
+    else{await reader.open('a',{append:true});assert.equal(reader.snapshot().status,'error');}
+    assert.equal(reader.snapshot().detail.data.sections.length,1);reader.dispose();
+  }
+});

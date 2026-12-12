@@ -62,6 +62,15 @@ export function textContinuation(page) {
   if(links.length>1||links.some(link=>typeof link!=='string'))throw new ContractError('A text part has ambiguous continuations');
   return links[0]||null;
 }
+export function validateSnapshotText(page, offset, total) {
+  const body=page.data, size=[...body.text].length, end=offset+size;
+  if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(total)||body.total_chars!==total||
+    body.offset_chars!==offset||body.length_chars!==size||end>total||body.truncated!==(end<total)||
+    Boolean(page.next.page)!==body.truncated||body.next_offset_chars!==(end<total?end:null)||(end<total&&!size)){
+    throw new ContractError('Snapshot text range or continuation changed');
+  }
+  return end;
+}
 export function mergeFacetPages(previous, incoming) {
   const facets = new Map((previous?.facets || []).map(facet => [facet.field, facet]));
   for (const facet of incoming.facets) {

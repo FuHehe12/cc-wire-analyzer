@@ -1,5 +1,5 @@
 // feature_ids: TOOL-01, TOOL-03, TOOL-04, TOOL-05, TOOL-07, NFR-11
-import {createReadChannel,continuation,textContinuation} from './query.mjs';
+import {createReadChannel,continuation,textContinuation,validateSnapshotText} from './query.mjs';
 import {freezeJson,byteLength,stableJson} from '../core/json.mjs';
 import {ContractError} from './schema.mjs';
 
@@ -27,7 +27,11 @@ export function createAnalysisController({api,contracts,operation,origin,watchJo
       if(append&&state.pages.length&&(page.data.series||'main')!==(state.pages[0].data.series||'main'))throw new ContractError('Analysis continuation changed series');
       if(append&&operation==='steps.part'){const last=state.pages.at(-1).data;if(last.content_hash!==page.data.content_hash||last.total_chars!==page.data.total_chars||last.part_id!==page.data.part_id||last.field!==page.data.field||last.offset_chars+[...last.text].length!==page.data.offset_chars)throw new ContractError('Original excerpt changed or skipped characters');}
       if(append&&operation==='tools.result'){const last=state.pages.at(-1).data,now=page.data;if(last.tool_call_id!==now.tool_call_id||last.occurrence_id!==now.occurrence_id||last.content.kind!==now.content.kind||last.content.content_hash!==now.content.content_hash)throw new ContractError('Tool result identity changed');if(now.content.kind==='text'&&(last.content.total_chars!==now.content.total_chars||last.content.offset_chars+[...last.content.text].length!==now.content.offset_chars))throw new ContractError('Tool result changed or skipped characters');}
-      if(operation==='snapshots.part'){const now=page.data,last=state.pages.at(-1)?.data,size=[...now.text].length;if(now.length_chars!==size||now.truncated!==Boolean(page.next.page)||now.offset_chars+size>now.total_chars||(now.truncated&&(!size||now.next_offset_chars!==now.offset_chars+size))||(append&&(!last||last.total_chars!==now.total_chars||last.offset_chars+[...last.text].length!==now.offset_chars)))throw new ContractError('Snapshot original range changed');}
+      if(operation==='snapshots.part'){
+        const last=state.pages.at(-1)?.data;
+        const offset=append?last.offset_chars+last.length_chars:(options.params?.offset_chars??0);
+        validateSnapshotText(page,offset,append?last.total_chars:page.data.total_chars);
+      }
       publish({status:page.coverage.complete?'ready':'partial',pages:append?[...state.pages,page]:[page],next:['steps.part','tools.result'].includes(operation)?textContinuation(page):page.next.page,snapshotId:page.snapshot_id,asOf:page.as_of,job:null});
     },fail);
   }

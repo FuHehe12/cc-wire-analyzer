@@ -20,8 +20,8 @@ test('comparison separates normalized equality, raw changes, both original direc
 });
 test('snapshot original paging refuses skipped Unicode offsets and changed object paths',async()=>{
   const registry=createContracts(guide([operation('snapshots.part','GET','/api/snapshots/{id}/parts/{part}',{params_schema:object({cursor:{type:'string'}},[]),output_schema:{type:'object'}})]));
-  for(const mode of ['good','offset','path']){
-    const controller=createAnalysisController({contracts:registry,operation:'snapshots.part',origin:'http://localhost',watchJob(){},api:{async read(_,options){const next=Boolean(options.params.cursor);return {...envelope({text:next?'B':'A😀',offset_chars:next?(mode==='offset'?3:2):0,length_chars:next?1:2,total_chars:3,truncated:!next,next_offset_chars:next?null:2}),next:{page:next?null:`/api/snapshots/${mode==='path'?'other':'one'}/parts/0?cursor=next`,parts:[]}};}}});
+  for(const mode of ['good','offset','path','premature']){
+    const controller=createAnalysisController({contracts:registry,operation:'snapshots.part',origin:'http://localhost',watchJob(){},api:{async read(_,options){const next=Boolean(options.params.cursor);return {...envelope({text:next?(mode==='premature'?'':'B'):'A😀',offset_chars:next?(mode==='offset'?3:2):0,length_chars:next?(mode==='premature'?0:1):2,total_chars:3,truncated:!next,next_offset_chars:next?null:2}),next:{page:next?null:`/api/snapshots/${mode==='path'?'other':'one'}/parts/0?cursor=next`,parts:[]}};}}});
     await controller.run({path:{id:'one',part:'0'}});await controller.more();assert.equal(controller.snapshot().status,mode==='good'?'ready':'error');assert.equal(controller.snapshot().pages.length,mode==='good'?2:1);
   }
 });
