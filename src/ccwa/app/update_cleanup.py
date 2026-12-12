@@ -1,8 +1,8 @@
 # feature_ids: APP-01, NFR-02, NFR-07
 """Delete only terminal transaction artifacts whose identity still verifies."""
-from ccwa.app.files import HomeLock, read_json, write_json, current_user_sid
+from ccwa.app.files import read_json, write_json, current_user_sid
 from ccwa.app.update_install import _digest, _owned, _remove_stage, _verify_bundle
-from ccwa.app.update_journal import InstallJournal, TERMINAL
+from ccwa.app.update_journal import InstallJournal, TERMINAL, install_locks
 from ccwa.core.errors import AppError
 
 
@@ -27,13 +27,22 @@ def cleanup_backups(journal):
         reason = error.details.get("reason", error.code) if isinstance(error, AppError) else "update_cleanup_pending"
         try:
             journal.mark(journal.state["phase"], cleanup_error=reason)
-        except OSError:
+        except (OSError, AppError, ValueError):
             pass  # A later startup retries from the durable terminal journal.
         return False
 
 
 def cleanup_terminal(home):
     """Called before a new plan and on startup, after both helper locks are free."""
+    root = home/"updates"
+    if not root.exists():
+        return True
+    with install_locks(root) as blocked:
+        return False if blocked else cleanup_locked(home)
+
+
+def cleanup_locked(home):
+    """Caller holds both install locks through cleanup and any plan replacement."""
     state = read_json(home / "updates/install-state.json")
     if not state or state.get("archive"):
         return True
@@ -51,11 +60,7 @@ def cleanup_terminal(home):
         except (OSError, AppError):
             pass  # Preserve the terminal state even when cleanup cannot record its error.
         return False
-    gate = HomeLock(journal.root / "install-supervisor.lock")
-    worker = HomeLock(journal.root / "install-worker.lock")
     try:
-        if not gate.acquire() or not worker.acquire():
-            return False
         journal.refresh()
         if not cleanup_backups(journal):
             return False
@@ -74,9 +79,6 @@ def cleanup_terminal(home):
         reason = error.details.get("reason", error.code) if isinstance(error, AppError) else "update_cleanup_pending"
         try:
             journal.mark(journal.state["phase"], cleanup_error=reason)
-        except OSError:
+        except (OSError, AppError, ValueError):
             pass  # A later startup retries from the durable terminal journal.
         return False
-    finally:
-        worker.close()
-        gate.close()

@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from ccwa.app.files import read_json, write_json
 from ccwa.app.update_source import ReleaseSource, RELEASES_PAGE, newer
-from ccwa.app.update_journal import install_status
+from ccwa.app.update_journal import begin_install, install_status
 from ccwa.core.errors import AppError
 
 
@@ -181,17 +181,10 @@ class Updates:
             if path.is_symlink() or file_digest(path) != self.ready["sha256"]:
                 self.ready = None
                 raise AppError("integrity_failed", details={"reason": "verified_update_changed"})
-            if install_status(self.root.parent)["recovery_required"]:
-                raise AppError("busy", details={"reason": "installation_pending"})
-            from ccwa.app.update_cleanup import cleanup_terminal
-            if not cleanup_terminal(self.root.parent):
-                raise AppError("busy", details={"reason": "update_cleanup_pending"})
             ticket = str(uuid4())
             executable = Path(sys.executable).resolve()
             plan = {**self.ready, "ticket": ticket, "boot_id": boot_id, "target": str(executable),
                 "target_sha256": file_digest(executable), "previous_version": self.version}
-            write_json(self.root/"install.json", plan, self.sid)
-            write_json(self.root/"install-state.json", {"format": 1, "ticket": ticket,
-                "phase": "prepared", "error": None, "history": []}, self.sid)
+            begin_install(self.root.parent, plan, self.sid)
             self.phase = "applying"
             return {"ticket": ticket, "version": plan["version"], "download_id": download_id}

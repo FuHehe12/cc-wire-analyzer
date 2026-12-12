@@ -1,5 +1,7 @@
 # feature_ids: APP-01, NFR-02, NFR-07
 """Private install intent and bounded phase history, durable before each rename."""
+from contextlib import contextmanager
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -41,15 +43,62 @@ def install_status(home):
         return {"install_phase": "recovery_required", "install_error": "install_journal_invalid", "recovery_required": True}
 
 
+def install_lock(root, *, worker):
+    return HomeLock(root/("install-worker.lock" if worker else "install-supervisor.lock"))
+
+
+@contextmanager
+def install_locks(root):
+    """External writers take supervisor then worker. A worker may outlive its supervisor."""
+    gate = install_lock(root, worker=False)
+    worker = install_lock(root, worker=True)
+    try:
+        if not gate.acquire():
+            yield "update_helper_start_pending"
+        elif not worker.acquire():
+            yield "update_worker_active"
+        else:
+            yield None
+    finally:
+        worker.close()
+        gate.close()
+
+
+def fail_pending(home, expected, reason, *, plan=None):
+    """Return True if the running helper still owns this handoff."""
+    root = home/"updates"
+    with install_locks(root) as blocked:
+        if blocked:
+            return True
+        path = root/"install-state.json"
+        state = read_json(path)
+        if (state and state == expected and state.get("phase") not in TERMINAL | {"recovery_required"}
+                and (plan is None or read_json(root/"install.json") == plan)):
+            write_json(path, state | {"phase": "recovery_required", "error": reason}, current_user_sid())
+        return False
+
+
+def begin_install(home, plan, sid):
+    from ccwa.app.update_cleanup import cleanup_locked
+    root = home/"updates"
+    with install_locks(root) as blocked:
+        if blocked:
+            raise AppError("busy", details={"reason": blocked})
+        if install_status(home)["recovery_required"]:
+            raise AppError("busy", details={"reason": "installation_pending"})
+        if not cleanup_locked(home):
+            raise AppError("busy", details={"reason": "update_cleanup_pending"})
+        ticket = canonical(plan["ticket"])
+        write_json(root/"install.json", plan, sid)
+        write_json(root/"install-state.json", {"format": 1, "ticket": ticket,
+            "phase": "prepared", "error": None, "history": []}, sid)
+
+
 def acknowledge_recovery(home, expected_error, sid):
     root = home/"updates"
-    gate = HomeLock(root/"install-supervisor.lock")
-    if not gate.acquire():
-        raise AppError("busy", details={"reason": "update_helper_start_pending"})
-    worker = HomeLock(root/"install-worker.lock")
-    try:
-        if not worker.acquire():
-            raise AppError("busy", details={"reason": "update_worker_active"})
+    with install_locks(root) as blocked:
+        if blocked:
+            raise AppError("busy", details={"reason": blocked})
         state = install_status(home)
         archivable = state["install_phase"] == "recovery_required" or (
             state["install_phase"] in TERMINAL and state["recovery_required"])
@@ -63,9 +112,6 @@ def acknowledge_recovery(home, expected_error, sid):
                 write_bytes(archive/name, path.read_bytes(), sid)
         write_json(root/"install-state.json", {"format": 1, "ticket": str(uuid4()),
             "phase": "aborted", "error": expected_error, "history": [], "archive": archive.name}, sid)
-    finally:
-        worker.close()
-        gate.close()
 
 
 class InstallJournal:
@@ -81,7 +127,9 @@ class InstallJournal:
         self.target = Path(self.plan.get("target", ""))
         if not self.target.is_absolute() or self.target.is_symlink() or self.target.resolve() != self.target:
             raise AppError("integrity_failed", details={"reason": "install_target_changed"})
+        self._plan = deepcopy(self.plan)
         self.state = read_json(self.path)
+        self._saved = deepcopy(self.state)
         if self.state and (self.state.get("ticket") != self.ticket or self.state.get("phase") not in PHASES):
             raise AppError("revision_conflict", details={"reason": "install_journal_changed"})
         if not self.state:
@@ -90,19 +138,24 @@ class InstallJournal:
     def mark(self, phase, *, error=None, **values):
         if phase not in PHASES:
             raise ValueError("Invalid install phase")
-        self.state.update(values)
-        self.state["phase"] = phase
+        # Callers hold the worker lock (or both locks). A stale handle must
+        # never publish over a newer ticket or another phase of this ticket.
+        if read_json(self.path) != self._saved or read_json(self.root/"install.json") != self._plan:
+            raise AppError("revision_conflict", details={"reason": "install_journal_changed"})
+        state = self.state | values | {"phase": phase}
         if error is not None:
-            self.state["error"] = error
-        self.state["history"] = [*self.state.get("history", []),
+            state["error"] = error
+        state["history"] = [*self.state.get("history", []),
             {"phase": phase, "at": datetime.now(timezone.utc).isoformat()}][-48:]
-        write_json(self.path, self.state, self.sid)
+        write_json(self.path, state, self.sid)
+        self.state, self._saved = state, deepcopy(state)
 
     def refresh(self):
         state = read_json(self.path)
-        if not state or state.get("ticket") != self.ticket or state.get("phase") not in PHASES:
+        if (not state or state.get("ticket") != self.ticket or state.get("phase") not in PHASES
+                or read_json(self.root/"install.json") != self._plan):
             raise AppError("integrity_failed", details={"reason": "install_journal_changed"})
-        self.state = state
+        self.state, self._saved = state, deepcopy(state)
         return state
 
     @property

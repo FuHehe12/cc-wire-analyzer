@@ -121,6 +121,7 @@ def test_update_status_retains_the_specific_safe_failure(tmp_path, monkeypatch, 
 def test_real_jobs_download_persist_rehash_and_native_target_cas(tmp_path, monkeypatch):
     # File permission enforcement is covered by service HTTP tests; no system paths here.
     monkeypatch.setattr(updates, "write_json", lambda path, value, sid: path.write_text(json.dumps(value), encoding="utf-8"))
+    monkeypatch.setattr("ccwa.app.update_journal.write_json", updates.write_json)
     repository = ArtifactStore(tmp_path/"artifacts").start()
     manager = JobManager(repository)
     source = Source()

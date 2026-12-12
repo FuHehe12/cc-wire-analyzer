@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from ccwa.app.desktop_launcher import service_command, service_environment, discover_current
 from ccwa.app.files import HomeLock, current_user_sid, read_json
 from ccwa.app.update_install import install_plan, recover_files
-from ccwa.app.update_journal import InstallJournal
+from ccwa.app.update_journal import InstallJournal, install_locks
 from ccwa.app.update_process import ProcessIdentity, stop_record, descendant
 from ccwa.core.errors import AppError, bad_parameter
 
@@ -239,13 +239,18 @@ def apply(session, args):
         raise AppError(error.get("code", "busy"), details=error.get("details", {}))
     journal = InstallJournal(session.config.home, reply["data"]["ticket"], sid=sid)
     try:
-        witness = ProcessIdentity(os.getpid())
-        try:
-            journal.mark("prepared", original_gui=witness.record())
-        finally:
-            witness.close()
-        helper = prepare_helper(session.config)
-        journal.mark("prepared", helper=helper)
+        with install_locks(journal.root) as blocked:
+            if blocked:
+                raise AppError("busy", details={"reason": blocked})
+            if journal.refresh()["phase"] != "prepared":
+                raise AppError("revision_conflict", details={"reason": "install_journal_changed"})
+            witness = ProcessIdentity(os.getpid())
+            try:
+                journal.mark("prepared", original_gui=witness.record())
+            finally:
+                witness.close()
+            helper = prepare_helper(session.config)
+            journal.mark("prepared", helper=helper)
         process = launch_helper(session.config, journal, os.getpid())
         deadline = time.monotonic()+20
         while time.monotonic() < deadline:
@@ -259,17 +264,10 @@ def apply(session, args):
         _log_failure(error)
     # A launch failure happened after the service accepted draining. Restore the
     # old service and a fresh leased UI without touching any executable bytes.
-    gate = HomeLock(journal.root/"install-supervisor.lock")
-    if not gate.acquire():
-        raise AppError("busy", details={"reason": "update_helper_start_pending"})
-    worker = HomeLock(journal.root/"install-worker.lock")
-    try:
-        if not worker.acquire():
-            raise AppError("busy", details={"reason": "update_worker_active"})
+    with install_locks(journal.root) as blocked:
+        if blocked:
+            raise AppError("busy", details={"reason": blocked})
         return _rollback_handoff(session, journal)
-    finally:
-        worker.close()
-        gate.close()
 
 
 def _rollback_handoff(session, journal):

@@ -9,8 +9,8 @@ import sys
 import traceback
 from uuid import uuid4
 
-from ccwa.app.files import HomeLock, current_user_sid, private_file, read_json, write_json
-from ccwa.app.update_journal import InstallJournal, TERMINAL, canonical, install_status
+from ccwa.app.files import current_user_sid, private_file, read_json, write_json
+from ccwa.app.update_journal import InstallJournal, TERMINAL, canonical, fail_pending, install_lock, install_locks, install_status
 from ccwa.app.update_process import ProcessIdentity
 from ccwa.app.updates import file_digest
 from ccwa.core.errors import AppError
@@ -88,7 +88,7 @@ def run_helper(config, ticket, gui_pid, *, worker=False):
     if not getattr(sys, "frozen", False):
         raise AppError("capability_unavailable", details={"reason": "installed_application_required"})
     journal = InstallJournal(config.home, ticket)
-    lock = HomeLock(journal.root/("install-worker.lock" if worker else "install-supervisor.lock"))
+    lock = install_lock(journal.root, worker=worker)
     if not lock.acquire():
         return 0
     try:
@@ -115,11 +115,18 @@ def run_helper(config, ticket, gui_pid, *, worker=False):
             child = launch_helper(config, journal, gui_pid, worker=True)
             result = child.wait()
             state = journal.refresh()
-            if state["phase"] in TERMINAL:
+            if state["phase"] in TERMINAL | {"recovery_required"}:
                 return 0
             if result == 0:
                 return 0  # Another worker owns the install lock.
-        journal.mark("recovery_required", error="update_worker_interrupted")
+        worker_lock = install_lock(journal.root, worker=True)
+        if not worker_lock.acquire():
+            return 0
+        try:
+            if journal.refresh()["phase"] not in TERMINAL | {"recovery_required"}:
+                journal.mark("recovery_required", error="update_worker_interrupted")
+        finally:
+            worker_lock.close()
         return 1
     finally:
         lock.close()
@@ -160,32 +167,19 @@ def recover_pending(config):
         try:
             return _recover_pending(config, journal)
         except RECOVERY_ERRORS as error:
-            return _failed(config, journal.state, error, "update_helper_start_failed")
+            return _failed(config, journal.state, error, "update_helper_start_failed", journal.plan)
     except RECOVERY_ERRORS as error:
         _log_failure(error)
         return False
 
 
-def _failed(config, expected, error, reason):
+def _failed(config, expected, error, reason, plan=None):
     """An old launcher must not label a successor's journal as failed."""
     if error is not None:
         _log_failure(error)
         if isinstance(error, AppError):
             reason = error.details.get("reason", error.code)
-    root = config.home/"updates"
-    gate = HomeLock(root/"install-supervisor.lock")
-    worker = HomeLock(root/"install-worker.lock")
-    try:
-        if not gate.acquire() or not worker.acquire():
-            return True
-        path = root/"install-state.json"
-        state = read_json(path)
-        if state and state == expected and state.get("phase") not in TERMINAL | {"recovery_required"}:
-            write_json(path, state | {"phase": "recovery_required", "error": reason}, current_user_sid())
-        return False
-    finally:
-        worker.close()
-        gate.close()
+    return fail_pending(config.home, expected, reason, plan=plan)
 
 
 def _recover_pending(config, journal):
@@ -198,13 +192,8 @@ def _recover_pending(config, journal):
         finally:
             identity.close()
         return False
-    gate = HomeLock(journal.root/"install-supervisor.lock")
-    if not gate.acquire():
-        return True
-    worker = HomeLock(journal.root/"install-worker.lock")
-    try:
-        # The worker can survive a killed supervisor and still own the journal.
-        if not worker.acquire():
+    with install_locks(journal.root) as blocked:
+        if blocked:
             return True
         if journal.refresh()["phase"] in TERMINAL | {"recovery_required"}:
             return False
@@ -222,15 +211,12 @@ def _recover_pending(config, journal):
             journal.mark(journal.state["phase"], helper=helper, original_gui=witness.record(), worker_ready=False)
         finally:
             witness.close()
-    finally:
-        worker.close()
-        gate.close()
     child = launch_helper(config, journal, os.getpid())
     try:
         child.wait(timeout=0.5)
     except subprocess.TimeoutExpired:
         return True
-    return _failed(config, journal.state, None, "update_helper_start_failed")
+    return _failed(config, journal.state, None, "update_helper_start_failed", journal.plan)
 
 
 def mark_desktop_ready(config):

@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 
 from ccwa.app import update_helper
+from ccwa.app.files import HomeLock
 from ccwa.app.update_install import install_plan
 from ccwa.app.update_journal import install_status
 from test_update_transaction import install_fixture
@@ -111,7 +112,7 @@ def test_surviving_worker_keeps_its_receipt(install_fixture, monkeypatch):
     monkeypatch.setattr(update_helper.sys, "executable", str(journal.target))
     journal.mark("replacing", worker_ready=True, original_gui={"pid": 111})
     original = journal.path.read_bytes()
-    worker = update_helper.HomeLock(journal.root/"install-worker.lock")
+    worker = HomeLock(journal.root/"install-worker.lock")
     assert worker.acquire()
     try:
         assert update_helper.recover_pending(config)
@@ -143,7 +144,7 @@ def test_late_launch_failure_does_not_replace_someone_elses_state(install_fixtur
     monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
     monkeypatch.setattr(update_helper.sys, "executable", str(journal.target))
     journal.mark("prepared", helper={"path": "synthetic"})
-    worker = update_helper.HomeLock(journal.root/"install-worker.lock")
+    worker = HomeLock(journal.root/"install-worker.lock")
     saved = []
     def launch(config, active, pid):
         if change == "new_ticket":
@@ -174,11 +175,11 @@ def test_delayed_helper_rechecks_phase_after_lock(install_fixture, monkeypatch):
     monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
     monkeypatch.setattr(update_helper, "helper_path", lambda _: Path(update_helper.sys.executable).resolve())
     journal.mark("prepared", original_gui={"pid": os.getpid()})
-    acquire = update_helper.HomeLock.acquire
+    acquire = HomeLock.acquire
     def completed(lock):
         journal.mark("rolled_back")
         return acquire(lock)
-    monkeypatch.setattr(update_helper.HomeLock, "acquire", completed)
+    monkeypatch.setattr(HomeLock, "acquire", completed)
     monkeypatch.setattr(update_helper, "launch_helper", lambda *a, **k: pytest.fail("Stale helper launched a worker"))
     assert update_helper.run_helper(config, journal.ticket, os.getpid()) == 0
     assert journal.refresh()["phase"] == "rolled_back"
