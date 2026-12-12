@@ -165,13 +165,89 @@ def compare_reads(fixture):
             assert result["data"] == cached["data"]
             assert result["data"]["changes"][0]["b_text"] == "added"
             emit(http_first_ms=cold, http_cached_median_ms=warm, input_chars=len(text))
+        server.finish(graceful=True)
     finally:
         server.cleanup()
 
 
+def working_set_peak(pid):
+    """Only inspect the test server's handshake-verified process."""
+    if sys.platform == "win32":
+        import subprocess
+        command = Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
+        return int(subprocess.check_output([str(command), "-NoProfile", "-NonInteractive", "-Command",
+            f"[System.Diagnostics.Process]::GetProcessById({int(pid)}).PeakWorkingSet64"],
+            timeout=10, creationflags=subprocess.CREATE_NO_WINDOW))
+    if sys.platform == "linux":
+        for line in Path(f"/proc/{int(pid)}/status").read_text().splitlines():
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1])*1024
+    return None
+
+
+def transport(fixture):
+    import gzip
+    import tracemalloc
+    import httpx
+    from support.environment import IsolatedEnvironment
+    from support.processes import ServeProcess
+    from support.upstream import FakeUpstream
+    from support.protocol_samples import complete_body, encoded
+    from test_capture_http import line, start
+    from test_query_http import eventually
+    from ccwa.protocol.transport import replay, ReplayState
+    from ccwa.protocol.types import WireChunk
+
+    body = complete_body("messages") | {"content": [{"type": "text", "text": "abcd"*1048576}]}
+    response = encoded(body)
+    for encoding in ("identity", "gzip"):
+        wire = gzip.compress(response, mtime=0) if encoding == "gzip" else response
+        state, digest = ReplayState(), sha256()
+        tracemalloc.start()
+        try:
+            for segment in replay([WireChunk(wire, 0, 1)], [("content-encoding", encoding)], state=state):
+                digest.update(segment.data)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert not state.reasons and state.decoded_bytes == len(response)
+        assert digest.digest() == sha256(response).digest()
+        child = IsolatedEnvironment.create(fixture.root/encoding)
+        server = ServeProcess(child)
+        try:
+            server.wait_ready()
+            with FakeUpstream() as upstream:
+                upstream.replies["large"] = body
+                token = server.exchange()["ui_token"]
+                route = line(server, upstream.url, token)
+                assert start(server, [route["line_id"]], token).status_code == 200
+                pid = server.ready["pid"]
+                before = working_set_peak(pid)
+                with httpx.Client(trust_env=False, timeout=60) as client:
+                    with client.stream("POST", route["proxy_url"]+"/v1/messages",
+                            headers={"X-Fixture-Reply": "large", "X-Fixture-Encoding": encoding, "Accept-Encoding": encoding},
+                            json={"model": "synthetic", "max_tokens": 20,
+                                  "messages": [{"role": "user", "content": "fixture"}]}) as reply:
+                        assert reply.status_code == 200
+                        actual = sha256()
+                        for chunk in reply.iter_raw():
+                            actual.update(chunk)
+                        assert actual.digest() == sha256(wire).digest()
+                delivered = working_set_peak(pid)
+                eventually(server, "/api/steps?limit=1", lambda page: page["data"]["items"] and
+                    page["data"]["items"][0]["parse_state"] == "complete", timeout=180)
+                emit(encoding=encoding, decoded_bytes=len(response), wire_bytes=len(wire),
+                     decoder_python_peak_bytes=peak, server_before_peak_bytes=before,
+                     server_delivered_peak_bytes=delivered, server_parsed_peak_bytes=working_set_peak(pid))
+            server.finish(graceful=True)
+        finally:
+            server.cleanup()
+            child.assert_untouched()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["rebuild", "compare"])
+    parser.add_argument("mode", choices=["rebuild", "compare", "transport"])
     args = parser.parse_args()
     sys.path[:0] = [str(ROOT/name) for name in ("src", "tests/v05", "tests/v05/unit", "tests/v05/contract")]
     import pytest
@@ -193,6 +269,8 @@ def main():
         try:
             if args.mode == "rebuild":
                 rebuild(fixture.home, patch)
+            elif args.mode == "transport":
+                transport(fixture)
             else:
                 compare_algorithms(patch)
                 compare_reads(fixture)
