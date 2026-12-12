@@ -4,6 +4,7 @@ import {faultText} from '../i18n/faults.mjs';
 export function recordingLabel(runtime,t) {
   if(!runtime)return t('offline');
   const state=runtime.recording_state;
+  if(!['stopped','starting','recording','stopping','faulted'].includes(state))return t('recording_unknown');
   return t(['starting','stopping','faulted'].includes(state)?`recording_${state}`:state==='recording'?'recording':'stopped');
 }
 export function recordingWarning(runtime,t) {

@@ -35,10 +35,10 @@ async def verify(record: object) -> dict | None:
                         return None
                 import json
                 data = json.loads(raw).get("data")
-        if (isinstance(data, dict) and data.get("state") == "serving"
+        if (valid_record(data) and data.get("state") == "serving"
                 and all(data.get(key) == record[key] for key in ("instance_id", "boot_id", "pid", "port"))):
             return data
-    except (httpx.HTTPError, ValueError, AttributeError):
+    except (httpx.HTTPError, ValueError, AttributeError, RecursionError):
         return None
     return None
 
@@ -48,7 +48,7 @@ async def discover(directory: Path) -> list[dict]:
     for path in sorted(directory.glob("*.json"))[:256]:
         try:
             record = read_json(path)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         if not valid_record(record):
             continue

@@ -47,3 +47,25 @@ def test_peer_runtime_extensions_do_not_break_strict_system_output(tmp_path, mon
     assert result["instances"][0]["recording_state"] == expected
     assert result["instances"][0]["active_connections"] == (3 if connections == 3 else None)
     assert result["instances"][0]["status"] == "online"
+
+
+def test_deep_peer_payload_or_record_cannot_hide_other_instances(isolated_env, monkeypatch):
+    import json
+    from uuid import uuid4
+    import httpx
+    from ccwa.app import discovery
+    value = {"instance_id": str(uuid4()), "boot_id": str(uuid4()), "pid": 1, "port": 5150}
+    deep = '{"data":' + '['*4000 + '0' + ']'*4000 + '}'
+    directory = isolated_env.discovery
+    (directory/"broken.json").write_text(deep)
+    (directory/"peer.json").write_text(json.dumps(value))
+    live = value | {"state": "serving"}
+    bodies = iter([deep, json.dumps({"data": live | {"pid": True}}), json.dumps({"data": live})])
+    original = httpx.AsyncClient
+    def client(**kwargs):
+        return original(**kwargs, transport=httpx.MockTransport(lambda _: httpx.Response(200, text=next(bodies))))
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    assert system_info.records(directory) == ([value], False)
+    assert asyncio.run(discovery.verify(value)) is None
+    assert asyncio.run(discovery.verify(value)) is None
+    assert asyncio.run(discovery.discover(directory))[0]["online"] is True

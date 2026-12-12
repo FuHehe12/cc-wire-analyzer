@@ -33,7 +33,7 @@ def records(directory):
                 value = read_json(directory/entry.name)
                 if valid_record(value):
                     result.append(value)
-            except (OSError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 continue
     return sorted(result, key=lambda value: value["instance_id"]), truncated
 
