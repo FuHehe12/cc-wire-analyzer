@@ -257,19 +257,33 @@ def apply(session, args):
     gate = HomeLock(journal.root/"install-supervisor.lock")
     if not gate.acquire():
         raise AppError("busy", details={"reason": "update_helper_start_pending"})
+    worker = HomeLock(journal.root/"install-worker.lock")
     try:
-        journal.refresh()
+        if not worker.acquire():
+            raise AppError("busy", details={"reason": "update_worker_active"})
+        return _rollback_handoff(session, journal)
+    finally:
+        worker.close()
+        gate.close()
+
+
+def _rollback_handoff(session, journal):
+    journal.refresh()
+    try:
         journal.mark("restarting_old", error="update_helper_start_failed")
         native = NativeInstall(session.config, journal)
         native.start_service(journal.plan["previous_version"], restoring=True)
         native.start_gui()
         journal.mark("rolled_back")
         return {"scheduled": True, "updated": False, "rolled_back": True, "version": journal.plan["previous_version"]}
-    except Exception:
-        journal.mark("recovery_required", error="update_helper_start_failed")
+    except Exception as error:
+        from ccwa.app.update_helper import _log_failure
+        _log_failure(error)
+        try:
+            journal.mark("recovery_required", error="update_helper_start_failed")
+        except (OSError, AppError, subprocess.SubprocessError) as persistence_error:
+            _log_failure(persistence_error)
         raise AppError("capability_unavailable", details={"reason": "update_helper_start_failed"}) from None
-    finally:
-        gate.close()
 
 
 def run_helper(config, ticket, gui_pid, *, worker=False):

@@ -59,8 +59,10 @@ def prepare_helper(config):
 
 def helper_path(journal):
     data = journal.state.get("helper", {})
+    if not isinstance(data, dict):
+        raise AppError("integrity_failed", details={"reason": "update_helper_changed"})
     path = Path(data.get("path", ""))
-    if not path.is_absolute() or path.is_symlink() or path.resolve() != path or not path.is_relative_to(journal.root):
+    if not path.is_absolute() or path.is_symlink() or path.resolve() != path or not path.is_relative_to(journal.root) or path == journal.root:
         raise AppError("integrity_failed", details={"reason": "update_helper_changed"})
     relative = path.relative_to(journal.root)
     outer = relative.parts[0]
@@ -190,7 +192,11 @@ def _recover_pending(config):
     gate = HomeLock(journal.root/"install-supervisor.lock")
     if not gate.acquire():
         return True
+    worker = HomeLock(journal.root/"install-worker.lock")
     try:
+        # The worker can survive a killed supervisor and still own the journal.
+        if not worker.acquire():
+            return True
         if journal.refresh()["phase"] in TERMINAL | {"recovery_required"}:
             return False
         attempts = journal.state.get("recovery_launch_attempts", 0)
@@ -205,6 +211,7 @@ def _recover_pending(config):
         finally:
             witness.close()
     finally:
+        worker.close()
         gate.close()
     child = launch_helper(config, journal, os.getpid())
     try:
@@ -214,7 +221,6 @@ def _recover_pending(config):
     # A competing supervisor or surviving worker may own the transaction.
     if not gate.acquire():
         return True
-    worker = HomeLock(journal.root/"install-worker.lock")
     try:
         if not worker.acquire():
             return True

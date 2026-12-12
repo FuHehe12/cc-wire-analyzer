@@ -102,3 +102,35 @@ def test_short_lived_helper_does_not_close_desktop(install_fixture, monkeypatch)
     assert not update_helper.recover_pending(config)
     assert journal.refresh()["phase"] == "recovery_required"
     assert journal.target.read_bytes() == old
+
+
+def test_surviving_worker_keeps_its_receipt(install_fixture, monkeypatch):
+    config, journal, _, _ = install_fixture
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(update_helper.sys, "executable", str(journal.target))
+    journal.mark("replacing", worker_ready=True, original_gui={"pid": 111})
+    original = journal.path.read_bytes()
+    worker = update_helper.HomeLock(journal.root/"install-worker.lock")
+    assert worker.acquire()
+    try:
+        assert update_helper.recover_pending(config)
+        assert journal.path.read_bytes() == original
+    finally:
+        worker.close()
+
+
+@pytest.mark.parametrize("malformed", ["root", "array", "phase", "deep"])
+def test_bad_metadata_cannot_close_desktop(install_fixture, monkeypatch, malformed):
+    config, journal, old, _ = install_fixture
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(update_helper.sys, "executable", str(journal.target))
+    if malformed == "deep":
+        journal.path.write_text("["*3000+"]"*3000)
+    elif malformed == "phase":
+        journal.path.write_text(json.dumps({"phase": []}))
+    else:
+        journal.mark("prepared", helper=[1] if malformed == "array" else {"path": str(journal.root)})
+    for _ in range(2):
+        assert not update_helper.recover_pending(config)
+        assert install_status(config.home)["recovery_required"]
+        assert journal.target.read_bytes() == old

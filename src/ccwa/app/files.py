@@ -84,6 +84,8 @@ def read_json(path: Path) -> dict | None:
         value = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
+    except RecursionError:
+        raise ValueError("Runtime metadata nested too deeply") from None
     if not isinstance(value, dict):
         raise ValueError("Runtime metadata must be an object")
     return value

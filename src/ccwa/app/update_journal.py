@@ -29,7 +29,7 @@ def install_status(home):
         value = read_json(home/"updates"/"install-state.json")
         if not value:
             return {"install_phase": None, "install_error": None, "recovery_required": False}
-        if value.get("phase") not in PHASES:
+        if not isinstance(value.get("phase"), str) or value["phase"] not in PHASES:
             raise ValueError("Invalid install phase")
         # Successful installation and unfinished cleanup are separate facts.
         # Keep the terminal phase, but expose the existing archive action when
