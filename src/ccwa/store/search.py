@@ -14,7 +14,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(text,content='search_do
 CREATE TABLE IF NOT EXISTS search_occurrences(generation_id TEXT NOT NULL,step_id TEXT NOT NULL,part_id TEXT NOT NULL,
  field TEXT NOT NULL,read_ref TEXT NOT NULL,content_hash TEXT NOT NULL,zone TEXT NOT NULL,
  valid_from_revision INTEGER NOT NULL,valid_to_revision INTEGER,
- PRIMARY KEY(generation_id,step_id,part_id,field,valid_from_revision));
+ PRIMARY KEY(generation_id,step_id,part_id,field,valid_from_revision)) WITHOUT ROWID;
 """
 
 

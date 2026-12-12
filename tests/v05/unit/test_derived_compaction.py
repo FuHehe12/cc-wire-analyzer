@@ -56,3 +56,17 @@ def test_resumable_work_spool_compresses_repeated_history_and_preserves_values(t
         assert stored < len(json.dumps(value).encode())//4
     with TimelineSpool(tmp_path, encode, decode, identity=identity) as work:
         assert work.get("data", "one") == {"history":tuple(value["history"])}
+
+
+def test_content_and_search_keys_do_not_need_duplicate_btrees(setup_store):
+    from ccwa.store.search import SearchIndex
+    from ccwa.store.db import opened
+    raw, _, derived, handles = setup_store
+    day = DayRef(raw.source_id, handles[0].day)
+    derived.create_generation(day, VERSIONS)
+    SearchIndex(derived).initialize(day)
+    with opened(raw.catalog.path_for(day).with_name("derived.sqlite"), readonly=True) as db:
+        layouts = {r["name"]: r["wr"] for r in db.execute("PRAGMA table_list")}
+        assert all(layouts[name] == 1 for name in ("contents", "content_chunks", "search_occurrences"))
+        assert layouts["search_documents"] == 0
+        assert db.execute("PRAGMA foreign_key_check").fetchone() is None

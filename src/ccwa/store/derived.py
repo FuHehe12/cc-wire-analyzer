@@ -22,10 +22,10 @@ CREATE TABLE entities(generation_id TEXT REFERENCES generations,kind TEXT,entity
  PRIMARY KEY(generation_id,kind,entity_id,valid_from_revision));
 CREATE UNIQUE INDEX current_entity ON entities(generation_id,kind,entity_id) WHERE valid_to_revision IS NULL;
 CREATE TABLE contents(generation_id TEXT REFERENCES generations,read_ref TEXT,metadata_json TEXT NOT NULL,
- published_revision INTEGER,PRIMARY KEY(generation_id,read_ref));
+ published_revision INTEGER,PRIMARY KEY(generation_id,read_ref)) WITHOUT ROWID;
 CREATE TABLE content_chunks(generation_id TEXT,read_ref TEXT,chunk_no INTEGER,char_offset INTEGER NOT NULL,
  char_length INTEGER NOT NULL,byte_offset INTEGER NOT NULL,data BLOB NOT NULL,sha256 TEXT NOT NULL,
- PRIMARY KEY(generation_id,read_ref,chunk_no),FOREIGN KEY(generation_id,read_ref) REFERENCES contents);
+ PRIMARY KEY(generation_id,read_ref,chunk_no),FOREIGN KEY(generation_id,read_ref) REFERENCES contents) WITHOUT ROWID;
 PRAGMA user_version=2;
 """
 
