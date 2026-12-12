@@ -27,6 +27,7 @@ class TimelinePublisher:
     def __init__(self, raw, derived, *, checkpoint=None, rebuild_extra=None, before_publish=None):
         self.raw, self.derived = raw, derived
         self.checkpoint = checkpoint or (lambda: True)
+        self.builtin_search = rebuild_extra is None
         self.rebuild_extra = rebuild_extra or (lambda day, ref, entities: rebuild_search(self.derived, day, ref, entities))
         self.before_publish = before_publish or (lambda: None)
 
@@ -55,6 +56,7 @@ class TimelinePublisher:
         from ccwa.timeline.codec import encode, decode
         from ccwa.timeline.indexed import rebuild
         staged = {(r["source_id"], r["day"]): r["generation_ref"] for r in staged_roots}
+        initial = set()
         roots, originals, versions, capabilities = {}, {}, {}, {}
         for item in self.raw.get_days():
             if item["state"] != "ready" or source_ids is not None and item["source_id"] not in source_ids:
@@ -71,6 +73,10 @@ class TimelinePublisher:
                     raise AppError("revision_conflict", details={"reason": "staged_watermark_regression"})
             roots[day], originals[day] = root, old
             info = self.derived.generation_info(day, root)
+            if (old is None and self.builtin_search and info["versions"].get("replay")
+                    and set(info["capabilities"]) == {"protocol", "search"}
+                    and self.derived.can_extend_protocol(day, root)):
+                initial.add(day)
             versions[day] = info["versions"] | {"timeline": RULE_VERSION}
             capabilities[day] = sorted(set(info["capabilities"]) | {"timeline"})
         if not roots:
@@ -89,7 +95,7 @@ class TimelinePublisher:
                 except AppError as error:
                     raise MissingContent(content.read_ref) from error
             rebuild(work, reader)
-            published = publish(self, work, roots, versions, capabilities, created, reader)
+            published = publish(self, work, roots, versions, capabilities, created, reader, initial)
             self.check()
             if any(self.derived.get_generation(day) != old for day, old in originals.items()):
                 raise AppError("revision_conflict", details={"reason": "timeline_input_changed"})

@@ -145,3 +145,64 @@ def test_cross_batch_context_and_cancelled_output_resume_old_inputs(system, monk
     monkeypatch.setattr(indexed_context, "prepare", lambda *a: pytest.fail("completed input index must resume"))
     output = TimelinePublisher(system[0], system[2]).refresh()
     assert output["steps"] == 5 and system[2].get_generation(day) != before
+
+
+def test_first_timeline_reuses_staging_without_changing_earlier_view(system):
+    raw, _, store, _, publisher = system
+    handle = record(system)
+    day = DayRef(raw.source_id, handle.day)
+    workers = ReplayWorkers(raw, store, lambda: None)
+    staged = workers.replay_day(raw.get_watermarks([day])[0])
+    root = staged["generation_ref"]
+    info = store.generation_info(day, root)
+    result = publisher.refresh([staged])
+    current = result["roots"][0]["generation_ref"]
+    assert current["generation_id"] == root["generation_id"]
+    assert current["cache_revision"] == root["cache_revision"] + 1
+    assert store.generation_info(day, root) == info
+    assert store.read_entity(day, "protocol", handle.step_id, root) == store.read_entity(day, "protocol", handle.step_id, current)
+    with pytest.raises(AppError) as error:
+        store.read_entity(day, "timeline", handle.step_id, root)
+    assert error.value.code == "not_found"
+    store.require_capability(day, "timeline", current)
+    workers.discard([staged])
+    assert store.get_generation(day) == current
+    assert store.read_entity(day, "timeline", handle.step_id, current)["step_id"] == handle.step_id
+
+
+def test_partial_private_timeline_cannot_publish_and_retries_same_input(system, monkeypatch):
+    from ccwa.query import timeline_build
+    raw, _, store, _, publisher = system
+    first = record(system)
+    record(system)
+    day = DayRef(raw.source_id, first.day)
+    staged = ReplayWorkers(raw, store, lambda: None).replay_day(raw.get_watermarks([day])[0])
+    root = staged["generation_ref"]
+    monkeypatch.setattr(timeline_build, "BATCH_SIZE", 1)
+    original = timeline_build.initial_batches
+    def partial(*args):
+        yield next(original(*args))
+    with monkeypatch.context() as patch:
+        patch.setattr(timeline_build, "initial_batches", partial)
+        with pytest.raises(AppError) as error:
+            publisher.refresh([staged])
+        assert error.value.details["reason"] == "incomplete_timeline"
+    assert store.get_generation(day) is None and store.can_extend_protocol(day, root)
+    publisher.refresh([staged])
+    assert store.get_generation(day)["cache_revision"] == root["cache_revision"]+1
+
+
+def test_first_publish_failure_keeps_input_reusable_without_exposing_an_unpublished_timeline(system):
+    raw, _, store, _, publisher = system
+    handle = record(system)
+    day = DayRef(raw.source_id, handle.day)
+    staged = ReplayWorkers(raw, store, lambda: None).replay_day(raw.get_watermarks([day])[0])
+    root = staged["generation_ref"]
+    def cancel():
+        raise RuntimeError("synthetic before switch")
+    with pytest.raises(RuntimeError):
+        TimelinePublisher(raw, store, before_publish=cancel).refresh([staged])
+    assert store.get_generation(day) is None
+    assert "timeline" not in store.generation_info(day, root)["capabilities"]
+    publisher.refresh([staged])
+    assert store.get_generation(day)["generation_id"] != root["generation_id"]

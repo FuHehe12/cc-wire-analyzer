@@ -117,10 +117,8 @@ class DerivedStore:
             normalized.append({"source_id": key[0], "day": key[1], "commit_seq": value})
         return sorted(normalized, key=lambda row: (row["source_id"], row["day"]))
 
-    def publish_revision(self, day, generation_id, *, entities, raw_watermarks, expected_revision=None, activate=True):
-        vector = self._validate_vector(raw_watermarks)
-        if not any(item["source_id"] == str(day.source_id) and item["day"] == day.day.isoformat() for item in vector):
-            raise bad_parameter("raw_watermarks", "own_day_required")
+    @staticmethod
+    def _encode_batch(entities):
         prepared, payloads, seen = [], [], set()
         for item in entities:
             kind, entity_id = item["kind"], item["id"]
@@ -132,6 +130,33 @@ class DerivedStore:
             compact = canonical(projection(item["data"])) if projection else None
             prepared.append((kind, entity_id, payload, codec, compact))
             payloads.append(item["data"])
+        return prepared, payloads
+
+    def can_extend_protocol(self, day, root):
+        self.validate_ref(day, root)
+        with self._read_connection(day) as db:
+            row = db.execute("SELECT cache_revision, capabilities_json, versions_json FROM generations WHERE generation_id=?",
+                (root["generation_id"],)).fetchone()
+        return (row is not None and row[0] == root["cache_revision"]
+                and "timeline" not in json.loads(row[2]) and not json.loads(row[1])["timeline"]["enabled"])
+
+    def extend_protocol(self, day, root, version, watermarks, batches):
+        """Append a private first timeline, preserving every older protocol revision."""
+        self.validate_ref(day, root)
+        if not version or self.get_generation(day) is not None:
+            raise AppError("revision_conflict")
+        prepared = (self._encode_batch(batch) for batch in batches)
+        return self._publish(day, root["generation_id"], prepared, watermarks, root["cache_revision"],
+            activate=False, initial_timeline=version)
+
+    def publish_revision(self, day, generation_id, *, entities, raw_watermarks, expected_revision=None, activate=True):
+        return self._publish(day, generation_id, (self._encode_batch(entities),),
+            raw_watermarks, expected_revision, activate)
+
+    def _publish(self, day, generation_id, batches, raw_watermarks, expected_revision, activate, initial_timeline=None):
+        vector = self._validate_vector(raw_watermarks)
+        if not any(item["source_id"] == str(day.source_id) and item["day"] == day.day.isoformat() for item in vector):
+            raise bad_parameter("raw_watermarks", "own_day_required")
         with opened(self._path(day)) as connection:
             entity_codec.schema(connection, upgrade=True)
         with opened(self._path(day)) as connection, transaction(connection):
@@ -146,13 +171,28 @@ class DerivedStore:
                 raise bad_parameter("raw_watermarks", "watermark_regression")
             revision = row["cache_revision"]+1
             from ccwa.store.content import publish_content_refs
-            publish_content_refs(connection, generation_id, revision, payloads)
-            for kind, entity_id, payload, codec, compact in prepared:
-                connection.execute("UPDATE entities SET valid_to_revision=? WHERE generation_id=? AND kind=? AND entity_id=? AND valid_to_revision IS NULL",
-                                   (revision, generation_id, kind, entity_id))
-                connection.execute("INSERT INTO entities VALUES(?,?,?,?,NULL,?,?,?)", (generation_id, kind, entity_id, revision, payload, codec, compact))
-            connection.execute("INSERT INTO revisions VALUES(?,?,?,?)", (generation_id, revision, canonical(vector), self.clock_us()))
             states = json.loads(row["capabilities_json"])
+            if initial_timeline is not None and (states["timeline"]["enabled"] or "timeline" in json.loads(row["versions_json"])):
+                raise AppError("revision_conflict")
+            for prepared, payloads in batches:
+                if initial_timeline is not None and any(kind != "timeline" for kind, *_ in prepared):
+                    raise bad_parameter("entities", "expected_timeline")
+                publish_content_refs(connection, generation_id, revision, payloads)
+                for kind, entity_id, payload, codec, compact in prepared:
+                    connection.execute("UPDATE entities SET valid_to_revision=? WHERE generation_id=? AND kind=? AND entity_id=? AND valid_to_revision IS NULL",
+                                       (revision, generation_id, kind, entity_id))
+                    connection.execute("INSERT INTO entities VALUES(?,?,?,?,NULL,?,?,?)", (generation_id, kind, entity_id, revision, payload, codec, compact))
+            connection.execute("INSERT INTO revisions VALUES(?,?,?,?)", (generation_id, revision, canonical(vector), self.clock_us()))
+            if initial_timeline is not None:
+                missing = connection.execute("""SELECT entity_id FROM entities
+                    WHERE generation_id=? AND kind IN ('protocol','timeline') AND valid_to_revision IS NULL
+                    GROUP BY entity_id HAVING count(*) != 2 LIMIT 1""", (generation_id,)).fetchone()
+                if missing:
+                    raise AppError("integrity_failed", details={"reason": "incomplete_timeline"})
+                versions = json.loads(row["versions_json"]) | {"timeline": initial_timeline}
+                states["timeline"].update(enabled=True, version=initial_timeline, from_revision=revision)
+                connection.execute("UPDATE generations SET versions_json=? WHERE generation_id=?",
+                    (canonical(versions), generation_id))
             for value in states.values():
                 if value["enabled"]:
                     value["state"] = "ready"
@@ -216,7 +256,11 @@ class DerivedStore:
         with self._read_connection(day) as connection:
             row = connection.execute("SELECT * FROM generations WHERE generation_id=?", (generation_ref["generation_id"],)).fetchone()
         states = json.loads(row["capabilities_json"])
-        return {"generation_ref": generation_ref, "versions": json.loads(row["versions_json"]),
+        versions = json.loads(row["versions_json"])
+        if generation_ref["cache_revision"] < states.get("timeline", {}).pop("from_revision", 0):
+            versions.pop("timeline", None)
+            states["timeline"] = {"enabled": False, "version": None, "state": "not_enabled"}
+        return {"generation_ref": generation_ref, "versions": versions,
                 "capabilities": [name for name, value in states.items() if value["enabled"]],
                 "capability_states": states, "state": row["state"]}
 

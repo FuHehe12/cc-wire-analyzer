@@ -1,6 +1,8 @@
 # feature_ids: SEQ-01, SEQ-02, SEQ-03, SEQ-04, REC-06
 """Bounded adapters between frozen protocol roots and indexed timeline rules."""
+import hashlib
 from itertools import batched
+from ccwa.core.errors import AppError
 from ccwa.protocol.restore import restore
 from ccwa.protocol.types import to_dict
 from ccwa.core.ids import DayRef
@@ -57,11 +59,49 @@ def detail(publisher, work, roots, step, reader):
     return result | {"input_preview": preview, "preview_basis": basis if preview is not None else "unavailable", "input_refs": input_refs}
 
 
-def publish(publisher, work, roots, versions, capabilities, created, reader):
+def timeline_entity(publisher, work, roots, step, reader):
+    sid = step.step_id
+    value = detail(publisher, work, roots, step, reader)
+    member = value["membership"]
+    if member["session_id"] or value.get("thread"):
+        work.put("members_output", (step.source_id, str(step.parsed.exchange_key.exchange_id)), {
+            "session_id": member["session_id"], "source_id": step.source_id,
+            "exchange_id": str(step.parsed.exchange_key.exchange_id), "day": step.day,
+            "started_utc_us": step.order_utc_us, "membership_state": "computed",
+            "client_session_id": member["client_session_id"],
+            "thread_id": value.get("thread", {}).get("thread_id"),
+            "ancestor_thread_ids": value.get("thread", {}).get("ancestor_thread_ids", [])})
+    return {"kind": "timeline", "id": sid, "data": value}
+
+
+def initial_batches(publisher, work, roots, day, reader):
+    for ids in batched(work.linked("day_steps", (str(day.source_id), day.day.isoformat())), BATCH_SIZE):
+        entities = []
+        for sid in ids:
+            publisher.check()
+            # Reusing the protocol must retain the validation done by a fresh copy.
+            protocol = publisher.derived.read_entity(day, "protocol", sid, roots[day])
+            for content in refs(protocol):
+                digest, size = hashlib.sha256(), 0
+                for chunk in publisher._chunks(day, roots[day], content):
+                    digest.update(chunk)
+                    size += len(chunk)
+                if size != content["utf8_bytes"] or digest.hexdigest() != content["content_hash"]:
+                    raise AppError("integrity_failed", details={"reason": "content_hash_or_length"})
+            entities.append(timeline_entity(publisher, work, roots, work.step(sid), reader))
+        yield entities
+
+
+def publish(publisher, work, roots, versions, capabilities, created, reader, initial):
     vector = [next(v for v in root["raw_watermarks"] if v["source_id"] == str(day.source_id) and v["day"] == day.day.isoformat()) for day, root in roots.items()]
     published = []
     for day, root in roots.items():
         publisher.check()
+        if day in initial:
+            ref = publisher.derived.extend_protocol(day, root, versions[day]["timeline"], vector,
+                initial_batches(publisher, work, roots, day, reader))
+            published.append(day.to_dict() | {"generation_ref": ref})
+            continue
         generation = publisher.derived.create_generation(day, versions[day], capabilities[day])
         created.append((day, generation))
         entities, ref = [], None
@@ -84,17 +124,7 @@ def publish(publisher, work, roots, versions, capabilities, created, reader):
                             batch.put(content, publisher._chunks(day, root, content))
                             work.put("copied", copied, True)
                     entities.append({"kind": "protocol", "id": sid, "data": protocol})
-                    value = detail(publisher, work, roots, step, reader)
-                    entities.append({"kind": "timeline", "id": sid, "data": value})
-                    member = value["membership"]
-                    if member["session_id"] or value.get("thread"):
-                        work.put("members_output", (step.source_id, str(step.parsed.exchange_key.exchange_id)), {
-                            "session_id": member["session_id"], "source_id": step.source_id,
-                            "exchange_id": str(step.parsed.exchange_key.exchange_id), "day": step.day,
-                            "started_utc_us": step.order_utc_us, "membership_state": "computed",
-                            "client_session_id": member["client_session_id"],
-                            "thread_id": value.get("thread", {}).get("thread_id"),
-                            "ancestor_thread_ids": value.get("thread", {}).get("ancestor_thread_ids", [])})
+                    entities.append(timeline_entity(publisher, work, roots, step, reader))
             ref = flush()
         if entities or ref is None:
             ref = flush()
