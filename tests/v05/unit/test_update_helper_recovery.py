@@ -1,0 +1,104 @@
+import json
+import subprocess
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from ccwa.app import update_helper
+from ccwa.app.update_install import install_plan
+from ccwa.app.update_journal import install_status
+from test_update_transaction import install_fixture
+
+
+@pytest.mark.parametrize("damage", ["missing_helper", "changed_helper", "copy_failure", "launch_failure"])
+def test_recovery_helper_failure_opens_desktop_repeatedly(install_fixture, monkeypatch, damage):
+    config, journal, old, _ = install_fixture
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(update_helper.sys, "executable", str(journal.target))
+    helper = journal.root / ("helper-"+str(uuid4())+".exe")
+    helper.write_bytes(old if damage != "changed_helper" else b"changed")
+    journal.mark("replacing", helper={"path": str(helper), "sha256": journal.plan["target_sha256"]})
+    if damage == "missing_helper":
+        helper.unlink()
+    if damage == "copy_failure":
+        journal.state.pop("helper")
+        journal.mark("replacing")
+        monkeypatch.setattr(update_helper, "prepare_helper", lambda config: (_ for _ in ()).throw(OSError("disk full")))
+    if damage == "launch_failure":
+        monkeypatch.setattr(update_helper, "launch_helper", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("blocked")))
+    for _ in range(3):
+        assert update_helper.recover_pending(config) is False
+        assert install_status(config.home)["install_phase"] == "recovery_required"
+    assert journal.target.read_bytes() == old
+
+
+def test_repeated_pre_worker_crashes_have_persistent_start_limit(install_fixture, monkeypatch):
+    config, journal, old, _ = install_fixture
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(update_helper.sys, "executable", str(journal.target))
+    journal.mark("replacing", helper={"path": "injected", "sha256": "injected"})
+    calls = []
+    def wait(timeout):
+        assert 0 < timeout <= 1
+        raise subprocess.TimeoutExpired("synthetic", timeout)
+    monkeypatch.setattr(update_helper, "launch_helper", lambda *args: calls.append(True) or SimpleNamespace(wait=wait))
+    for _ in range(8):
+        update_helper.recover_pending(config)
+    assert len(calls) == 3
+    assert install_status(config.home)["install_phase"] == "recovery_required"
+    assert journal.target.read_bytes() == old
+
+
+@pytest.mark.parametrize("damage", ["missing", "invalid"])
+def test_completed_cleanup_without_plan_does_not_invalidate_install(install_fixture, monkeypatch, damage):
+    config, journal, old, new = install_fixture
+    install_plan(config.home, journal.ticket, "previous-boot", executable=journal.target, frozen=True, journal=journal)
+    journal.mark("completed")
+    plan = journal.root / "install.json"
+    if damage == "missing":
+        plan.unlink()
+    else:
+        plan.write_text("{")
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    for _ in range(3):
+        assert update_helper.recover_pending(config) is False
+        state = json.loads(journal.path.read_bytes())
+        assert state["phase"] == "completed" and state["cleanup_error"]
+        status = install_status(config.home)
+        assert status["install_phase"] == "completed"
+        assert status["recovery_required"] and status["install_error"] == state["cleanup_error"]
+    assert journal.target.read_bytes() == new
+    assert journal.sibling("old").read_bytes() == old
+
+
+@pytest.mark.parametrize("exc", [subprocess.CalledProcessError(1, "private"), subprocess.TimeoutExpired("private", 5)])
+def test_prepare_failure_counted_before_copy(install_fixture, monkeypatch, caplog, exc):
+    config, journal, old, _ = install_fixture
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(update_helper.sys, "executable", str(journal.target))
+    journal.mark("prepared")
+    def fail_copy(config):
+        assert journal.refresh()["recovery_launch_attempts"] == 1
+        raise exc
+    monkeypatch.setattr(update_helper, "prepare_helper", fail_copy)
+    for _ in range(3):
+        assert not update_helper.recover_pending(config)
+    assert journal.refresh()["phase"] == "recovery_required"
+    assert journal.state["recovery_launch_attempts"] == 1
+    assert type(exc).__name__ in caplog.text and "fail_copy:" in caplog.text
+    assert "private" not in caplog.text and journal.target.read_bytes() == old
+
+
+def test_short_lived_helper_does_not_close_desktop(install_fixture, monkeypatch):
+    config, journal, old, _ = install_fixture
+    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(update_helper.sys, "executable", str(journal.target))
+    journal.mark("prepared", helper={"path": "synthetic"})
+    def wait(timeout):
+        assert 0 < timeout <= 1
+        return 1
+    monkeypatch.setattr(update_helper, "launch_helper", lambda *args: SimpleNamespace(wait=wait))
+    assert not update_helper.recover_pending(config)
+    assert journal.refresh()["phase"] == "recovery_required"
+    assert journal.target.read_bytes() == old

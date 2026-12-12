@@ -232,12 +232,12 @@ def apply(session, args):
         error = reply.get("error", {})
         raise AppError(error.get("code", "busy"), details=error.get("details", {}))
     journal = InstallJournal(session.config.home, reply["data"]["ticket"])
-    witness = ProcessIdentity(os.getpid())
     try:
-        journal.mark("prepared", original_gui=witness.record())
-    finally:
-        witness.close()
-    try:
+        witness = ProcessIdentity(os.getpid())
+        try:
+            journal.mark("prepared", original_gui=witness.record())
+        finally:
+            witness.close()
         helper = prepare_helper(session.config)
         journal.mark("prepared", helper=helper)
         process = launch_helper(session.config, journal, os.getpid())
@@ -249,8 +249,9 @@ def apply(session, args):
             if process.poll() is not None:
                 break
             time.sleep(.1)
-    except (OSError, AppError):
-        pass
+    except (OSError, AppError, subprocess.SubprocessError) as error:
+        from ccwa.app.update_helper import _log_failure
+        _log_failure(error)
     # A launch failure happened after the service accepted draining. Restore the
     # old service and a fresh leased UI without touching any executable bytes.
     gate = HomeLock(journal.root/"install-supervisor.lock")

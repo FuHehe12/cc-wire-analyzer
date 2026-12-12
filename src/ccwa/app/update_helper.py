@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import traceback
 from uuid import uuid4
 
 from ccwa.app.files import HomeLock, current_user_sid, private_file, read_json, write_json
@@ -127,19 +128,26 @@ def _permitted_new_gui(journal):
     return Path(sys.executable).resolve() == journal.target and file_digest(journal.target) == expected
 
 
+def _log_failure(error):
+    # Commands, exception messages and absolute paths may contain private data.
+    frames = [f"{frame.f_code.co_name}:{line}" for frame, line in traceback.walk_tb(error.__traceback__)]
+    logging.getLogger(__name__).error("Update recovery failed (%s) %s", type(error).__name__, " > ".join(frames))
+
+
 def recover_pending(config):
     """A failed recovery launch must leave the installed desktop accessible."""
     try:
         return _recover_pending(config)
-    except (AppError, OSError, ValueError, KeyError, TypeError) as error:
+    except (AppError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        _log_failure(error)
         reason = error.details.get("reason", error.code) if isinstance(error, AppError) else "update_helper_start_failed"
         try:
             path = config.home/"updates"/"install-state.json"
             state = read_json(path)
             if state and state.get("phase") not in TERMINAL:
                 write_json(path, state | {"phase": "recovery_required", "error": reason}, current_user_sid())
-        except (AppError, OSError, ValueError, TypeError):
-            logging.getLogger(__name__).error("Update recovery could not persist its failure (%s)", type(error).__name__)
+        except (AppError, OSError, ValueError, TypeError, subprocess.SubprocessError) as persistence_error:
+            _log_failure(persistence_error)
         return False
 
 
@@ -158,14 +166,15 @@ def _recover_pending(config):
             return False
         journal = InstallJournal(config.home, state["ticket"])
     except (AppError, OSError, ValueError, KeyError) as error:
+        _log_failure(error)
         # A broken journal must not prevent users from opening the recovery UI.
         reason = error.details.get("reason", error.code) if isinstance(error, AppError) else "install_journal_invalid"
         if state:
             try:
                 write_json(config.home/"updates"/"install-state.json",
                     state | {"phase": "recovery_required", "error": reason}, current_user_sid())
-            except (OSError, AppError):
-                pass
+            except (OSError, AppError, subprocess.SubprocessError) as persistence_error:
+                _log_failure(persistence_error)
         return False
     if _permitted_new_gui(journal):
         identity = ProcessIdentity(os.getpid())
@@ -182,24 +191,39 @@ def _recover_pending(config):
     if not gate.acquire():
         return True
     try:
+        if journal.refresh()["phase"] in TERMINAL | {"recovery_required"}:
+            return False
         attempts = journal.state.get("recovery_launch_attempts", 0)
         if type(attempts) is not int or not 0 <= attempts < 3:
             journal.mark("recovery_required", error="update_helper_start_failed")
             return False
+        journal.mark(journal.state["phase"], recovery_launch_attempts=attempts+1)
         helper = journal.state.get("helper") or prepare_helper(config)
         witness = ProcessIdentity(os.getpid())
         try:
-            journal.mark(journal.state["phase"], helper=helper, original_gui=witness.record(), worker_ready=False,
-                recovery_launch_attempts=attempts+1)
+            journal.mark(journal.state["phase"], helper=helper, original_gui=witness.record(), worker_ready=False)
         finally:
             witness.close()
     finally:
         gate.close()
     child = launch_helper(config, journal, os.getpid())
-    if child.poll() is not None:
-        journal.mark("recovery_required", error="update_helper_start_failed")
+    try:
+        child.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        return True
+    # A competing supervisor or surviving worker may own the transaction.
+    if not gate.acquire():
+        return True
+    worker = HomeLock(journal.root/"install-worker.lock")
+    try:
+        if not worker.acquire():
+            return True
+        if journal.refresh()["phase"] not in TERMINAL | {"recovery_required"}:
+            journal.mark("recovery_required", error="update_helper_start_failed")
         return False
-    return True
+    finally:
+        worker.close()
+        gate.close()
 
 
 def mark_desktop_ready(config):
