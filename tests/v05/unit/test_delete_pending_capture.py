@@ -217,3 +217,59 @@ def test_interrupted_delete_recovers_without_reviving_unreserved_capture(tmp_pat
         assert restarted.read_raw(fresh.step_id, "request").bytes == b"after restart"
     finally:
         restarted.close()
+
+
+def test_rolling_import_delete_with_pending_local_writes_and_restart(tmp_path, monkeypatch):
+    foreign = CaptureStore(tmp_path/"foreign").start()
+    try:
+        packages = []
+        for index in range(3):
+            original = record(foreign, STAMP + index*DAY_US, body=b"foreign")
+            day = DayRef(foreign.source_id, original.day)
+            package = tmp_path/f"source-{index}.ccwa"
+            BundleManager(foreign).export([day], package)
+            packages.append((original, day, package))
+    finally:
+        foreign.close()
+
+    root = tmp_path/"local"
+    store = CaptureStore(root).start()
+    live, removed = set(), set()
+    try:
+        manager = BundleManager(store)
+        for index, (original, day, package) in enumerate(packages):
+            item = record(store, STAMP + index*DAY_US)
+            live.add(item.step_id)
+            with monkeypatch.context() as patch:
+                patch.setattr(store.catalog, "reserve", fail_reservation)
+                failed = record(store, STAMP + index*DAY_US)
+                assert store.health()["pending_recovery"] == 1
+                manager.confirm(manager.preview(package)["preview_token"])
+                assert store.read_raw(original.step_id, "request").bytes == b"foreign"
+                if index == 1:
+                    assert delete(store, item)["state"] == "completed"
+                    removed.update((item.step_id, failed.step_id))
+                    live.remove(item.step_id)
+                else:
+                    live.add(failed.step_id)
+                assert Maintenance(manager).delete([day],
+                    expected_catalog_revision=store.catalog.revision)["state"] == "completed"
+                with pytest.raises(AppError) as duplicate:
+                    manager.confirm(manager.preview(package)["preview_token"])
+                assert duplicate.value.code == "already_imported"
+            await_recovery(store)
+            assert store.health()["oldest_recovery_ms"] is None
+            if index != 1:
+                assert store.get_exchange(failed.step_id)["capture_state"] == "partial"
+            assert {row["step_id"] for row in store.list_exchanges()} == live
+    finally:
+        store.close()
+    restarted = CaptureStore(root).start()
+    try:
+        assert {row["step_id"] for row in restarted.list_exchanges()} == live
+        for step in removed | {handle.step_id for handle, _, _ in packages}:
+            with pytest.raises(AppError) as error:
+                restarted.get_exchange(step)
+            assert error.value.code == "not_found"
+    finally:
+        restarted.close()
