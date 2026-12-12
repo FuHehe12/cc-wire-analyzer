@@ -1,8 +1,6 @@
 # feature_ids: SEQ-01, SEQ-02, SEQ-03, SEQ-04, REC-06
 """Bounded adapters between frozen protocol roots and indexed timeline rules."""
-import hashlib
 from itertools import batched
-from ccwa.core.errors import AppError
 from ccwa.protocol.restore import restore
 from ccwa.protocol.types import to_dict
 from ccwa.core.ids import DayRef
@@ -81,13 +79,7 @@ def initial_batches(publisher, work, roots, day, reader):
             publisher.check()
             # Reusing the protocol must retain the validation done by a fresh copy.
             protocol = publisher.derived.read_entity(day, "protocol", sid, roots[day])
-            for content in refs(protocol):
-                digest, size = hashlib.sha256(), 0
-                for chunk in publisher._chunks(day, roots[day], content):
-                    digest.update(chunk)
-                    size += len(chunk)
-                if size != content["utf8_bytes"] or digest.hexdigest() != content["content_hash"]:
-                    raise AppError("integrity_failed", details={"reason": "content_hash_or_length"})
+            publisher.derived.verify_contents(day, roots[day], refs(protocol), publisher.check)
             entities.append(timeline_entity(publisher, work, roots, work.step(sid), reader))
         yield entities
 

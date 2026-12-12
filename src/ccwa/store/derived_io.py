@@ -3,9 +3,9 @@
 from collections import OrderedDict
 from contextlib import contextmanager
 
-from ccwa.core.errors import AppError
+from ccwa.core.errors import AppError, bad_parameter
 from ccwa.store.db import connect, transaction
-from ccwa.store.content import write_content
+from ccwa.store.content import write_content, publish_content_refs
 
 
 class ReadSession:
@@ -92,3 +92,21 @@ def content_batch(store, day, generation):
             yield ContentBatch(connection, generation)
     finally:
         connection.close()
+
+
+@contextmanager
+def revision_writer(connection, generation, revision, staged):
+    """Encode private batches in a connection-local temp table before taking the write lock."""
+    if staged is not None:
+        connection.execute("PRAGMA temp_store=FILE")
+        connection.execute("""CREATE TEMP TABLE initial_timeline(
+            entity_id TEXT PRIMARY KEY,payload,codec TEXT,compact TEXT)""")
+        for prepared, payloads in staged:
+            if any(kind != "timeline" for kind, *_ in prepared):
+                raise bad_parameter("entities", "expected_timeline")
+            publish_content_refs(connection, generation, revision, payloads, verify_only=True)
+            with connection:
+                connection.executemany("INSERT INTO initial_timeline VALUES(?,?,?,?)",
+                    (item[1:] for item in prepared))
+    with transaction(connection):
+        yield

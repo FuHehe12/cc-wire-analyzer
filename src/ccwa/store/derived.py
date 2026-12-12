@@ -132,6 +132,13 @@ class DerivedStore:
             payloads.append(item["data"])
         return prepared, payloads
 
+    def verify_contents(self, day, root, references, check):
+        from ccwa.store.content import verify_content
+        self.validate_ref(day, root)
+        with self._read_connection(day) as db:
+            for ref in references:
+                verify_content(db, root, ref, check)
+
     def can_extend_protocol(self, day, root):
         self.validate_ref(day, root)
         with self._read_connection(day) as db:
@@ -150,7 +157,7 @@ class DerivedStore:
             activate=False, initial_timeline=version)
 
     def publish_revision(self, day, generation_id, *, entities, raw_watermarks, expected_revision=None, activate=True):
-        return self._publish(day, generation_id, (self._encode_batch(entities),),
+        return self._publish(day, generation_id, self._encode_batch(entities),
             raw_watermarks, expected_revision, activate)
 
     def _publish(self, day, generation_id, batches, raw_watermarks, expected_revision, activate, initial_timeline=None):
@@ -159,7 +166,9 @@ class DerivedStore:
             raise bad_parameter("raw_watermarks", "own_day_required")
         with opened(self._path(day)) as connection:
             entity_codec.schema(connection, upgrade=True)
-        with opened(self._path(day)) as connection, transaction(connection):
+        from ccwa.store.derived_io import revision_writer
+        staged = batches if initial_timeline is not None else None
+        with opened(self._path(day)) as connection, revision_writer(connection, generation_id, expected_revision, staged):
             row = connection.execute("SELECT * FROM generations WHERE generation_id=?", (generation_id,)).fetchone()
             if row is None or row["state"] in ("failed", "retired"):
                 raise AppError("source_unavailable", details={"reason": "generation_unavailable"})
@@ -174,9 +183,12 @@ class DerivedStore:
             states = json.loads(row["capabilities_json"])
             if initial_timeline is not None and (states["timeline"]["enabled"] or "timeline" in json.loads(row["versions_json"])):
                 raise AppError("revision_conflict")
-            for prepared, payloads in batches:
-                if initial_timeline is not None and any(kind != "timeline" for kind, *_ in prepared):
-                    raise bad_parameter("entities", "expected_timeline")
+            if initial_timeline is not None:
+                connection.execute("""INSERT INTO entities
+                    SELECT ?, 'timeline', entity_id, ?, NULL, payload, codec, compact FROM initial_timeline""",
+                    (generation_id, revision))
+            else:
+                prepared, payloads = batches
                 publish_content_refs(connection, generation_id, revision, payloads)
                 for kind, entity_id, payload, codec, compact in prepared:
                     connection.execute("UPDATE entities SET valid_to_revision=? WHERE generation_id=? AND kind=? AND entity_id=? AND valid_to_revision IS NULL",

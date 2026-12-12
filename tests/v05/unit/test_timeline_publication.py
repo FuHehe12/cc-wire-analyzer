@@ -206,3 +206,41 @@ def test_first_publish_failure_keeps_input_reusable_without_exposing_an_unpublis
     assert "timeline" not in store.generation_info(day, root)["capabilities"]
     publisher.refresh([staged])
     assert store.get_generation(day)["generation_id"] != root["generation_id"]
+
+
+def test_initial_encoding_does_not_hold_day_write_lock(system, monkeypatch):
+    from ccwa.query import timeline_build
+    raw, _, store, _, publisher = system
+    first = record(system)
+    record(system)
+    day = DayRef(raw.source_id, first.day)
+    staged = ReplayWorkers(raw, store, lambda: None).replay_day(raw.get_watermarks([day])[0])
+    root = staged["generation_ref"]
+    versions = store.generation_info(day, root)["versions"]
+    original = timeline_build.initial_batches
+    monkeypatch.setattr(timeline_build, "BATCH_SIZE", 1)
+    writes = []
+    def competing_writer(*args):
+        batches = original(*args)
+        yield next(batches)
+        writes.append(store.create_generation(day, versions))
+        yield from batches
+    monkeypatch.setattr(timeline_build, "initial_batches", competing_writer)
+    publisher.refresh([staged])
+    assert len(writes) == 1
+    assert store.get_generation(day)["generation_id"] == root["generation_id"]
+
+
+def test_reused_content_checks_identity_even_for_empty_values(system):
+    from ccwa.query.projections import refs
+    raw, _, store, _, _ = system
+    first = record(system, request={"model": "synthetic", "max_tokens": 20, "system": "",
+                                   "messages": [{"role": "user", "content": "hello"}]})
+    day = DayRef(raw.source_id, first.day)
+    root = ReplayWorkers(raw, store, lambda: None).replay_day(raw.get_watermarks([day])[0])["generation_ref"]
+    values = list(refs(store.read_entity(day, "protocol", first.step_id, root)))
+    empty = next(value for value in values if value["utf8_bytes"] == 0)
+    store.verify_contents(day, root, values, lambda: None)
+    with pytest.raises(AppError) as error:
+        store.verify_contents(day, root, [empty | {"part_id": "wrong"}], lambda: None)
+    assert error.value.code == "integrity_failed"

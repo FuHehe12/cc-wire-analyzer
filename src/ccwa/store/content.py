@@ -44,7 +44,36 @@ def write_content(connection, generation_id, ref, chunks):
     return ref
 
 
-def publish_content_refs(connection, generation_id, revision, payloads):
+def verify_content(connection, root, ref, check):
+    """Verify a reused protocol value, including empty values and every chunk boundary."""
+    key = root["generation_id"], ref["read_ref"]
+    row = connection.execute("""SELECT metadata_json FROM contents
+        WHERE generation_id=? AND read_ref=? AND published_revision<=?""", (*key, root["cache_revision"])).fetchone()
+    if row is None or json.loads(row[0]) != ref:
+        raise AppError("integrity_failed", details={"reason": "dangling_content_reference"})
+    digest, size, chars = hashlib.sha256(), 0, 0
+    rows = connection.execute("""SELECT * FROM content_chunks
+        WHERE generation_id=? AND read_ref=? ORDER BY chunk_no""", key)
+    for number, chunk in enumerate(rows):
+        check()
+        data = chunk["data"]
+        if (chunk["chunk_no"] != number or chunk["char_offset"] != chars or chunk["byte_offset"] != size
+                or hashlib.sha256(data).hexdigest() != chunk["sha256"]):
+            raise AppError("integrity_failed", details={"reason": "content_chunk_hash"})
+        try:
+            length = len(data.decode("utf-8"))
+        except UnicodeError:
+            raise AppError("integrity_failed", details={"reason": "content_utf8"}) from None
+        if chunk["char_length"] != length:
+            raise AppError("integrity_failed", details={"reason": "content_range_missing"})
+        digest.update(data)
+        size += len(data)
+        chars += length
+    if size != ref["utf8_bytes"] or ref["unicode_chars"] not in (None, chars) or digest.hexdigest() != ref["content_hash"]:
+        raise AppError("integrity_failed", details={"reason": "content_hash_or_length"})
+
+
+def publish_content_refs(connection, generation_id, revision, payloads, *, verify_only=False):
     stack = list(payloads)
     seen = set()
     while stack:
@@ -53,10 +82,13 @@ def publish_content_refs(connection, generation_id, revision, payloads):
             if {"read_ref", "content_hash", "part_id", "field", "utf8_bytes"} <= value.keys():
                 read_ref = value["read_ref"]
                 if read_ref not in seen:
-                    row = connection.execute("SELECT metadata_json FROM contents WHERE generation_id=? AND read_ref=?", (generation_id, read_ref)).fetchone()
-                    if row is None or json.loads(row[0]) != value:
+                    row = connection.execute("SELECT metadata_json,published_revision FROM contents WHERE generation_id=? AND read_ref=?",
+                        (generation_id, read_ref)).fetchone()
+                    if (row is None or json.loads(row[0]) != value
+                            or verify_only and (row[1] is None or row[1] > revision)):
                         raise AppError("integrity_failed", details={"reason": "dangling_content_reference"})
-                    connection.execute("UPDATE contents SET published_revision=COALESCE(published_revision,?) WHERE generation_id=? AND read_ref=?",
+                    if row[1] is None:
+                        connection.execute("UPDATE contents SET published_revision=? WHERE generation_id=? AND read_ref=?",
                                        (revision, generation_id, read_ref))
                     seen.add(read_ref)
             else:
