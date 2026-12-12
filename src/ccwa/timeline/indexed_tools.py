@@ -1,6 +1,7 @@
 # feature_ids: SEQ-01, SEQ-02, TOOL-01
 """Scoped call pairing with disk indexes for calls, occurrences and ancestry."""
 from dataclasses import replace
+from functools import lru_cache
 from collections import OrderedDict
 import json
 
@@ -43,33 +44,44 @@ class PairIndex:
         return parent != child and a is not None and b is not None and a[0] <= b[0] < a[1]
 
 
-def collect(work):
-    for step in work.steps():
-        if work.get("contexts", step.step_id).reason == "content_unavailable":
-            continue
-        candidate_for = {box.container_id: candidate.index for candidate in step.parsed.response.candidates for box in candidate.containers}
-        for position, (box, part) in enumerate(parts_in(step.parsed, "response")):
-            if part.kind == "tool_call" and isinstance(part.payload.get("arguments"), ContentRef):
-                cid = identity("call", step.step_id, candidate_for[box.container_id], part.part_id, part.ordinal)
-                call = ToolCall(cid, step.step_id, part.part_id, candidate_for[box.container_id], part.ordinal,
-                    part.payload.get("call_id"), part.payload.get("name"), part.payload.get("execution", "unknown"),
-                    part.payload["arguments"], ready_at(step, part), "pending", namespace=part.payload.get("namespace"))
-                work.put("calls", cid, call)
-                work.link("calls_scope", call_scope(step, call.call_id), (step.step_id, f"{position:020d}", cid), cid, work.get("order", step.step_id))
-                work.link("step_calls", step.step_id, cid, cid, position)
-        position = 0
-        for direction in ("request", "response"):
-            for _, part in parts_in(step.parsed, direction):
-                position += 1
-                if part.kind == "tool_call" and direction == "request":
-                    work.link("history", step.step_id, part.part_id, part)
-                if part.kind != "tool_result" or not isinstance(part.payload.get("content"), ContentRef):
-                    continue
-                content = part.payload["content"]
-                occurrence = ResultOccurrence(identity("result", step.step_id, part.part_id), step.step_id, part.part_id,
-                    part.payload.get("call_id"), content, content.content_hash, part.payload.get("error_marker", "unknown"),
-                    step.started, (), "unmatched")
-                work.link("step_results", step.step_id, occurrence.occurrence_id, (occurrence, direction), position)
+def collect_calls(work, step, response):
+    candidate_for = {box.container_id: candidate.index for candidate in step.parsed.response.candidates for box in candidate.containers}
+    for position, (box, part) in enumerate(response):
+        if part.kind == "tool_call" and isinstance(part.payload.get("arguments"), ContentRef):
+            cid = identity("call", step.step_id, candidate_for[box.container_id], part.part_id, part.ordinal)
+            call = ToolCall(cid, step.step_id, part.part_id, candidate_for[box.container_id], part.ordinal,
+                part.payload.get("call_id"), part.payload.get("name"), part.payload.get("execution", "unknown"),
+                part.payload["arguments"], ready_at(step, part), "pending", namespace=part.payload.get("namespace"))
+            work.put("calls", cid, call)
+            work.link("calls_scope", call_scope(step, call.call_id), (step.step_id, f"{position:020d}", cid), cid, work.get("order", step.step_id))
+            work.link("step_calls", step.step_id, cid, cid, position)
+
+
+def results(step, request, response):
+    for direction, parts in (("request", request), ("response", response)):
+        for _, part in parts:
+            if part.kind != "tool_result" or not isinstance(part.payload.get("content"), ContentRef):
+                continue
+            content = part.payload["content"]
+            yield ResultOccurrence(identity("result", step.step_id, part.part_id), step.step_id, part.part_id,
+                part.payload.get("call_id"), content, content.content_hash, part.payload.get("error_marker", "unknown"),
+                step.started, (), "unmatched"), direction
+
+
+def duplicate_of(work, cid, result, reader, small_read, order, position):
+    # Hash and length only select candidates. Retain the first exact match
+    # even when several different byte sequences have the same digest.
+    group = (cid, result.content_hash, result.content_ref.utf8_bytes)
+    current = None
+    for oid, ref in work.linked("result_samples", group):
+        if current is None:
+            current = reader(result.content_ref)
+        prior = small_read(ref) if ref.utf8_bytes <= 4096 else reader(ref)
+        if prior == current:
+            return oid
+    work.link("result_samples", group, (f"{position:020d}", result.occurrence_id),
+        (result.occurrence_id, result.content_ref), order)
+    return None
 
 
 def eligible(index, step, member, call, direction):
@@ -87,11 +99,21 @@ def eligible(index, step, member, call, direction):
 
 
 def pair(work, reader):
-    collect(work)
     index = PairIndex(work)
+    small_read = lru_cache(maxsize=256)(reader)
     for step in work.steps():
-        sid, member = step.step_id, index.get("members", step.step_id)
-        for position, (result, direction) in enumerate(work.linked("step_results", sid)):
+        sid = step.step_id
+        if work.get("contexts", sid).reason == "content_unavailable":
+            continue
+        request, response = parts_in(step.parsed, "request"), parts_in(step.parsed, "response")
+        # Only earlier client calls and this step's server calls can pair.
+        collect_calls(work, step, response)
+        history = [part for _, part in request if part.kind == "tool_call"]
+        if not history and not any(part.kind == "tool_result" for part in step.parsed.parts):
+            continue
+        member, order = index.get("members", sid), index.get("order", sid)
+        history_ids = {part.payload.get("call_id") for part in history}
+        for position, (result, direction) in enumerate(results(step, request, response)):
             candidates = []
             if result.call_id:
                 for cid in work.linked("calls_scope", call_scope(step, result.call_id)):
@@ -101,7 +123,7 @@ def pair(work, reader):
             branch = [cid for cid in candidates if index.ancestor(index.get("calls", cid).step_id, sid)]
             ids = tuple(branch or candidates)
             state = "paired" if len(ids) == 1 else "ambiguous" if ids else "unmatched"
-            if not ids and result.call_id and any(p.payload.get("call_id") == result.call_id for p in work.linked("history", sid)):
+            if not ids and result.call_id and result.call_id in history_ids:
                 state = "history_only"
             if len(ids) == 1:
                 call = index.get("calls", ids[0])
@@ -115,15 +137,11 @@ def pair(work, reader):
             updated = replace(result, paired_tool_call_ids=ids if state == "paired" else (), pairing_state=state,
                 candidate_tool_call_ids=ids if state == "ambiguous" else ())
             if state == "paired":
-                duplicate = None
-                for prior in work.linked("paired_results", ids[0]):
-                    if prior.content_hash == result.content_hash and prior.content_ref.utf8_bytes == result.content_ref.utf8_bytes and reader(prior.content_ref) == reader(result.content_ref):
-                        duplicate = prior.occurrence_id
-                        break
+                duplicate = duplicate_of(work, ids[0], result, reader, small_read, order, position)
                 updated = replace(updated, duplicate_of=duplicate)
-                work.link("paired_results", ids[0], (sid, f"{position:020d}", result.occurrence_id), updated, work.get("order", sid))
+                work.link("paired_results", ids[0], (sid, f"{position:020d}", result.occurrence_id), updated, order)
             work.link("results", sid, result.occurrence_id, updated, position)
-        for part in work.linked("history", sid):
+        for part in history:
             possible = False
             if part.payload.get("call_id"):
                 for cid in work.linked("calls_scope", call_scope(step, part.payload["call_id"])):

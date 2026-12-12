@@ -186,3 +186,40 @@ def test_large_history_has_bounded_python_working_set(tmp_path):
     print({"steps": [100, 600], "python_peak_bytes": [small, large]})
     assert large < small*2.5, (small, large)
     assert large < 24*1024*1024, large
+
+
+def test_pair_uses_one_ordered_pass_and_no_per_step_history_spill(tmp_path, monkeypatch):
+    from ccwa.timeline import indexed_tools
+    options = {"client": "claude", "version": "2.1.280", "headers": cc_headers("s", "actor")}
+    steps = [make_step(1, response=tool_response(), **options)]
+    for i, value in enumerate(["one", "two", "one", "two", "three", "one"], 2):
+        steps.append(make_step(i, messages=tool_history(value), **options))
+    original = indexed_tools.pair
+    def measured(work, reader):
+        scans = []
+        full_scan = work.steps
+        def scan():
+            scans.append(True)
+            yield from full_scan()
+        with monkeypatch.context() as patch:
+            patch.setattr(work, "steps", scan)
+            original(work, reader)
+        assert len(scans) == 1
+        for step in steps:
+            assert not work.count("history", step.step_id)
+            assert not work.count("step_results", step.step_id)
+    monkeypatch.setattr(indexed_tools, "pair", measured)
+    compare(tmp_path, steps)
+
+
+def test_duplicate_result_requires_identical_bytes_even_on_digest_collision(tmp_path):
+    from ccwa.protocol.types import ContentRef
+    from ccwa.timeline.indexed_tools import duplicate_of
+    from types import SimpleNamespace
+    values = {"a": b"ab", "b": b"ba", "c": b"ba", "d": b"ab"}
+    reader = lambda ref: values[ref.read_ref]
+    with TimelineSpool(tmp_path, encode, decode) as work:
+        for i, (oid, expected) in enumerate(zip(values, [None, None, "b", "a"])):
+            ref = ContentRef("part", "content", 2, 2, "collision", oid)
+            result = SimpleNamespace(content_hash="collision", content_ref=ref, occurrence_id=oid)
+            assert duplicate_of(work, "cid", result, reader, reader, i, 0) == expected
