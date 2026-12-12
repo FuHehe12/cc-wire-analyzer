@@ -163,8 +163,9 @@ def _comparison(service, job, run, context, writer):
     if not state.get('aligned_done'):
         with writer.batch() as batch:
             batch.clear('items')
+            limits = set()
             if not state['raw_equal']:
-                for number, change in enumerate(section_changes(service, run, check)):
+                for number, change in enumerate(section_changes(service, run, check, limits)):
                     batch.put('items', f'change/{number:020}', {'kind':'change', **change})
             for side in ('a','b'):
                 for offset in range(0,state['inputs'][side]['length'],65536):
@@ -172,6 +173,7 @@ def _comparison(service, job, run, context, writer):
                     for item in special_characters(service.cache.texts(run['id'],side,offset=offset,length=min(65536,state['inputs'][side]['length']-offset)),side):
                         item['offset_chars'] += offset
                         batch.put('items',f"special/{side}/{item['offset_chars']:020}",{'kind':'special_character',**item})
+            state['alignment_limits'] = sorted(limits)
             state['aligned_done'] = True
             batch.save(state)
     same_shape, normalized = normalized_equal(service, run, state, check, options["normalize"])
@@ -182,12 +184,13 @@ def _comparison(service, job, run, context, writer):
             "raw_equal": state["raw_equal"] and same_shape,
             "normalized_equal": normalized,
             "normalization_version": NORMALIZATION_VERSION, "algorithm": ALGORITHM,
+            "alignment_limits": state["alignment_limits"],
             "offset_basis": "concatenated_selected_sections", "sections": {side: state["inputs"][side]["section_count"] for side in ("a", "b")}}
         batch.save(state, done=True)
     job.checkpoint("compare", state["coverage"]["scanned"], unit="steps")
 
 
-def section_changes(service, run, check):
+def section_changes(service, run, check, limits):
     selected = {side:list(sections(service,run['id'],side)) for side in ('a','b')}
     keys = {side:[(row['kind'],row['field'],row['role'],row['digest']) for row in selected[side]] for side in ('a','b')}
     for op,i,j,k,l in SequenceMatcher(None,keys['a'],keys['b'],autojunk=False).get_opcodes():
@@ -203,7 +206,7 @@ def section_changes(service, run, check):
                 length = section['end_char']-start if section else 0
                 starts[side] = start
                 readers[side] = Reader(lambda offset,n,side=side,start=start: service.cache.texts(run['id'],side,offset=start+offset,length=n),length,check,block_size=65536)
-            for change in aligned(readers['a'],readers['b']):
+            for change in aligned(readers['a'], readers['b'], limits=limits):
                 for side in ('a','b'):
                     change[side+'_start'] += starts[side]
                     change[side+'_end'] += starts[side]

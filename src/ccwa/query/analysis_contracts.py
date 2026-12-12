@@ -48,6 +48,7 @@ def compare_result():
         "offset_chars": COUNT, "character": TEXT, "code_point": TEXT, "name": TEXT, "looks_like": NULLTEXT})
     return object_schema({**{key: TEXT for key in ("a_ref", "b_ref", "part", "normalization_version", "algorithm", "offset_basis")},
         "raw_equal": BOOL, "normalized_equal": BOOL, "sections": object_schema({"a": COUNT, "b": COUNT}),
+        "alignment_limits": TEXTS,
         "section_links": object_schema({"a": NULLTEXT, "b": NULLTEXT}),
         "changes": {"type": "array", "items": {"oneOf": [change, structure]}},
         "special_characters": {"type": "array", "items": special}})

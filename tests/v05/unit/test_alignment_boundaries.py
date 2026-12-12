@@ -46,3 +46,39 @@ def test_periodic_long_lines_preserve_both_original_coordinate_spaces():
             b = b[:start] + rng.choice(['Q', token * rng.randrange(700), '']) + b[end:]
         assert_exact(a, b)
         assert_exact(b, a)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_sparse_matching_lines_do_not_hide_a_longer_contiguous_run(reverse):
+    kept = "".join(f"shared-{i:06d} " + "x"*35 + "\n" for i in range(2300))
+    removed = "".join((f"shared-{i:06d} " + "x"*35 if i % 62 == 0 and i < 16*62
+                       else f"delete-{i:06d} " + "y"*35) + "\n" for i in range(2120))
+    pair = removed + kept + "old!", kept + "new!"
+    result = assert_exact(*(pair[::-1] if reverse else pair))
+    assert result["alignment_limits"] == []
+    assert sum(len(c["a_text"])+len(c["b_text"]) for c in result["changes"]) == len(removed)+6
+
+
+def test_random_multiline_and_long_json_reconstruction():
+    import json
+    rng = random.Random(261212)
+    for i in range(160):
+        if i % 8:
+            body = "".join(rng.choices(["a\n", "x\r\n", "中文", "😀\n", "\n", "bar"]*2, k=rng.randrange(1, 400)))
+        else:
+            body = json.dumps([{"id": j, "description": "test"*9} for j in range(3000)])
+        other = body
+        for _ in range(6):
+            cut = rng.randrange(len(other)+1)
+            other = other[:cut]+rng.choice(["", "a\n"*40, "B", "🙂"])+other[cut+rng.randrange(500):]
+        assert_exact(body, other)
+        assert_exact(other, body)
+
+
+@pytest.mark.parametrize("left,expected", [
+    ("x\n"*33000, {"line_count"}),
+    ("中"*710000, {"line_bytes"}),
+    ("文"*1400000, {"line_bytes", "inline_bytes"}),
+], ids=["count", "utf8", "inline"])
+def test_limits_are_visible_without_losing_any_text(left, expected):
+    assert set(assert_exact(left, "other")["alignment_limits"]) == expected

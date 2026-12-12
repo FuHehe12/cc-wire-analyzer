@@ -32,7 +32,8 @@ def special_characters(text, side):
 
 def compare(a, b, *, normalize_variables=True):
     equal = a == b
-    changes = list(aligned(Reader(lambda start, n: a[start:start+n], len(a)), Reader(lambda start, n: b[start:start+n], len(b))))
+    limits = set()
+    changes = list(aligned(Reader(lambda start, n: a[start:start+n], len(a)), Reader(lambda start, n: b[start:start+n], len(b)), limits=limits))
     return {"raw_equal": equal, "normalized_equal": normalize(a) == normalize(b) if normalize_variables else equal,
-            "normalization_version": NORMALIZATION_VERSION, "algorithm": ALGORITHM, "changes": changes,
+            "normalization_version": NORMALIZATION_VERSION, "algorithm": ALGORITHM, "changes": changes, "alignment_limits": sorted(limits),
             "special_characters": [*special_characters(a, "a"), *special_characters(b, "b")]}

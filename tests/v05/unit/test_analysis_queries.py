@@ -264,3 +264,14 @@ def test_search_uses_recorded_part_order_not_opaque_identifier_order(system, ana
     result = completed(analysis, "search.list", {"q": "needle", "zone": ["request.text"], "limit": 1})
     hits = [hit for page in pages(analysis, "search.list", result) for hit in page["data"]["items"]]
     assert [hit["snippet"] for hit in hits] == ["needle first", "needle second", "needle third"]
+
+
+def test_alignment_limit_is_visible_on_each_frozen_page(system, analysis):
+    a = record(system, request=request(system="a\n"*33000+"x"))
+    b = record(system, request=request(system="different"))
+    publish(system)
+    first = completed(analysis, "compare.get", {"a": a.step_id, "b": b.step_id, "part": "system", "max_bytes": 6000})
+    results = list(pages(analysis, "compare.get", first))
+    assert len(results) > 1
+    assert all(p["data"]["alignment_limits"] == ["line_count"] for p in results)
+    assert all(len(canonical(p)) <= 6000 for p in results)

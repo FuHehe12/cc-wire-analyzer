@@ -1,10 +1,9 @@
 # feature_ids: TOOL-03
 """Align line boundaries with bounded text windows; emit exact original ranges."""
-from difflib import SequenceMatcher
-from itertools import accumulate
+from bisect import bisect_left
 
-ALGORITHM = "section_line_aligned_v4"
-WINDOW = 65536
+ALGORITHM = "section_line_aligned_v5"
+MAX_MATCHES_PER_LINE = 8
 RESYNC_BYTES = 2097152
 RESYNC_LINES = 32768
 LONG_LINE = 8192
@@ -53,50 +52,85 @@ def slices(a, b, a0, a1, b0, b1):
         a0, b0 = ae, be
 
 
-def line_fingerprints(reader, start, end):
-    """Fingerprint short lines (with their offsets) for resynchronization.
-
-    Lines longer than LONG_LINE are skipped: they hold no stable boundary for
-    realignment and inline alignment handles them instead. Collection stays
-    bounded by RESYNC_BYTES and RESYNC_LINES.
-    """
-    offsets, prints, position = [], [], start
-    limit = min(end, start+RESYNC_BYTES)
-    while position < limit and len(prints) < RESYNC_LINES:
-        block = reader.peek(position, LONG_LINE)
-        if not block:
-            break
-        cut = block.find("\n")
-        if cut < 0:
-            if position+len(block) >= limit:
+def lines(reader, start, end, limits):
+    """Bound both encoded size and line count, never anchor a partial line."""
+    used = count = 0
+    offset = start
+    partial = ""
+    skipping = False
+    for chunk in reader.span(start, end):
+        cut = 0
+        while cut < len(chunk):
+            if count == RESYNC_LINES:
+                limits.add("line_count")
+                return
+            stop = chunk.find("\n", cut)+1
+            piece = chunk[cut:stop or len(chunk)]
+            offset += len(piece)
+            used += len(piece.encode("utf-8"))
+            if used > RESYNC_BYTES:
+                limits.add("line_bytes")
+                return
+            if not skipping:
+                partial += piece
+                skipping = len(partial) > LONG_LINE
+            if not stop:
                 break
-            position += len(block)  # inside a huge line; resume after this chunk
+            if not skipping:
+                yield offset-len(partial), partial
+            count += 1
+            partial, skipping = "", False
+            cut = stop
+
+
+def anchors(a, b, a0, a1, b0, b1, limits):
+    """Increasing subsequence of exact line matches with bounded fan-out."""
+    positions = {}
+    for offset, line in lines(b, b0, b1, limits):
+        hits = positions.setdefault(line, [])
+        if len(hits) <= MAX_MATCHES_PER_LINE:
+            hits.append(offset)
+    ends, tails = [], []
+    for offset, line in lines(a, a0, a1, limits):
+        hits = positions.get(line, ())
+        if len(hits) > MAX_MATCHES_PER_LINE:
             continue
-        offsets.append(position)
-        prints.append(hash(block[:cut+1]))
-        position += cut+1
-    return offsets, prints
+        # Descending matches prevent reusing one source line twice.
+        for target in reversed(hits):
+            index = bisect_left(ends, target)
+            node = (offset, target, len(line), tails[index-1] if index else None)
+            if index == len(ends):
+                ends.append(target)
+                tails.append(node)
+            else:
+                ends[index], tails[index] = target, node
+    matches = []
+    node = tails[-1] if tails else None
+    while node:
+        offset, target, size, node = node
+        matches.append((offset, target, size))
+    return reversed(matches)
 
 
-def resync(a, b, a0, a1, b0, b1):
-    """Locate the next shared line after a gap too large for one window."""
-    offsets_a, prints_a = line_fingerprints(a, a0, a1)
-    offsets_b, prints_b = line_fingerprints(b, b0, b1)
-    if not prints_a or not prints_b:
-        return None
-    for op, i, j, k, l in SequenceMatcher(None, prints_a, prints_b, autojunk=True).get_opcodes():
-        if op == "equal":
-            return offsets_a[i], offsets_b[k]
-    return None
-
-
-def inline_aligned(a, b, a0, a1, b0, b1, depth=0):
+def inline_aligned(a, b, a0, a1, b0, b1, limits, depth=0):
     """Divide a huge-line region by relocating a midpoint anchor substring.
 
     Windows share no line here, so positional comparison would call the whole
     region replaced. Relocating one anchor at a time keeps local edits local.
     """
-    if depth >= DEPTH or max(a1-a0, b1-b0) <= LONG_LINE or max(a1-a0, b1-b0) > INLINE_LIMIT:
+    if a0 == a1 or b0 == b1:
+        yield from slices(a, b, a0, a1, b0, b1)
+        return
+    if max(a1-a0, b1-b0) > INLINE_LIMIT or any(
+            sum(len(chunk.encode("utf-8")) for chunk in reader.span(start, stop)) > INLINE_LIMIT
+            for reader, start, stop in ((a, a0, a1), (b, b0, b1))
+            if stop-start > INLINE_LIMIT//4):
+        limits.add("inline_bytes")
+        yield from fragments(a, b, a0, a1, b0, b1)
+        return
+    if depth >= DEPTH or max(a1-a0, b1-b0) <= LONG_LINE:
+        if depth >= DEPTH and max(a1-a0, b1-b0) > LONG_LINE:
+            limits.add("depth")
         yield from fragments(a, b, a0, a1, b0, b1)
         return
     anchor = a0 + (a1-a0)//2
@@ -116,40 +150,20 @@ def inline_aligned(a, b, a0, a1, b0, b1, depth=0):
     if found is None:
         yield from fragments(a, b, a0, a1, b0, b1)
         return
-    yield from inline_aligned(a, b, a0, anchor, b0, found, depth+1)
-    yield from inline_aligned(a, b, anchor+ANCHOR, a1, found+ANCHOR, b1, depth+1)
+    yield from inline_aligned(a, b, a0, anchor, b0, found, limits, depth+1)
+    yield from inline_aligned(a, b, anchor+ANCHOR, a1, found+ANCHOR, b1, limits, depth+1)
 
 
-def aligned(a, b):
+def aligned(a, b, *, limits=None):
+    limits = set() if limits is None else limits
     a0, a1, b0, b1 = trimmed(a, b, 0, a.length, 0, b.length)
-    while a0 < a1 or b0 < b1:
-        if a0 == a1 or b0 == b1:
-            yield from fragments(a, b, a0, a1, b0, b1)
-            return
-        first, second = a.peek(a0, min(WINDOW, a1-a0)), b.peek(b0, min(WINDOW, b1-b0))
-        lines_a, lines_b = first.splitlines(keepends=True), second.splitlines(keepends=True)
-        offsets_a, offsets_b = list(accumulate(map(len, lines_a), initial=0)), list(accumulate(map(len, lines_b), initial=0))
-        # Preserve shifted matching lines; never compare windows solely by position.
-        operations = SequenceMatcher(None, lines_a, lines_b, autojunk=True).get_opcodes()
-        if not any(op == "equal" for op, *_ in operations):
-            # No shared line in this window: an insert/delete larger than one
-            # window (or a huge single line) has desynchronized the sides. Fall
-            # back to positional fragments only when nothing realigns them.
-            sync = resync(a, b, a0, a1, b0, b1)
-            if sync and (sync[0] > a0 or sync[1] > b0):
-                yield from slices(a, b, a0, sync[0], b0, sync[1])
-                a0, b0 = sync
-                continue
-            yield from inline_aligned(a, b, a0, a1, b0, b1)
-            return
-        stop_a, stop_b = len(lines_a), len(lines_b)
-        if a0+len(first) < a1 or b0+len(second) < b1:
-            anchors = [(j,l) for op,i,j,k,l in operations if op == "equal" and j and l]
-            if anchors:
-                stop_a, stop_b = anchors[-1]
-        for op, i, j, k, l in operations:
-            if i >= stop_a and k >= stop_b:
-                break
-            if op != "equal":
-                yield from fragments(a, b, a0+offsets_a[i], a0+offsets_a[j], b0+offsets_b[k], b0+offsets_b[l])
-        a0 += offsets_a[stop_a]; b0 += offsets_b[stop_b]
+    if a0 == a1 or b0 == b1:
+        yield from fragments(a, b, a0, a1, b0, b1)
+        return
+    for left, right, size in anchors(a, b, a0, a1, b0, b1, limits):
+        if left != a0 or right != b0:
+            gap = trimmed(a, b, a0, left, b0, right)
+            yield from inline_aligned(a, b, *gap, limits)
+        a0, b0 = left+size, right+size
+    gap = trimmed(a, b, a0, a1, b0, b1)
+    yield from inline_aligned(a, b, *gap, limits)
