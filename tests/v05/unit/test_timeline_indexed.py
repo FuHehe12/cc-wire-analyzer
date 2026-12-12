@@ -239,3 +239,16 @@ def test_metadata_phases_do_not_unpack_protocol_histories(tmp_path, monkeypatch)
     monkeypatch.setattr(TimelineSpool, "phase", checked)
     compare(tmp_path, cumulative_steps(8))
     assert seen == ["triggers", "threads", "chronological"]
+
+
+@pytest.mark.parametrize("bad_id", [{"id": "x"}, ["x"], True, 1, ""])
+def test_invalid_tool_ids_never_form_a_pair_or_break_history_index(tmp_path, bad_id):
+    options = {"client": "claude", "version": "2.1.280", "headers": cc_headers("s", "actor")}
+    steps = [make_step(1, response=tool_response(bad_id), **options),
+             make_step(2, messages=tool_history(call_id=bad_id), **options)]
+    parsed = next(p for p in steps[0].parsed.parts if p.kind == "tool_call")
+    assert to_dict(parsed.payload["call_id"]) == bad_id
+    pairing = reference(steps).pairing
+    assert pairing.calls[0].call_id is None and pairing.results[0].call_id is None
+    assert pairing.results[0].pairing_state == "unmatched"
+    compare(tmp_path, steps)

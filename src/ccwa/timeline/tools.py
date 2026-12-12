@@ -4,7 +4,7 @@ from dataclasses import replace
 from collections import defaultdict
 
 from ccwa.protocol.types import freeze, ContentRef
-from ccwa.timeline.content import parts_in
+from ccwa.timeline.content import call_identifier, parts_in
 from ccwa.timeline.timing import ready_at
 from ccwa.timeline.types import ToolCall, ResultOccurrence, PairingResult, Evidence, ObjectRef, identity
 
@@ -57,7 +57,7 @@ def pair(steps, memberships, contexts, reader):
             if part.kind == "tool_call" and isinstance(part.payload.get("arguments"), ContentRef):
                 cid = identity("call", step.step_id, candidate_for[box.container_id], part.part_id, part.ordinal)
                 calls.append(ToolCall(cid, step.step_id, part.part_id, candidate_for[box.container_id], part.ordinal,
-                                      part.payload.get("call_id"), part.payload.get("name"), part.payload.get("execution", "unknown"),
+                                      call_identifier(part), part.payload.get("name"), part.payload.get("execution", "unknown"),
                                       part.payload["arguments"], ready_at(step, part), "pending", namespace=part.payload.get("namespace")))
         for direction in ("request", "response"):
             for _, part in parts_in(step.parsed, direction):
@@ -67,7 +67,7 @@ def pair(steps, memberships, contexts, reader):
                     continue
                 content = part.payload["content"]
                 results.append((ResultOccurrence(identity("result", step.step_id, part.part_id), step.step_id, part.part_id,
-                                                 part.payload.get("call_id"), content, content.content_hash,
+                                                 call_identifier(part), content, content.content_hash,
                                                  part.payload.get("error_marker", "unknown"), step.started, (), "unmatched"), direction))
     paired_results, occurrences = [], {call.tool_call_id: [] for call in calls}
     calls_by_id, actors = defaultdict(list), defaultdict(set)
@@ -109,7 +109,7 @@ def pair(steps, memberships, contexts, reader):
         ids = tuple(call.tool_call_id for call in candidates)
         state = "paired" if len(ids) == 1 else "ambiguous" if ids else "unmatched"
         if not ids:
-            hist = [p for s, p in history if s.step_id == step.step_id and p.payload.get("call_id") == result.call_id and result.call_id]
+            hist = [p for s, p in history if s.step_id == step.step_id and call_identifier(p) == result.call_id and result.call_id]
             if hist:
                 state = "history_only"
         # A unique session alone is insufficient if multiple explicit executors
@@ -141,7 +141,7 @@ def pair(steps, memberships, contexts, reader):
                                      result_occurrences=tuple(r.occurrence_id for r in matches), pairing_evidence=evidence, reasons=reasons))
     for step, part in history:
         owner = memberships[step.step_id]
-        possible = [call for call in calls_by_id[step.source_id, step.identity_scope, part.payload.get("call_id")]
+        possible = [call for call in calls_by_id[step.source_id, step.identity_scope, call_identifier(part)]
                     if call.call_id and by_id[call.step_id].order() < step.order()
                     and (owner.actor_id and memberships[call.step_id].actor_id == owner.actor_id
                          or is_ancestor(call.step_id, step.step_id)
@@ -149,6 +149,6 @@ def pair(steps, memberships, contexts, reader):
                          and not (owner.actor_id and memberships[call.step_id].actor_id and owner.actor_id != memberships[call.step_id].actor_id))]
         if not possible:
             history_only.append(freeze({"step_id": step.step_id, "part_id": part.part_id,
-                                        "call_id": part.payload.get("call_id"), "name": part.payload.get("name"),
+                                        "call_id": call_identifier(part), "name": part.payload.get("name"),
                                         "namespace": part.payload.get("namespace"), "state": "history_only"}))
     return PairingResult(tuple(updated_calls), tuple(paired_results), tuple(history_only))

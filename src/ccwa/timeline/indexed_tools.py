@@ -7,7 +7,7 @@ import json
 
 from ccwa.protocol.types import ContentRef
 from ccwa.protocol.types import to_dict
-from ccwa.timeline.content import parts_in
+from ccwa.timeline.content import call_identifier, parts_in
 from ccwa.timeline.timing import ready_at
 from ccwa.timeline.types import ToolCall, ResultOccurrence, Evidence, ObjectRef, Relation, identity
 from ccwa.timeline.signals.opencode import VERIFIED
@@ -50,7 +50,7 @@ def collect_calls(work, step, response):
         if part.kind == "tool_call" and isinstance(part.payload.get("arguments"), ContentRef):
             cid = identity("call", step.step_id, candidate_for[box.container_id], part.part_id, part.ordinal)
             call = ToolCall(cid, step.step_id, part.part_id, candidate_for[box.container_id], part.ordinal,
-                part.payload.get("call_id"), part.payload.get("name"), part.payload.get("execution", "unknown"),
+                call_identifier(part), part.payload.get("name"), part.payload.get("execution", "unknown"),
                 part.payload["arguments"], ready_at(step, part), "pending", namespace=part.payload.get("namespace"))
             work.put("calls", cid, call)
             work.link("calls_scope", call_scope(step, call.call_id), (step.step_id, f"{position:020d}", cid), cid, work.get("order", step.step_id))
@@ -64,7 +64,7 @@ def results(step, request, response):
                 continue
             content = part.payload["content"]
             yield ResultOccurrence(identity("result", step.step_id, part.part_id), step.step_id, part.part_id,
-                part.payload.get("call_id"), content, content.content_hash, part.payload.get("error_marker", "unknown"),
+                call_identifier(part), content, content.content_hash, part.payload.get("error_marker", "unknown"),
                 step.started, (), "unmatched"), direction
 
 
@@ -112,7 +112,7 @@ def pair(work, reader):
         if not history and not any(part.kind == "tool_result" for part in step.parsed.parts):
             continue
         member, order = index.get("members", sid), index.get("order", sid)
-        history_ids = {part.payload.get("call_id") for part in history}
+        history_ids = {call_identifier(part) for part in history}
         for position, (result, direction) in enumerate(results(step, request, response)):
             candidates = []
             if result.call_id:
@@ -143,8 +143,8 @@ def pair(work, reader):
             work.link("results", sid, result.occurrence_id, updated, position)
         for part in history:
             possible = False
-            if part.payload.get("call_id"):
-                for cid in work.linked("calls_scope", call_scope(step, part.payload["call_id"])):
+            if call_identifier(part):
+                for cid in work.linked("calls_scope", call_scope(step, call_identifier(part))):
                     call = index.get("calls", cid)
                     owner = index.get("members", call.step_id)
                     if index.get("order", call.step_id) < index.get("order", sid) and (member.actor_id and owner.actor_id == member.actor_id or index.ancestor(call.step_id, sid)
@@ -153,7 +153,7 @@ def pair(work, reader):
                         break
             if not possible:
                 work.link("history_only", sid, part.part_id, {"step_id": sid, "part_id": part.part_id,
-                    "call_id": part.payload.get("call_id"), "name": part.payload.get("name"), "namespace": part.payload.get("namespace"), "state": "history_only"})
+                    "call_id": call_identifier(part), "name": part.payload.get("name"), "namespace": part.payload.get("namespace"), "state": "history_only"})
 
 
 def completed_call(work, cid):

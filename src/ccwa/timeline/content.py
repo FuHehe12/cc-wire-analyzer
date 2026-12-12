@@ -1,5 +1,6 @@
 # feature_ids: SEQ-01, SEQ-02
 """Read normalized content through an injected reader, never from raw files."""
+from collections.abc import Mapping
 from decimal import Decimal
 import hashlib
 import json
@@ -60,11 +61,16 @@ def user_parts(parsed, part_ids=None):
             and (part_ids is None or part.part_id in part_ids)]
 
 
+def call_identifier(part):
+    value = part.payload.get("call_id")
+    return value if isinstance(value, str) and value else None
+
+
 def normalized_part(part, reader, *, content=True):
     result = {"kind": part.kind}
     for key in ("call_id", "name", "namespace", "execution", "visibility", "error_marker", "media_type"):
         if key in part.payload:
-            result[key] = part.payload[key]
+            result[key] = to_dict(part.payload[key]) if key == "call_id" and isinstance(part.payload[key], (tuple, Mapping)) else part.payload[key]
     for key in ("content", "arguments", "signature_ref", "location"):
         ref = part.payload.get(key)
         if isinstance(ref, ContentRef):
