@@ -252,3 +252,51 @@ def test_launch_and_line_scope_apply_to_all_analysis_operations(system, analysis
     groups = [item for page in all_pages(analysis, "errors.list", selected) for item in page["data"]["items"]]
     assert sum(item["count"] for item in groups) == 3
     assert all(page["data"]["totals"]["step_count"] == 9 for page in all_pages(analysis, "stats.get", selected))
+
+
+def test_slow_summary_fetch_finishes_bounded_tail_and_yields_on_large_scans(system, population, monkeypatch):
+    from types import SimpleNamespace
+    from ccwa.query import reads as module
+
+    reads = system[3].reads
+    thread, child = population["threads"]["worker"], population["threads"]["grandchild"]
+    subtree = checked(reads, "steps.list", {"thread_id": thread, "include_descendants": True})
+    original = module.read_records
+    clock = [0.0]
+    def slow_read(*args, **kwargs):
+        records = original(*args, **kwargs)
+        clock[0] += 0.2
+        return records
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(module, "read_records", slow_read)
+    page = checked(reads, "steps.list", {"snapshot_id": subtree["snapshot_id"],
+        "thread_id": child, "include_descendants": False})
+    assert {item["step_id"] for item in page["data"]["items"]} == ids(population, ("grandchild",))
+    assert page["next"]["page"] is None
+    pages = list(all_pages(reads, "steps.list", {"since": "2026-01-01T00:00:00Z", "until": "2027-01-01T00:00:00Z"}))
+    assert len(pages) > 1
+    returned = [item["step_id"] for page in pages for item in page["data"]["items"]]
+    assert len(returned) == len(set(returned)) == 12
+    assert set(returned) == ids(population, population["records"])
+    assert pages[-1]["coverage"]["selected"] == 12
+
+
+def test_steps_list_uses_frozen_summaries_and_one_annotation_batch(system, population, monkeypatch):
+    reads = system[3].reads
+    thread = population["threads"]["grandchild"]
+    scope = {"thread_id": thread}
+    old = checked(reads, "steps.list", scope)
+    context = system[2].get_snapshot(old["snapshot_id"])
+    from ccwa.store.read_session import read_records
+    expected = [reads.project(record, context)[0] for record in
+        read_records(system[0], context, limit=32) if record["step_id"] in ids(population, ("grandchild",))]
+    batches = []
+    original = system[1].annotations_at
+    def annotations(step_ids, revision):
+        batches.append((len(step_ids), revision))
+        return original(step_ids, revision)
+    monkeypatch.setattr(system[1], "annotations_at", annotations)
+    monkeypatch.setattr(system[2], "read_entity", lambda *a, **k: pytest.fail("Full entity loaded for summary"))
+    result = checked(reads, "steps.list", {"snapshot_id": old["snapshot_id"]})
+    assert result["data"]["items"] == expected
+    assert batches == [(3, context["annotation_revision"])]

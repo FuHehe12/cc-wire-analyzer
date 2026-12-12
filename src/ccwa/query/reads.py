@@ -242,13 +242,19 @@ class ReadService:
         stats["reasons"] = list(stats["reasons"])
         deadline = time.monotonic()+.1
         finished = False
-        while len(items) < page.limit and time.monotonic() < deadline:
-            records = read_records(self.raw, context, limit=min(32, page.limit-len(items)+1), before_ingest_seq=before)
+        while len(items) < page.limit:
+            batch_size = min(32, page.limit-len(items)+1)
+            records = read_records(self.raw, context, limit=batch_size, before_ingest_seq=before)
             if not records:
                 finished = True
                 break
+            # A slow fetch can exhaust the time slice before the first row.
+            # Finish a known small tail, but never start another batch after the deadline.
+            small_tail = len(records) < batch_size and len(records) <= 8
+            annotations = self.artifacts.annotations_at([r["step_id"] for r in records], context["annotation_revision"])
             for record in records:
-                row, predicate, normalized, _ = self.project(record, context)
+                row, predicate, normalized, _ = self.project(record, context, compact=True,
+                    annotation=annotations[record["step_id"]])
                 needs_parse = any(getattr(scope, field) for field in ("protocol", "provider", "model", "kind", "tool"))
                 from ccwa.query.discovery_facets import match_state
                 unknown = (needs_parse and normalized is None) or (
@@ -273,8 +279,13 @@ class ReadService:
                         stats["reasons"].append("filter_unknown")
                 stats["scanned"] += 1
                 before = record["ingest_seq"]
-                if len(items) >= page.limit or time.monotonic() >= deadline:
+                if len(items) >= page.limit or (not small_tail and time.monotonic() >= deadline):
                     break
+            if len(records) < batch_size and before == records[-1]["ingest_seq"]:
+                finished = True
+                break
+            if time.monotonic() >= deadline:
+                break
         if not finished:
             finished = not read_records(self.raw, context, limit=1, before_ingest_seq=before)
         stats["selected"] = sum(stats[field] for field in ("parsed", "partial", "pending", "unavailable")) if finished and "filter_unknown" not in stats["reasons"] else None
