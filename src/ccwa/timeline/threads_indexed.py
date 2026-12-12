@@ -4,16 +4,16 @@ from ccwa.protocol.types import to_dict
 from ccwa.timeline.threads import RELATION_TYPES, identify, resolve_relation
 
 
-def rebuild(work):
-    prepare(work)
+def rebuild(work, steps=None):
+    prepare(work, work.steps() if steps is None else steps)
     relations(work)
     components(work)
     accepted_parents(work)
     ancestors(work)
 
 
-def prepare(work):
-    for step in work.steps():
+def prepare(work, steps):
+    for step in steps:
         sid = step.step_id
         member, signals = work.get("members", sid), work.get("signals", sid)
         thread = identify(step, member, signals)

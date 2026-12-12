@@ -17,7 +17,7 @@ def rebuild(work, reader):
     work.phase("pair", lambda: indexed_tools.pair(work, reader))
     work.phase("turns", lambda: indexed_turns.build(work, reader))
     work.phase("triggers", lambda: indexed_tools.triggers(work, reader))
-    work.phase("threads", lambda: threads_indexed.rebuild(work))
+    work.phase("threads", lambda: threads_indexed.rebuild(work, work.linked("headers", "")))
     work.phase("chronological", lambda: chronological(work))
     work.phase("edges", lambda: edges(work))
 
@@ -30,7 +30,7 @@ def edges(work):
 
 
 def chronological(work):
-    for step in work.steps():
+    for step in work.linked("headers", ""):
         member = work.get("members", step.step_id)
         lane = member.actor_id or member.session_id
         if not lane:

@@ -7,7 +7,7 @@ from ccwa.timeline.context import prefix_digests, _new_parts, _relation
 from ccwa.timeline.identity import assign, namespace
 from ccwa.timeline.signals import extract
 from ccwa.timeline.kinds import classify
-from ccwa.timeline.types import (ContextBudget, ContextCandidates, RequestClassification,
+from ccwa.timeline.types import (StepHeader, ContextBudget, ContextCandidates, RequestClassification,
     RULE_VERSION, Relation, ObjectRef, Evidence, identity)
 
 
@@ -18,6 +18,9 @@ def scope(step):
 def prepare(work, reader):
     for ordinal, step in enumerate(work.steps()):
         work.put("order", step.step_id, ordinal)
+        header = StepHeader(step.step_id, step.source_id, step.client, step.client_version,
+            step.identity_scope, step.started)
+        work.link("headers", "", step.step_id, header, ordinal)
         try:
             signals = extract(step, reader)
         except MissingContent:

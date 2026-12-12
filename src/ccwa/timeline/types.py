@@ -27,6 +27,16 @@ class TimePoint:
 
 
 @dataclass(frozen=True)
+class StepHeader:
+    step_id: str
+    source_id: str
+    client: str
+    client_version: str | None
+    identity_scope: str | None
+    started: TimePoint | None
+
+
+@dataclass(frozen=True)
 class Step:
     parsed: NormalizedExchange
     client: str = "unknown"

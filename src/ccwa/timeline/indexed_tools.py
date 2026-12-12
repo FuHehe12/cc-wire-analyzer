@@ -165,13 +165,14 @@ def completed_call(work, cid):
 
 
 def triggers(work, reader):
-    for step in work.steps():
+    for step in work.linked("headers", ""):
         member = work.get("members", step.step_id)
         if member.client_session_id and member.session_id:
             work.link("child_sessions", call_scope(step, member.client_session_id), member.session_id, member.session_id)
-    for step in work.steps():
+    for step in work.linked("headers", ""):
         if step.client != "opencode" or step.client_version not in VERIFIED:
             continue
+        source = None
         for result in work.linked("results", step.step_id):
             if result.pairing_state != "paired":
                 continue
@@ -194,7 +195,9 @@ def triggers(work, reader):
                         break
             if len(candidates) != 1:
                 continue
-            part = next(p for p in step.parsed.parts if p.part_id == result.part_id)
+            if source is None:
+                source = work.step(step.step_id)
+            part = next(p for p in source.parsed.parts if p.part_id == result.part_id)
             relation = Relation(identity("relation", "trigger", call.tool_call_id, candidates[0]), "trigger",
                 ObjectRef("call", call.tool_call_id), ObjectRef("session", candidates[0]), "reported",
                 (Evidence("opencode_structured_session_result", part.source_refs, (ObjectRef("call", call.tool_call_id),), "relation.tool_trigger"),))

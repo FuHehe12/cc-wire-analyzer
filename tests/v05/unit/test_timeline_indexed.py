@@ -223,3 +223,19 @@ def test_duplicate_result_requires_identical_bytes_even_on_digest_collision(tmp_
             ref = ContentRef("part", "content", 2, 2, "collision", oid)
             result = SimpleNamespace(content_hash="collision", content_ref=ref, occurrence_id=oid)
             assert duplicate_of(work, "cid", result, reader, reader, i, 0) == expected
+
+
+def test_metadata_phases_do_not_unpack_protocol_histories(tmp_path, monkeypatch):
+    original = TimelineSpool.phase
+    seen = []
+    def checked(work, name, action):
+        if name not in {"triggers", "threads", "chronological"}:
+            return original(work, name, action)
+        seen.append(name)
+        with monkeypatch.context() as patch:
+            patch.setattr(work, "steps", lambda: pytest.fail("Full step scan for metadata"))
+            patch.setattr(work, "step", lambda *_: pytest.fail("Unexpected full step lookup"))
+            return original(work, name, action)
+    monkeypatch.setattr(TimelineSpool, "phase", checked)
+    compare(tmp_path, cumulative_steps(8))
+    assert seen == ["triggers", "threads", "chronological"]

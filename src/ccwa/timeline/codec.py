@@ -15,7 +15,7 @@ TYPES = {cls.__name__: cls for cls in (
     protocol.Termination, protocol.ProtocolError, protocol.UsageSample, protocol.Usage,
     protocol.ParsedRequest, protocol.Candidate, protocol.ParsedResponse,
     protocol.ParseCoverage, protocol.ProtocolSelection, protocol.SpecialRequest, protocol.NormalizedExchange,
-    timeline.TimePoint, timeline.Step, timeline.Evidence, timeline.IdentitySignal,
+    timeline.TimePoint, timeline.StepHeader, timeline.Step, timeline.Evidence, timeline.IdentitySignal,
     timeline.Membership, timeline.ObjectRef, timeline.Relation, timeline.RequestClassification,
     timeline.ContextCandidates, timeline.Turn, timeline.RetryGroup, timeline.TimingValue,
     timeline.Timing, timeline.ToolCall, timeline.ResultOccurrence)}
