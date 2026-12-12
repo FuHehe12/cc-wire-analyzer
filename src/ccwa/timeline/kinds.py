@@ -99,6 +99,14 @@ def classify(step, signals, context, reader):
     return result("other", "unclassified", "unresolved", "insufficient_evidence")
 
 
+# A quoted token in the body is literal. Unquoted tag boundaries, including
+# any second opening tag, must never be crossed to find a later closing tag.
+_REMINDER = re.compile(
+    r"""<system-reminder>(?:(?P<quote>[\x60"'])</?system-reminder>(?P=quote)"""
+    r"|“</?system-reminder>”|「</?system-reminder>」|(?!</?system-reminder>)[\s\S])*</system-reminder>"
+)
+
+
 def input_text(step, part, reader):
     """Strip only complete non-nested reminder spans in a verified client.
 
@@ -108,7 +116,7 @@ def input_text(step, part, reader):
     """
     text = read_text(part.payload.get("content"), reader).strip()
     if step.client in {"claude", "claude_code"} and step.client_version in VERIFIED:
-        text = re.sub(r"<system-reminder>(?:(?!</?system-reminder>)[\s\S])*</system-reminder>", "", text).strip()
+        text = _REMINDER.sub("", text).strip()
         if re.fullmatch(r"<total_tokens>(?:(?!</?total_tokens>)[\s\S])*</total_tokens>", text):
             return ""
     return text

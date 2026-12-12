@@ -19,12 +19,14 @@ from ccwa.protocol.service import parse_exchange
 REMINDER = "<system-reminder>Fixture reminder.</system-reminder>"
 
 
-def changed_loop(*, compact=False, human=False, numeric=False, duplicate=False):
+def changed_loop(*, compact=False, human=False, numeric=False, duplicate=False, reminder=None):
     messages, steps = [{"role": "user", "content": "inspect fixture"}], []
     for number in range(7):
         if compact and number == 3:
             messages = [{"role": "user", "content": "Fixture summary"},
                         {"role": "assistant", "content": "Recorded history was condensed."}, *messages[-2:]]
+        if reminder and number == 3:
+            messages[-1]["content"].append({"type": "text", "text": reminder})
         if human and number == 3:
             messages[-1]["content"].append({"type": "text", "text": REMINDER + "Now inspect my other fixture." + REMINDER})
         call = {"type": "tool_use", "id": f"call-{number}", "name": "Read",
@@ -203,3 +205,18 @@ def test_json_numeric_normalization_never_conflates_bool_string_or_fraction(run,
     rows = run([first, second])
     assert rows[1]["context"]["reason"] == "context_break"
     assert rows[1]["turn"] is None
+
+
+@pytest.mark.parametrize("quoted", ['\x60<system-reminder>\x60', '"</system-reminder>"', '“<system-reminder>”', '「</system-reminder>」'])
+def test_quoted_tags_inside_reminder_do_not_restart_turn(run, quoted):
+    reminder = f"<system-reminder>\nThe literal {quoted} is part of this message.\n</system-reminder>"
+    rows = run(changed_loop(reminder=reminder))
+    assert all(row["turn"] for row in rows) and len(turn_ids(rows)) == 1
+    assert rows[0]["turn"]["origin"] == "human"
+    assert rows[3]["turn"]["input_refs"] == rows[0]["turn"]["input_refs"]
+
+
+def test_quoted_tag_in_reminder_never_absorbs_following_human_input(run):
+    reminder = '<system-reminder>Use "<system-reminder>" here.</system-reminder>'
+    rows = run(changed_loop(reminder=reminder + "new instruction" + REMINDER))
+    assert len(turn_ids(rows)) == 2 and rows[3]["turn"]["origin"] == "human"
