@@ -1,5 +1,6 @@
 """Newly added suites cannot silently disappear from the default checks."""
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -48,3 +49,37 @@ def test_nested_legacy_selftest_still_needs_explicit_registration(gate):
     target.parent.mkdir()
     target.write_text("", encoding="utf-8")
     assert gate.unregistered_selftests() == ["tests/legacy/nested_selftest.py"]
+
+
+@pytest.mark.parametrize("cases, expected, summary", [
+    ("", 1, "没有实际执行"),
+    ("<testcase><skipped/></testcase>", 1, "没有实际执行"),
+    ("<testcase/><testcase><skipped/></testcase>", 0, "部分通过"),
+    ("<testcase/>", 0, "全部 1 条通过"),
+    ("<testcase><failure/></testcase>", 1, "测试报告含失败项"),
+])
+def test_gate_checks_report_even_when_framework_exits_zero(gate, monkeypatch, capsys, cases, expected, summary):
+    command = [gate.PY, "-m", "pytest", "tests/v05/unit", "tests/v05/contract"]
+    monkeypatch.setattr(gate, "STEPS", [("pytest", command, "")])
+    monkeypatch.setattr(sys, "argv", ["verify_all"])
+
+    def run(args, **kwargs):
+        report = Path(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--junitxml=")))
+        report.write_text(f"<testsuites>{cases}</testsuites>", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(gate.subprocess, "call", run)
+    assert gate.main() == expected
+    output = capsys.readouterr().out
+    assert summary in output
+    if "全部" not in summary:
+        assert "全部 1 条通过" not in output
+
+
+def test_empty_node_file_is_not_a_real_test(gate):
+    report = gate.ROOT / "node.xml"
+    report.write_text(
+        f'<testsuites><testcase name="empty.test.mjs" classname="test" file="{gate.ROOT / "empty.test.mjs"}"/>'
+        '</testsuites>', encoding="utf-8")
+    with pytest.raises(ValueError, match="没有用例"):
+        gate.report_counts(report)

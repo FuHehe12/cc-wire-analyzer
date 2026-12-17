@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""改完代码必须跑的全部检查，一条命令按顺序跑完。
+"""阶段交付、发布和公共改动的完整检查，日常按需选单项。
 
     uv run python tools/checks/verify_all.py               # 全部跑，任何一条失败就停
     uv run python tools/checks/verify_all.py --keep-going  # 失败也继续，最后汇总
@@ -18,7 +18,9 @@ import argparse
 import os
 import subprocess
 import sys
+import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -110,12 +112,53 @@ def unregistered_v05_tests() -> list[str]:
     return errors
 
 
+def report_counts(report: Path) -> tuple[int, int]:
+    """Count real tests, excluding Node's synthetic success for an empty file."""
+    passed = skipped = 0
+    for case in ET.parse(report).iter("testcase"):
+        if case.find("failure") is not None or case.find("error") is not None:
+            raise ValueError("测试报告含失败项")
+        if case.find("skipped") is not None:
+            skipped += 1
+        elif case.get("classname") == "test" and case.get("file") and (
+            ROOT / case.get("name", "") == Path(case.get("file"))
+        ):
+            raise ValueError(f"测试文件没有用例：{case.get('name')}")
+        else:
+            passed += 1
+    return passed, skipped
+
+
+def run_step(cmd: list[str]) -> tuple[int, int]:
+    env = {**os.environ, "CCWA_TEST_PYTHON": PY}
+    is_pytest = cmd[:3] == [PY, "-m", "pytest"]
+    is_node = cmd[:2] == ["node", "--test"]
+    if not (is_pytest or is_node):
+        return subprocess.call(cmd, cwd=ROOT, env=env), 0
+    with tempfile.TemporaryDirectory(prefix="ccwa-check-") as folder:
+        report = Path(folder) / "tests.xml"
+        if is_pytest:
+            command = [*cmd, "-rs", f"--junitxml={report}"]
+        else:
+            command = [*cmd[:2], "--test-reporter=spec", "--test-reporter-destination=stdout",
+                       "--test-reporter=junit", f"--test-reporter-destination={report}", *cmd[2:]]
+        code = subprocess.call(command, cwd=ROOT, env=env)
+        if code:
+            return code, 0
+        passed, skipped = report_counts(report)
+        print(f"用例通过 {passed}，跳过或待办 {skipped}")
+        if not passed:
+            print("没有实际执行的测试用例。")
+            return 1, skipped
+        return 0, skipped
+
+
 def main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):
         pass
-    ap = argparse.ArgumentParser(description="改完代码必须跑的全部检查")
+    ap = argparse.ArgumentParser(description="按清单运行完整自动检查")
     ap.add_argument("--list", action="store_true", help="只列出会跑哪些、各查什么")
     ap.add_argument("--keep-going", action="store_true", help="失败也继续，最后汇总")
     ap.add_argument("--planning-root", type=Path, help="另核对显式指定的规划材料并构建完整阅读站")
@@ -148,31 +191,49 @@ def main() -> int:
             print(f"  - {f}")
         return 1
 
+    if not steps:
+        print("verify_all: 检查清单为空。")
+        return 1
     failed: list[str] = []
+    partial: list[str] = []
     started = time.monotonic()
     for i, (stage, cmd, _) in enumerate(steps, 1):
         label = _label(cmd)
         print(f"\n===== [{i}/{len(steps)}] {stage}：{label}", flush=True)
         t = time.monotonic()
-        code = subprocess.call(cmd, cwd=ROOT, env={**os.environ, "CCWA_TEST_PYTHON": sys.executable})
+        try:
+            code, skipped = run_step(cmd)
+        except (OSError, ValueError, ET.ParseError) as exc:
+            print(f"无法执行检查或核实结果：{exc}")
+            code, skipped = 1, 0
         took = time.monotonic() - t
         if code != 0:
             print(f"----- 失败（退出码 {code}，{took:.0f} 秒）：{label}", flush=True)
             failed.append(label)
             if not args.keep_going:
                 break
+        elif skipped:
+            partial.append(f"{label}（跳过或待办 {skipped} 项）")
+            print(f"----- 部分通过（{took:.1f} 秒）", flush=True)
         else:
-            print(f"----- 通过（{took:.0f} 秒）", flush=True)
+            print(f"----- 通过（{took:.1f} 秒）", flush=True)
 
     total = time.monotonic() - started
     print()
+    if partial:
+        print("verify_all: 以下检查有未验证项：")
+        for entry in partial:
+            print(f"  - {entry}")
     if failed:
         print(f"verify_all: {len(failed)} 条失败（共用时 {total:.0f} 秒）：")
         for f in failed:
             print(f"  - {f}")
-        if not args.keep_going:
-            print("后面的没有跑。要一次看全部结果加 --keep-going。")
+        if i < len(steps):
+            print(f"剩余 {len(steps) - i} 条未运行。要一次看全部结果加 --keep-going。")
         return 1
+    if partial:
+        print(f"verify_all: {len(steps) - len(partial)} 条通过，{len(partial)} 条部分通过（共用时 {total:.0f} 秒）")
+        return 0
     print(f"verify_all: 全部 {len(steps)} 条通过（共用时 {total:.0f} 秒）")
     return 0
 
