@@ -277,3 +277,43 @@ def test_whole_second_precedes_fraction_and_ties_use_same_step_order(system):
     assert session["preview_step_id"] == expected
     assert session["last_seen_at"] == item["last_seen_at"]
     assert later.step_id != expected
+
+
+def test_step_resolution_and_thread_pages_over_background_threshold(system):
+    from ccwa.query.cursors import canonical
+    from ccwa.query.jobs import JobManager
+    from ccwa.query.reads import ReadService
+
+    handles = [wire(system, session="s-"+str(i), text="read source "+str(i)) for i in range(33)]
+    publish(system)
+    selectors = {"step_id": handles[-1].step_id}
+    lookup = query(system, "threads.resolve", selectors)
+    expected = lookup["data"]
+    assert expected["status"] == "unique" and expected["candidates"][0]["first_step_id"] == handles[-1].step_id
+    args = {"since": "2026-01-01T00:00:00Z", "until": "2027-01-01T00:00:00Z", "limit": 3}
+    direct = query(system, params=args)
+    assert len(direct["data"]["items"]) == 3 and direct["next"]["page"]
+    budget = len(canonical(direct)) + 12
+    manager = JobManager(system[1])
+    service = ReadService(system[0], system[2], system[1], jobs=manager).threads
+    manager.start()
+    try:
+        def pages(operation, arguments):
+            result = service.read(operation, arguments)
+            job = result["data"]["job"]["job_id"]
+            assert manager.wait_idle(20) and manager.get(job)["state"] == "succeeded"
+            while result["next"]["page"]:
+                cursor = parse_qs(urlsplit(result["next"]["page"]).query)["cursor"][0]
+                result = service.read(operation, {"cursor": cursor})
+                yield result
+        resolved, = pages("threads.resolve", selectors | {"snapshot_id": lookup["snapshot_id"]})
+        assert resolved["snapshot_id"] == lookup["snapshot_id"]
+        assert resolved["data"] == expected
+        steps = []
+        for page in pages("threads.list", args | {"max_bytes": budget}):
+            assert len(canonical(page)) <= budget
+            assert page["data"]["total_items"] == 33
+            steps.extend(item["first_step_id"] for item in page["data"]["items"])
+        assert len(steps) == 33 and set(steps) == {h.step_id for h in handles}
+    finally:
+        manager.close()

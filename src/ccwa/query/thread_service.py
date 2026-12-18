@@ -232,15 +232,21 @@ class ThreadService:
         return route+"?"+urlencode({"cursor": token})
 
     def page(self, operation, context, scope, page, extras, path, offset, items, project, stats):
+        value, _ = self.page_slice(operation, context, scope, page, extras, path, offset, items, project, stats)
+        return value
+
+    def page_slice(self, operation, context, scope, page, extras, path, offset, items, project, stats, *, job_link=None):
         take = min(page.limit, len(items)-offset)
         if take < 0:
             raise AppError("cursor_mismatch")
         while True:
             end = offset+take
-            link = self.link(operation, context, scope, page, extras, path, {"offset": end}) if end < len(items) else None
+            link = job_link if end < len(items) else None
+            if end < len(items) and link is None:
+                link = self.link(operation, context, scope, page, extras, path, {"offset": end})
             result = self.reads.envelope(project(items[offset:end]), context, stats, link)
             if len(canonical(result)) <= page.max_bytes:
-                return result
+                return result, end
             if take <= 1:
                 raise AppError("input_too_large", details={"field": "max_bytes", "reason": "minimum_thread_budget"})
             take //= 2
