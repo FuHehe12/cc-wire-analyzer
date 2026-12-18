@@ -6,6 +6,46 @@ from ccwa.protocol.origin import pointer
 from ccwa.protocol.types import ParsedRequest, Parameter, ToolDefinition, freeze
 
 
+def _parse_tools(b, doc, values, path_root, tools, detail, *, responses=False, namespace=None):
+    if not isinstance(values, list):
+        b.unknown_value(doc, path_root, values, reason="tools_not_array")
+        return
+    for i, tool in enumerate(values):
+        path = pointer(path_root, i)
+        if not isinstance(tool, dict):
+            b.unknown_value(doc, path, tool, reason="invalid_tool_definition")
+            continue
+        b.inspect(doc, tool, path, "tool")
+        if responses and tool.get("type") == "namespace":
+            name = tool.get("name")
+            if namespace is not None or not isinstance(name, str) or not name:
+                b.unknown_value(doc, path, tool, reason="invalid_tool_definition")
+                continue
+            if "description" in tool:
+                detail(pointer(path, "description"), "tool_definition", tool["description"], name=name)
+            _parse_tools(b, doc, tool.get("tools"), pointer(path, "tools"), tools, detail,
+                         responses=True, namespace=name)
+            continue
+        detail(path, "tool_definition", tool, definition_index=len(tools))
+        nested = "function" if isinstance(tool.get("function"), dict) else "custom" if isinstance(tool.get("custom"), dict) else None
+        definition = tool[nested] if nested else tool
+        base = pointer(path, nested) if nested else path
+        if nested:
+            b.inspect(doc, definition, base, "tool")
+        tk = b.identity("request", path, "tool")
+        name = definition.get("name")
+        schema_key = "input_schema" if "input_schema" in definition else "parameters" if "parameters" in definition else None
+        if responses and schema_key is None and tool.get("type") == "custom" and "format" in definition:
+            schema_key = "format"
+        tools.append(ToolDefinition(tk, name if isinstance(name, str) else None, namespace or definition.get("namespace"),
+                                    b.content(tk, "description", definition["description"]) if "description" in definition else None,
+                                    b.content(tk, "schema", definition[schema_key]) if schema_key else None, doc.ref(path)))
+        # Only client-explicit CC tools are assessed; arbitrary function names aren't CC capabilities.
+        headers = {k.lower(): v for k, v in b.exchange.request_headers}
+        if "x-claude-code-session-id" in headers and isinstance(name, str) and not name.startswith("mcp__") and name not in BUILTIN_TOOLS:
+            b.unknown_value(doc, pointer(base, "name"), name, kind="client_tool", reason="unknown_builtin_tool")
+
+
 def parse_request(b, doc, protocol):
     value = doc.value
     if not isinstance(value, dict):
@@ -46,31 +86,7 @@ def parse_request(b, doc, protocol):
             instructions.append(cid)
     tool_values = value.get("tools", value.get("functions", []))
     tool_path = "/tools" if "tools" in value else "/functions"
-    if not isinstance(tool_values, list):
-        b.unknown_value(doc, tool_path, tool_values, reason="tools_not_array")
-        tool_values = []
-    for i, tool in enumerate(tool_values):
-        path = pointer(tool_path, i)
-        if not isinstance(tool, dict):
-            b.unknown_value(doc, path, tool, reason="invalid_tool_definition")
-            continue
-        detail(path, "tool_definition", tool, definition_index=i)
-        b.inspect(doc, tool, path, "tool")
-        nested = "function" if isinstance(tool.get("function"), dict) else "custom" if isinstance(tool.get("custom"), dict) else None
-        definition = tool[nested] if nested else tool
-        base = pointer(path, nested) if nested else path
-        if nested:
-            b.inspect(doc, definition, base, "tool")
-        tk = b.identity("request", path, "tool")
-        name = definition.get("name")
-        schema_key = "input_schema" if "input_schema" in definition else "parameters" if "parameters" in definition else None
-        tools.append(ToolDefinition(tk, name if isinstance(name, str) else None, definition.get("namespace"),
-                                    b.content(tk, "description", definition["description"]) if "description" in definition else None,
-                                    b.content(tk, "schema", definition[schema_key]) if schema_key else None, doc.ref(path)))
-        # Only client-explicit CC tools are assessed; arbitrary function names aren't CC capabilities.
-        headers = {k.lower(): v for k, v in b.exchange.request_headers}
-        if "x-claude-code-session-id" in headers and isinstance(name, str) and not name.startswith("mcp__") and name not in BUILTIN_TOOLS:
-            b.unknown_value(doc, pointer(base, "name"), name, kind="client_tool", reason="unknown_builtin_tool")
+    _parse_tools(b, doc, tool_values, tool_path, tools, detail, responses=protocol == "responses")
     if protocol == "responses":
         from ccwa.protocol.parsers.responses import response_item
         items = value.get("input", [])
@@ -79,7 +95,12 @@ def parse_request(b, doc, protocol):
             contents(b, doc, items, "/input", cid)
         elif isinstance(items, list):
             for i, item in enumerate(items):
-                cid = response_item(b, doc, item, pointer("/input", i), pointer("/input", i))
+                path = pointer("/input", i)
+                if isinstance(item, dict) and item.get("type") == "additional_tools":
+                    b.inspect(doc, item, path, "item")
+                    _parse_tools(b, doc, item.get("tools"), pointer(path, "tools"), tools, detail, responses=True)
+                    continue
+                cid = response_item(b, doc, item, path, path)
                 if cid and b.containers[cid]["role"] in {"system", "developer"}:
                     instructions.append(cid)
         else:

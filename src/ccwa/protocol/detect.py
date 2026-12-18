@@ -1,8 +1,35 @@
 # feature_ids: PRO-01, PRO-03
 """Select only structurally supported parsers and report conflicting evidence."""
+from itertools import chain
+import re
 from urllib.parse import urlsplit
 from ccwa.protocol.dialects import provider_for
 from ccwa.protocol.types import ProtocolSelection
+
+
+_RESPONSE_FRAME = re.compile(
+    rb'^\s*(?:event:[ \t]*response\.[a-z_.]+[ \t]*[\r\n]|'
+    rb'data:[ \t]*\{[ \t]*"type"[ \t]*:[ \t]*"response\.[a-z_.]+")')
+
+
+def response_stream(exchange, request, content_type, stream, limits):
+    """Peek only at ambiguous Responses bodies. Replay original mapped segments."""
+    if "text/event-stream" in content_type:
+        return True, stream
+    if (content_type.partition(";")[0].strip() not in {"", "application/octet-stream"}
+            or not 200 <= (exchange.status_code or 0) < 300
+            or not urlsplit(exchange.path).path.rstrip("/").endswith("/responses")
+            or not isinstance(request, dict) or request.get("stream") is not True
+            or not isinstance(request.get("input"), (list, str))):
+        return False, stream
+    prefix, saved = bytearray(), []
+    limit = min(128, limits.detect_prefix, limits.memory_bytes)
+    for segment in stream:
+        saved.append(segment)
+        prefix.extend(segment.data[:limit-len(prefix)])
+        if len(prefix) == limit or b"\n" in prefix.lstrip():
+            break
+    return bool(_RESPONSE_FRAME.match(prefix)), chain(saved, stream)
 
 
 def detect(exchange, request=None, response=None):

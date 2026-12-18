@@ -152,7 +152,7 @@ class Builder:
             for name, pieces in state.text.items():
                 text = "".join(pieces)
                 payload[name] = self.content(state.part_id, name, text)
-                if name == "arguments":
+                if name == "arguments" and payload.get("argument_format") != "text":
                     try:
                         # Apply the same depth/memory bound to embedded JSON.
                         from ccwa.protocol.origin import Document, SourceMap

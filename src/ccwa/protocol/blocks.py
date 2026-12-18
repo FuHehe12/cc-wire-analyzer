@@ -81,6 +81,8 @@ def call(b, doc, value, path, cid, *, stable=None, complete=True, operation="fin
     state.payload.update(call_id=value.get("call_id", value.get("id")), name=function.get("name", raw_type),
                          namespace=function.get("namespace", value.get("server_label")), execution=execution, complete=complete)
     key = "arguments" if "arguments" in function else "input" if "input" in function else "action" if "action" in function else None
+    if raw_type == "custom_tool_call" and key == "input":
+        state.payload["argument_format"] = "text"
     if key is not None:
         b.field(state, "arguments", function[key], doc.ref(pointer(fp, key), operation))
     elif "arguments" not in state.text:

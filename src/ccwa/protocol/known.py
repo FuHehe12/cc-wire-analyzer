@@ -4,7 +4,7 @@
 Only this module declares protocol vocabulary. Arbitrary tool names, schemas,
 and user payloads are not protocol vocabulary and are never recursively scanned.
 """
-KNOWN_SET_VERSION = "2026-12-18.2"
+KNOWN_SET_VERSION = "2026-12-18.3"
 
 REQUEST_FIELDS = {
     "messages": frozenset("model messages system tools tool_choice max_tokens stream metadata stop_sequences temperature top_p top_k thinking output_config service_tier container context_management cache_control betas".split()),
@@ -19,15 +19,15 @@ FIELDS = {
     "tool": frozenset("type name namespace description input_schema parameters function custom strict cache_control defer_loading allowed_domains blocked_domains max_uses location server_label server_url require_approval headers authorization tools filters search_context_size user_location computer_width computer_height display_width_px display_height_px display_number environment container format".split()),
     "call": frozenset("index id type function custom name namespace arguments input".split()),
     "function": frozenset("name namespace arguments description parameters strict".split()),
-    "item": frozenset("type id status role content summary encrypted_content name namespace call_id arguments input output error server_label action queries results code container_id result tools approval_request_id reason".split()),
-    "part": frozenset("type text annotations refusal image_url file_id detail filename file_data file_url image video audio data format url mime_type media_type signature encrypted_content source cache_control citations".split()),
+    "item": frozenset("type id status role phase metadata internal_chat_message_metadata_passthrough content summary encrypted_content name namespace call_id arguments input output error server_label action queries results code container_id result tools approval_request_id reason".split()),
+    "part": frozenset("type text annotations logprobs refusal image_url file_id detail filename file_data file_url image video audio data format url mime_type media_type signature encrypted_content source cache_control citations".split()),
     "messages_response": frozenset("id type role model content stop_reason stop_sequence usage container context_management".split()),
     "chat_response": frozenset("id object created model choices usage service_tier system_fingerprint error obfuscation".split()),
-    "responses_response": frozenset("id object created_at completed_at status error incomplete_details output usage model background instructions max_output_tokens max_tool_calls parallel_tool_calls previous_response_id conversation reasoning store temperature text tool_choice tools top_p truncation metadata service_tier safety_identifier user prompt_cache_key prompt_cache_retention".split()),
+    "responses_response": frozenset("id object access_programs frequency_penalty image input_transformations moderation presence_penalty tool_usage top_logprobs created_at completed_at status error incomplete_details output usage model background instructions max_output_tokens max_tool_calls parallel_tool_calls previous_response_id conversation reasoning store temperature text tool_choice tools top_p truncation metadata service_tier safety_identifier user prompt_cache_key prompt_cache_retention".split()),
     "choice": frozenset("index delta message finish_reason native_finish_reason logprobs usage".split()),
     "message_event": frozenset("type index message_index message content_block delta usage error".split()),
     "message_delta": frozenset("type text thinking signature partial_json stop_reason stop_sequence citation".split()),
-    "response_event": frozenset("type sequence_number response item output_index item_id call_id content_index summary_index part delta text arguments input refusal name error code message param obfuscation".split()),
+    "response_event": frozenset("type sequence_number response response_id metadata item output_index item_id call_id content_index summary_index part delta text arguments input refusal name error code message param obfuscation".split()),
     "error": frozenset("type code message param".split()),
     "source": frozenset("type media_type data url file_id".split()),
     "reasoning_detail": frozenset("type id index format text summary data signature".split()),

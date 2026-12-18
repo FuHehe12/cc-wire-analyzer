@@ -116,6 +116,9 @@ class ResponsesParser:
         if isinstance(event.get("response"), dict):
             self.full(doc, event["response"], "/response", terminal=kind in {"response.completed", "response.failed", "response.incomplete"})
             return
+        if kind == "response.metadata":
+            # Response-wide metadata has no output item or content index.
+            return
         index = event.get("output_index")
         identifier = event.get("item_id")
         if index is None and isinstance(identifier, str):

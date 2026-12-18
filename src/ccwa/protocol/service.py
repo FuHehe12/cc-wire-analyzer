@@ -13,7 +13,7 @@ import time
 
 from ccwa.protocol.builder import Builder
 from ccwa.protocol.content import MemoryContentSink
-from ccwa.protocol.detect import detect
+from ccwa.protocol.detect import detect, response_stream
 from ccwa.protocol.dialects import resolve, DIALECT_VERSION
 from ccwa.protocol.known import KNOWN_SET_VERSION, CLIENT_HEADERS, BETA_FEATURES
 from ccwa.protocol.origin import Document, SourceMap
@@ -71,7 +71,12 @@ def parse_exchange(exchange: ExchangeInput, *, limits: ParserLimits | None = Non
         reasons.append("request:" + str(exc))
     response_limits = replace(limits, decoded_bytes=max(1, limits.decoded_bytes - request_state.decoded_bytes))
     stream = replay(exchange.response, exchange.response_headers, limits=response_limits, state=response_state)
-    is_stream = "text/event-stream" in header(exchange.response_headers, "content-type").lower()
+    try:
+        is_stream, stream = response_stream(exchange, request_doc.value if request_doc else None,
+            header(exchange.response_headers, "content-type").lower(), stream, response_limits)
+    except ParseStop as exc:
+        reasons.append("response:" + str(exc))
+        is_stream, stream = False, ()
     frames, decoder = None, None
     response_raw = b""
     response_source = SourceMap((), ())
