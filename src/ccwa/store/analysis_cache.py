@@ -117,12 +117,8 @@ class AnalysisCache:
 
     def rows(self, run, series, *, after="", limit=100):
         self.get(run)
-        if not 1 <= limit <= 501:
-            raise AppError("range_invalid")
         with opened(self.run_path(run), readonly=True) as connection:
-            return [{"key": row[0], "data": json.loads(row[1])} for row in connection.execute(
-                "SELECT key,payload FROM analysis_rows WHERE run_id=? AND series=? AND key>? ORDER BY key LIMIT ?",
-                (run, series, after, limit))]
+            return AnalysisReader(connection, run).rows(series, after=after, limit=limit)
 
     def value(self, run, series, key):
         self.get(run)
@@ -137,18 +133,8 @@ class AnalysisCache:
             return connection.execute("SELECT count(*) FROM analysis_rows WHERE run_id=? AND series=?", (run, series)).fetchone()[0]
 
     def texts(self, run, side, *, offset=0, length=4096):
-        if offset < 0 or not 0 <= length <= 65536:
-            raise AppError("range_invalid")
         with opened(self.run_path(run), readonly=True) as connection:
-            # The start predecessor is indexed; no scan of preceding long text.
-            anchor = connection.execute("SELECT max(offset) FROM analysis_text WHERE run_id=? AND side=? AND offset<=?", (run, side, offset)).fetchone()[0]
-            if anchor is None:
-                return ""
-            pieces = []
-            for row in connection.execute("SELECT offset,text FROM analysis_text WHERE run_id=? AND side=? AND offset>=? AND offset<? ORDER BY offset",
-                    (run, side, anchor, offset+length)):
-                pieces.append(row[1][max(0, offset-row[0]):max(0, offset+length-row[0])])
-            return "".join(pieces)
+            return AnalysisReader(connection, run).texts(side, offset, length)
 
     def text_chunks(self, run, side, *, start=0):
         after = start-1
@@ -163,10 +149,31 @@ class AnalysisCache:
             after = rows[-1][0]
 
 
-class AnalysisWriter:
-    """Keep WAL open between atomic units; independent runs use different files."""
+class AnalysisReader:
     def __init__(self, connection, run):
         self.connection, self.run = connection, run
+
+    def rows(self, series, *, after="", limit=100):
+        if not 1 <= limit <= 501:
+            raise AppError("range_invalid")
+        return [{"key": row[0], "data": json.loads(row[1])} for row in self.connection.execute(
+            "SELECT key,payload FROM analysis_rows WHERE run_id=? AND series=? AND key>? ORDER BY key LIMIT ?",
+            (self.run, series, after, limit))]
+
+    def texts(self, side, offset, length):
+        if offset < 0 or not 0 <= length <= 65536:
+            raise AppError("range_invalid")
+        anchor = self.connection.execute("SELECT max(offset) FROM analysis_text WHERE run_id=? AND side=? AND offset<=?",
+                                         (self.run, side, offset)).fetchone()[0]
+        if anchor is None:
+            return ""
+        return "".join(row[1][max(0, offset-row[0]):max(0, offset+length-row[0])] for row in self.connection.execute(
+            "SELECT offset,text FROM analysis_text WHERE run_id=? AND side=? AND offset>=? AND offset<? ORDER BY offset",
+            (self.run, side, anchor, offset+length)))
+
+
+class AnalysisWriter(AnalysisReader):
+    """Keep WAL open between atomic units; independent runs use different files."""
 
     @contextmanager
     def batch(self):
@@ -174,9 +181,7 @@ class AnalysisWriter:
             yield AnalysisBatch(self.connection, self.run)
 
 
-class AnalysisBatch:
-    def __init__(self, connection, run):
-        self.connection, self.run = connection, run
+class AnalysisBatch(AnalysisReader):
 
     def get(self, series, key):
         row = self.connection.execute("SELECT payload FROM analysis_rows WHERE run_id=? AND series=? AND key=?", (self.run, series, key)).fetchone()
@@ -200,12 +205,3 @@ class AnalysisBatch:
 
     def clear_text(self, side):
         self.connection.execute("DELETE FROM analysis_text WHERE run_id=? AND side=?", (self.run, side))
-
-    def texts(self, side, offset, length):
-        anchor = self.connection.execute("SELECT max(offset) FROM analysis_text WHERE run_id=? AND side=? AND offset<=?",
-                                         (self.run, side, offset)).fetchone()[0]
-        if anchor is None:
-            return ""
-        return "".join(row[1][max(0, offset-row[0]):max(0, offset+length-row[0])] for row in self.connection.execute(
-            "SELECT offset,text FROM analysis_text WHERE run_id=? AND side=? AND offset>=? AND offset<? ORDER BY offset",
-            (self.run, side, anchor, offset+length)))

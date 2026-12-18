@@ -182,13 +182,17 @@ class AnalysisService:
             run_id = self.cache.completed(identity) or self.cache.create(identity, state, context["expires_at"])
             args = {"run_id": run_id, "snapshot_id": context["snapshot_id"]}
             job = None
-            if not self.cache.get(run_id)["done"] and not self.should_defer(operation, context, options):
-                try:
-                    self.run(Trial(), args)
-                except DeferAnalysis:
-                    pass
+            run = self.cache.get(run_id)
+            if not run["done"]:
+                with self.derived.read_session():
+                    if not self.should_defer(operation, context, options):
+                        try:
+                            self.run(Trial(), args)
+                        except DeferAnalysis:
+                            pass
+                        run = self.cache.get(run_id)
             position = {"run_id": run_id, "series": "items", "after": ""}
-            if not self.cache.get(run_id)["done"]:
+            if not run["done"]:
                 key = str(UUID(hashlib.sha256(canonical(args)).hexdigest()[:32]))
                 reservation = self.artifacts.idem_begin("shared", self.OPERATION, key, args)
                 job = self.jobs.submit(reservation, args_safe=args, input_snapshot={"snapshot_id": context["snapshot_id"]},
@@ -196,7 +200,7 @@ class AnalysisService:
                 position["job"] = job["job_id"]
         else:
             job = self.jobs.get(position["job"]) if position.get("job") else None
-        run = self.cache.get(position["run_id"])
+            run = self.cache.get(position["run_id"])
         check_run_version(run)
         if run["options"] != identity:
             raise AppError("cursor_mismatch")

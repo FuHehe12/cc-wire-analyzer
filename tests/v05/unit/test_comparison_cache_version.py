@@ -94,3 +94,26 @@ def test_old_unfinished_job_is_not_resumed_into_its_existing_run(analysis, legac
         analysis.run(Trial(), args)
     assert failure.value.code == "cursor_expired"
     assert analysis.cache.get(run_id) == original
+
+
+def test_comparison_reads_both_sides_on_its_own_writer(analysis, legacy_run, monkeypatch):
+    import ccwa.store.analysis_cache as storage
+
+    _, context, _, _, options, *_ = legacy_run
+    original = storage.opened
+    opens = []
+
+    def track(path, **kwargs):
+        if path != analysis.cache.path:
+            opens.append(kwargs.get("readonly", False))
+        return original(path, **kwargs)
+
+    monkeypatch.setattr(storage, "opened", track)
+    result = checked(analysis, "compare.get", options | {"snapshot_id": context["snapshot_id"]})
+    assert result["data"]["algorithm"] == ALGORITHM
+    assert result["data"]["changes"] and not result["data"]["raw_equal"]
+    assert result["snapshot_id"] == context["snapshot_id"]
+    # Admission, execution and the first page have fixed costs independent of
+    # the number of text windows and the number of passes over the sections.
+    assert opens.count(False) == 2
+    assert opens.count(True) <= 7

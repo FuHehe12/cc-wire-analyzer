@@ -117,12 +117,10 @@ def compare_algorithms(patch):
                         "start_char": i, "end_char": i+1, "digest": sha256(char.encode()).hexdigest()}
                        for i, char in enumerate(text)] for side, text in texts.items()}
     inputs = {side: {"length": len(text)} for side, text in texts.items()}
-    run = {"id": "sample", "state": {"inputs": inputs}}
-    service = SimpleNamespace(cache=SimpleNamespace(
-        texts=lambda _, side, offset, length: texts[side][offset:offset+length]))
+    cache = SimpleNamespace(texts=lambda side, offset, length: texts[side][offset:offset+length])
     with patch.context() as local:
-        local.setattr(query, "sections", lambda _, key, side: iter(metadata[side]))
-        elapsed, changes = sample(lambda: list(query.section_changes(service, run, lambda: None, set())))
+        local.setattr(query, "sections", lambda _, side: iter(metadata[side]))
+        elapsed, changes = sample(lambda: list(query.section_changes(cache, {"inputs": inputs}, lambda: None, set())))
         assert len(changes) == 1 and changes[0]["b_text"] == "X" and changes[0]["a_start"] == 1500
         emit(sections=3000, section_median_ms=elapsed)
 

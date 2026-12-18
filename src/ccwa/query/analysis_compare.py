@@ -111,17 +111,17 @@ def materialize(service, run, context, state, side, reference, part, check, writ
     check.completed = state["coverage"]["scanned"]
 
 
-def sections(service, run_id, side):
+def sections(reader, side):
     after = ""
-    while rows := service.cache.rows(run_id, "sections_"+side, after=after, limit=100):
+    while rows := reader.rows("sections_"+side, after=after, limit=100):
         for row in rows:
             yield row["data"]
         after = rows[-1]["key"]
 
 
-def normalized_equal(service, run, state, check, enabled):
+def normalized_equal(reader, state, check, enabled):
     same_shape, equal = True, True
-    for first, second in zip_longest(sections(service, run["id"], "a"), sections(service, run["id"], "b")):
+    for first, second in zip_longest(sections(reader, "a"), sections(reader, "b")):
         check()
         if first is None or second is None:
             same_shape, equal = False, False
@@ -132,7 +132,7 @@ def normalized_equal(service, run, state, check, enabled):
         if enabled and equal and first["digest"] != second["digest"]:
             readers = {}
             for side, section in (("a", first), ("b", second)):
-                readers[side] = Reader(lambda start, size, side=side, section=section: service.cache.texts(run["id"], side,
+                readers[side] = Reader(lambda start, size, side=side, section=section: reader.texts(side,
                     offset=section["start_char"]+start, length=size), section["end_char"]-section["start_char"], check, block_size=65536)
             for a, b in zip_longest(normalized_chunks(readers["a"]), normalized_chunks(readers["b"]), fillvalue=""):
                 check()
@@ -165,18 +165,18 @@ def _comparison(service, job, run, context, writer):
             batch.clear('items')
             limits = set()
             if not state['raw_equal']:
-                for number, change in enumerate(section_changes(service, run, check, limits)):
+                for number, change in enumerate(section_changes(writer, state, check, limits)):
                     batch.put('items', f'change/{number:020}', {'kind':'change', **change})
             for side in ('a','b'):
                 for offset in range(0,state['inputs'][side]['length'],65536):
                     check()
-                    for item in special_characters(service.cache.texts(run['id'],side,offset=offset,length=min(65536,state['inputs'][side]['length']-offset)),side):
+                    for item in special_characters(writer.texts(side, offset, min(65536, state['inputs'][side]['length']-offset)), side):
                         item['offset_chars'] += offset
                         batch.put('items',f"special/{side}/{item['offset_chars']:020}",{'kind':'special_character',**item})
             state['alignment_limits'] = sorted(limits)
             state['aligned_done'] = True
             batch.save(state)
-    same_shape, normalized = normalized_equal(service, run, state, check, options["normalize"])
+    same_shape, normalized = normalized_equal(writer, state, check, options["normalize"])
     with writer.batch() as batch:
         if not same_shape and state["raw_equal"]:
             batch.put("items", "structure", {"kind": "structure", "reason": "section_boundaries_differ"})
@@ -190,16 +190,16 @@ def _comparison(service, job, run, context, writer):
     job.checkpoint("compare", state["coverage"]["scanned"], unit="steps")
 
 
-def section_changes(service, run, check, limits):
+def section_changes(reader, state, check, limits):
     keys, bounds = {}, {}
     for side in ("a", "b"):
         keys[side], bounds[side] = [], []
-        for index, row in enumerate(sections(service, run["id"], side)):
+        for index, row in enumerate(sections(reader, side)):
             if index % 128 == 0:
                 check()
             keys[side].append((row["kind"], row["field"], row["role"], row["digest"]))
             bounds[side].append(row["start_char"])
-        bounds[side].append(run["state"]["inputs"][side]["length"])
+        bounds[side].append(state["inputs"][side]["length"])
     for i, j, k, stop in section_gaps(keys["a"], keys["b"], check, limits):
         for first, second in zip_longest(range(i, j), range(k, stop)):
             check()
@@ -209,7 +209,7 @@ def section_changes(service, run, check, limits):
                 length = 0 if index is None else bounds[side][index+1]-start
                 starts[side] = start
                 readers[side] = Reader(lambda offset, n, side=side, start=start:
-                    service.cache.texts(run["id"], side, offset=start+offset, length=n),
+                    reader.texts(side, offset=start+offset, length=n),
                     length, check, block_size=65536)
             for change in aligned(readers['a'], readers['b'], limits=limits):
                 for side in ('a','b'):

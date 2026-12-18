@@ -20,11 +20,11 @@ def metadata(parts):
 def changes(patch, first, second):
     parts = {"a": first, "b": second}
     texts = {side: "".join(items) for side, items in parts.items()}
-    patch.setattr(analysis_compare, "sections", lambda _, key, side: metadata(parts[side]))
-    run = {"id": "fixture", "state": {"inputs": {side: {"length": len(text)} for side, text in texts.items()}}}
-    cache = SimpleNamespace(texts=lambda _, side, offset, length: texts[side][offset:offset+length])
+    patch.setattr(analysis_compare, "sections", lambda _, side: metadata(parts[side]))
+    state = {"inputs": {side: {"length": len(text)} for side, text in texts.items()}}
+    reader = SimpleNamespace(texts=lambda side, offset, length: texts[side][offset:offset+length])
     limits = set()
-    result = list(analysis_compare.section_changes(SimpleNamespace(cache=cache), run, lambda: None, limits))
+    result = list(analysis_compare.section_changes(reader, state, lambda: None, limits))
     a, b = texts.values()
     left = right = 0
     actual = []
@@ -79,9 +79,9 @@ def test_long_section_scan_can_be_cancelled_before_first_change():
 
 def test_normalization_skips_identical_digests_and_still_compares_variables(monkeypatch):
     parts = {"a": ["unchanged", "2026-05-29"], "b": ["unchanged", "2026-05-30"]}
-    monkeypatch.setattr(analysis_compare, "sections", lambda _, key, side: metadata(parts[side]))
-    def read(_, side, offset, length):
+    monkeypatch.setattr(analysis_compare, "sections", lambda _, side: metadata(parts[side]))
+    def read(side, offset, length):
         assert offset >= len("unchanged")
         return "".join(parts[side])[offset:offset+length]
-    service = SimpleNamespace(cache=SimpleNamespace(texts=read))
-    assert analysis_compare.normalized_equal(service, {"id": "fixture"}, {}, lambda: None, True) == (True, True)
+    reader = SimpleNamespace(texts=read)
+    assert analysis_compare.normalized_equal(reader, {}, lambda: None, True) == (True, True)
