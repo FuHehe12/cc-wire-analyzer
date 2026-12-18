@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS cache_days(source_id TEXT,day TEXT,state TEXT NOT NUL
  last_accessed_at INTEGER NOT NULL,cold_after_ingest INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(source_id,day));
 CREATE TABLE IF NOT EXISTS cache_sources(source_id TEXT PRIMARY KEY,timeline_ready INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS replaced_generations(source_id TEXT,day TEXT,generation_id TEXT,
+ PRIMARY KEY(source_id,day,generation_id));
 CREATE INDEX IF NOT EXISTS closed_sessions ON session_members(valid_to_catalog_revision) WHERE valid_to_catalog_revision IS NOT NULL;
 CREATE INDEX IF NOT EXISTS closed_threads ON thread_members(valid_to_catalog_revision) WHERE valid_to_catalog_revision IS NOT NULL;
 """
@@ -132,6 +134,34 @@ class CachePolicy:
                 if max(len(removed), len(threads)) < batch_size:
                     break
 
+    def reclaim_replaced(self, raw):
+        """Caller holds the publication lock. Never infer ownership from age."""
+        with opened(self.derived.catalog.path, readonly=True) as catalog:
+            # A new freeze can only acquire the active generation. Narrowing a
+            # snapshot preserves the original lease, including its expiry.
+            row = catalog.execute("""SELECT r.source_id,r.day,r.generation_id
+                FROM replaced_generations r JOIN generation_roots g USING(source_id,day)
+                JOIN cache_days c USING(source_id,day) JOIN days d USING(source_id,day)
+                WHERE c.state='hot' AND d.state='ready'
+                  AND json_extract(g.generation_ref_json,'$.generation_id')<>r.generation_id
+                  AND NOT EXISTS(
+                    SELECT 1 FROM query_snapshots q, json_each(q.context_json,'$.cache_generation') x
+                    WHERE q.invalidated=0 AND q.expires_at>?
+                      AND json_extract(x.value,'$.source_id')=r.source_id AND json_extract(x.value,'$.day')=r.day
+                      AND json_extract(x.value,'$.generation_ref.generation_id')=r.generation_id)
+                ORDER BY r.rowid LIMIT 1""", (self.derived.clock_us(),)).fetchone()
+        if not row:
+            return
+        try:
+            self.derived.retire_generation(DayRef(row[0], row[1]), row[2], raw=raw)
+        except AppError as error:
+            if error.code in {"not_found", "busy", "day_busy"}:
+                return
+            raise
+        # A crash after the derived commit can repeat the empty deletion.
+        with opened(self.derived.catalog.path) as db, transaction(db):
+            db.execute("DELETE FROM replaced_generations WHERE source_id=? AND day=? AND generation_id=?", tuple(row))
+
     def candidates(self, keep_days, *, limit=32, after=None):
         if type(keep_days) is not int or keep_days < 0:
             raise AppError("bad_parameter", details={"field": "cache_days"})
@@ -186,6 +216,8 @@ class CachePolicy:
         # Raw retention owns removing days. Its completed deletion must not leave
         # an old disposable-cache intent blocking every future replay cycle.
         with opened(self.derived.catalog.path) as connection, transaction(connection):
+            connection.execute("""DELETE FROM replaced_generations WHERE NOT EXISTS(SELECT 1 FROM generation_roots g
+              WHERE g.source_id=replaced_generations.source_id AND g.day=replaced_generations.day)""")
             connection.execute("""DELETE FROM cache_days WHERE NOT EXISTS(SELECT 1 FROM days d
               WHERE d.source_id=cache_days.source_id AND d.day=cache_days.day)""")
         ready = {(r["source_id"], r["day"]) for r in raw.get_days() if r["state"] == "ready"}

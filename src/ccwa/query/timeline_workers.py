@@ -46,7 +46,7 @@ class TimelinePublisher:
             # candidates left by cancellation/failure are reclaimed here.
             for day, generation in created:
                 try:
-                    self.derived.retire_generation(day, generation)
+                    self.derived.retire_generation(day, generation, raw=self.raw)
                 except AppError as error:
                     if error.code not in {"busy", "day_busy"}:
                         raise

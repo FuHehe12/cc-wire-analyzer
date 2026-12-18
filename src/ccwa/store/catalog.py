@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from pathlib import Path
+from threading import Lock
 from uuid import uuid4
 
 from ccwa.core.errors import AppError
@@ -38,6 +39,9 @@ class Catalog:
         self.root = Path(root)
         self.path = self.root / "catalog.sqlite"
         self.source_id = None
+        # Serialize derived root switches and disposal without locking out
+        # the independent raw writer while a large search index is removed.
+        self.generation_lock = Lock()
 
     def start(self, source_id=None) -> str:
         exists = self.path.exists()

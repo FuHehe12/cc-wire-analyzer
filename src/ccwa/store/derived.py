@@ -270,10 +270,10 @@ class DerivedStore:
         from ccwa.store.derived_io import content_batch
         return content_batch(self, day, generation_id)
 
-    def validate_ref(self, day, generation_ref):
+    def validate_ref(self, day, generation_ref, *, fresh=False):
         session = getattr(self._io, "reader", None)
         key = (day, canonical(generation_ref))
-        if session is not None and key in session.validated:
+        if not fresh and session is not None and key in session.validated:
             return generation_ref
         with self._read_connection(day) as connection:
             entity_codec.schema(connection)
@@ -287,8 +287,6 @@ class DerivedStore:
 
     def publish_roots(self, refs, *, members=None):
         from ccwa.store.publications import publish_roots
-        for item in refs:
-            self.validate_ref(DayRef(item["source_id"], item["day"]), item["generation_ref"])
         return publish_roots(self, refs, members)
 
     def publish_membership(self, generation_refs_by_day, members):
@@ -382,6 +380,7 @@ class DerivedStore:
         from ccwa.store.content import read_content
         return read_content(self, day, read_ref, generation_ref, offset_chars, length_chars)
 
-    def retire_generation(self, day, generation_id, *, force=False):
+    def retire_generation(self, day, generation_id, *, force=False, raw=None):
         from ccwa.store.snapshots import retire_generation
-        return retire_generation(self, day, generation_id, force=force)
+        with self.catalog.generation_lock:
+            return retire_generation(self, day, generation_id, force=force, raw=raw)

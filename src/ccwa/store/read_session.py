@@ -37,6 +37,10 @@ class FactReadSession:
             raise AppError("not_found")
         return DayRef(key.source_id, row["day"]), row["ingest_seq"]
 
+    def pin_day(self, ref):
+        """Hold a read lease until this session ends or evicts its handle."""
+        self._day(ref)
+
     def _day(self, ref):
         if ref in self.days:
             self.days.move_to_end(ref)

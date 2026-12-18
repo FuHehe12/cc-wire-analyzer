@@ -136,7 +136,7 @@ class ReplayWorkers:
     def discard(self, roots):
         for root in roots:
             try:
-                self.derived.retire_generation(DayRef(root["source_id"], root["day"]), root["generation_ref"]["generation_id"])
+                self.derived.retire_generation(DayRef(root["source_id"], root["day"]), root["generation_ref"]["generation_id"], raw=self.raw)
             except AppError as error:
                 if error.code not in {"busy", "day_busy"}:
                     raise

@@ -114,23 +114,32 @@ def publish_roots(store, refs, members):
             store.require_capability(DayRef(item["source_id"], item["day"]), "timeline", item["generation_ref"])
     with opened(store.catalog.path) as connection:
         staged = _stage_members(connection, keys, members) if members is not None else None
-        with transaction(connection):
-            continuing = set()
-            for key, ref in keys.items():
-                row = connection.execute("SELECT generation_ref_json FROM generation_roots WHERE source_id=? AND day=?", key).fetchone()
-                if row:
-                    previous = json.loads(row[0])
-                    if previous["generation_id"] == ref["generation_id"]:
-                        if previous["cache_revision"] > ref["cache_revision"]:
-                            raise AppError("revision_conflict", details={"reason": "stale_generation_root"})
-                        continuing.add(key)
-            revision = store.catalog.bump(connection)
-            for key, ref in keys.items():
-                connection.execute("INSERT OR REPLACE INTO generation_roots VALUES(?,?,?,?)", (*key, canonical(ref), revision))
-            from ccwa.store.cache_policy import published
-            published(connection, keys, store.clock_us(), timeline=members is not None)
-            if staged is not None:
-                _publish_members(connection, keys, refs, revision, staged, continuing)
+        with store.catalog.generation_lock:
+            # Validation cached earlier in a read session may precede a purge.
+            for (source, day), ref in keys.items():
+                store.validate_ref(DayRef(source, day), ref, fresh=True)
+            with transaction(connection):
+                continuing = set()
+                for key, ref in keys.items():
+                    row = connection.execute("SELECT generation_ref_json FROM generation_roots WHERE source_id=? AND day=?", key).fetchone()
+                    if row:
+                        previous = json.loads(row[0])
+                        if previous["generation_id"] == ref["generation_id"]:
+                            if previous["cache_revision"] > ref["cache_revision"]:
+                                raise AppError("revision_conflict", details={"reason": "stale_generation_root"})
+                            continuing.add(key)
+                        else:
+                            connection.execute("INSERT OR IGNORE INTO replaced_generations VALUES(?,?,?)",
+                                               (*key, previous["generation_id"]))
+                            connection.execute("DELETE FROM replaced_generations WHERE source_id=? AND day=? AND generation_id=?",
+                                               (*key, ref["generation_id"]))
+                revision = store.catalog.bump(connection)
+                for key, ref in keys.items():
+                    connection.execute("INSERT OR REPLACE INTO generation_roots VALUES(?,?,?,?)", (*key, canonical(ref), revision))
+                from ccwa.store.cache_policy import published
+                published(connection, keys, store.clock_us(), timeline=members is not None)
+                if staged is not None:
+                    _publish_members(connection, keys, refs, revision, staged, continuing)
     return revision
 
 

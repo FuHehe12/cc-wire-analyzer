@@ -2,6 +2,7 @@
 """Bounded persistent query leases, with no long-lived SQLite read transaction."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
 from uuid import uuid4
@@ -198,8 +199,10 @@ def narrow_snapshot(store, snapshot_id, scope):
     return narrowed
 
 
-def retire_generation(store, day, generation_id, *, force=False):
-    with opened(store.catalog.path) as connection, transaction(connection):
+def retire_generation(store, day, generation_id, *, force=False, raw=None):
+    # The generation lock prevents reactivation. Only explicit invalidation
+    # writes to the catalog, so ordinary cleanup needs no catalog write lock.
+    with opened(store.catalog.path, readonly=not force) as connection, (transaction(connection) if force else nullcontext()):
         row = connection.execute("SELECT generation_ref_json FROM generation_roots WHERE source_id=? AND day=?", (str(day.source_id), day.day.isoformat())).fetchone()
         if row and json.loads(row[0])["generation_id"] == generation_id:
             raise AppError("busy", details={"reason": "active_generation"})
@@ -213,14 +216,24 @@ def retire_generation(store, day, generation_id, *, force=False):
             raise AppError("day_busy", details={"reason": "snapshot_lease"})
         for snapshot_id in affected:
             connection.execute("UPDATE query_snapshots SET invalidated=1 WHERE snapshot_id=?", (snapshot_id,))
-        with opened(store._path(day)) as derived, transaction(derived):
-            if derived.execute("SELECT 1 FROM sqlite_master WHERE name='search_documents'").fetchone():
-                for document in derived.execute("SELECT document_id,text FROM search_documents WHERE generation_id=?", (generation_id,)):
-                    derived.execute("INSERT INTO search_fts(search_fts,rowid,text) VALUES('delete',?,?)", tuple(document))
-                derived.execute("DELETE FROM search_occurrences WHERE generation_id=?", (generation_id,))
-                derived.execute("DELETE FROM search_documents WHERE generation_id=?", (generation_id,))
-            derived.execute("DELETE FROM content_chunks WHERE generation_id=?", (generation_id,))
-            derived.execute("DELETE FROM contents WHERE generation_id=?", (generation_id,))
-            derived.execute("DELETE FROM entities WHERE generation_id=?", (generation_id,))
-            derived.execute("DELETE FROM revisions WHERE generation_id=?", (generation_id,))
-            derived.execute("DELETE FROM generations WHERE generation_id=?", (generation_id,))
+        if raw is None:
+            return erase_generation(store, day, generation_id)
+        from ccwa.store.read_session import FactReadSession
+        with FactReadSession(raw) as facts:
+            facts.pin_day(day)
+            erase_generation(store, day, generation_id)
+
+
+def erase_generation(store, day, generation_id):
+    """Physical deletion only. Caller must exclude active and leased generations."""
+    with opened(store._path(day)) as derived, transaction(derived):
+        if derived.execute("SELECT 1 FROM sqlite_master WHERE name='search_documents'").fetchone():
+            for document in derived.execute("SELECT document_id,text FROM search_documents WHERE generation_id=?", (generation_id,)):
+                derived.execute("INSERT INTO search_fts(search_fts,rowid,text) VALUES('delete',?,?)", tuple(document))
+            derived.execute("DELETE FROM search_occurrences WHERE generation_id=?", (generation_id,))
+            derived.execute("DELETE FROM search_documents WHERE generation_id=?", (generation_id,))
+        derived.execute("DELETE FROM content_chunks WHERE generation_id=?", (generation_id,))
+        derived.execute("DELETE FROM contents WHERE generation_id=?", (generation_id,))
+        derived.execute("DELETE FROM entities WHERE generation_id=?", (generation_id,))
+        derived.execute("DELETE FROM revisions WHERE generation_id=?", (generation_id,))
+        derived.execute("DELETE FROM generations WHERE generation_id=?", (generation_id,))
