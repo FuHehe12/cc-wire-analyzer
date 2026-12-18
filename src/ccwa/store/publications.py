@@ -12,6 +12,82 @@ from ccwa.core.ids import DayRef, ExchangeKey
 from ccwa.store.db import opened, transaction, canonical
 
 
+def _stage_members(connection, keys, members):
+    from ccwa.store.thread_index import thread_fields
+    # This iterator can decode an entire day's timeline. Only the connection's
+    # private file-backed temp table is written until the final catalog switch.
+    connection.execute("PRAGMA temp_store=FILE")
+    # Writing several lookup indexes together otherwise spills the same
+    # catalog pages repeatedly. This limit applies to this connection only.
+    connection.execute("PRAGMA main.cache_size=-16384")
+    connection.execute("""CREATE TEMP TABLE staged_members(
+        source TEXT,exchange TEXT,day TEXT,value TEXT,session_id TEXT,client TEXT,started INTEGER,
+        generation TEXT,cache_revision INTEGER,thread TEXT,ancestors TEXT,
+        PRIMARY KEY(source,exchange)) WITHOUT ROWID""")
+    clients = threads = True
+    with connection:
+        for member in members:
+            key = ExchangeKey(member["source_id"], member["exchange_id"])
+            source, exchange = str(key.source_id), str(key.exchange_id)
+            day = DayRef(key.source_id, member["day"]).day.isoformat()
+            ref = keys.get((source, day))
+            if ref is None:
+                raise bad_parameter("members", "duplicate_or_unpublished_member")
+            session = member.get("session_id")
+            if (not session and not member.get("thread_id")) or (
+                    session is not None and not isinstance(session, str)) or member["membership_state"] != "computed":
+                raise bad_parameter("members", "invalid_membership")
+            # Timeline spool can supply tuples. Validate the same canonical
+            # JSON representation that is covered by the publication digest.
+            value = canonical(member)
+            member = json.loads(value)
+            thread, ancestors = thread_fields(member)
+            clients = clients and "client_session_id" in member
+            threads = threads and thread is not None
+            try:
+                connection.execute("INSERT INTO staged_members VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (source, exchange, day, value, session or None, member.get("client_session_id"),
+                     member["started_utc_us"] if session else None, ref["generation_id"], ref["cache_revision"],
+                     thread, ancestors))
+            except sqlite3.IntegrityError:
+                raise bad_parameter("members", "duplicate_or_unpublished_member") from None
+    digest = hashlib.sha256(b"[")
+    for index, row in enumerate(connection.execute("SELECT value FROM staged_members ORDER BY source,exchange")):
+        if index:
+            digest.update(b",")
+        digest.update(row[0].encode("utf-8"))
+    digest.update(b"]")
+    return digest.hexdigest(), clients, threads
+
+
+def _publish_members(connection, keys, refs, revision, staged):
+    from ccwa.store.thread_index import close_members
+    digest, clients, threads = staged
+    # Fact locations can change while the private table is being filled.
+    if connection.execute("""SELECT 1 FROM staged_members s WHERE NOT EXISTS(
+          SELECT 1 FROM exchange_locations e WHERE e.source_id=s.source
+          AND e.exchange_id=s.exchange AND e.day=s.day) LIMIT 1""").fetchone():
+        raise AppError("source_unavailable", details={"reason": "member_fact_missing"})
+    close_members(connection, keys, revision)
+    for source, day in keys:
+        connection.execute("""UPDATE session_members SET valid_to_catalog_revision=?
+            WHERE source_id=? AND day=? AND valid_to_catalog_revision IS NULL""", (revision, source, day))
+    connection.execute("""INSERT INTO session_members
+        SELECT session_id,source,exchange,?,NULL,day,generation,cache_revision,started,'computed'
+        FROM staged_members WHERE session_id IS NOT NULL""", (revision,))
+    connection.execute("""INSERT INTO client_session_members
+        SELECT source,exchange,?,client FROM staged_members WHERE session_id IS NOT NULL""", (revision,))
+    connection.execute("""INSERT INTO thread_members
+        SELECT thread,source,exchange,?,NULL,day,ancestors FROM staged_members WHERE thread IS NOT NULL""", (revision,))
+    if clients:
+        connection.execute("INSERT INTO client_session_publications VALUES(?)", (revision,))
+    if threads:
+        connection.execute("INSERT INTO thread_publications VALUES(?)", (revision,))
+    sources = {key[0] for key in keys}
+    connection.execute("INSERT INTO timeline_publications VALUES(?,?,?,?,?,'ready')",
+        (str(uuid4()), revision, next(iter(sources)) if len(sources) == 1 else None, canonical(refs), digest))
+
+
 def publish_roots(store, refs, members):
     keys = {(item["source_id"], item["day"]): item["generation_ref"] for item in refs}
     if len(keys) != len(refs) or not keys:
@@ -19,71 +95,22 @@ def publish_roots(store, refs, members):
     if members is not None:
         for item in refs:
             store.require_capability(DayRef(item["source_id"], item["day"]), "timeline", item["generation_ref"])
-    with opened(store.catalog.path) as connection, transaction(connection):
-        if members is not None:
-            # A caller may supply a single-pass iterator. SQLite owns uniqueness
-            # and canonical order; neither validation nor digest retains N rows.
-            connection.execute("PRAGMA temp_store=FILE")
-            connection.execute("CREATE TEMP TABLE staged_members(source TEXT,exchange TEXT,value TEXT,PRIMARY KEY(source,exchange))")
-            for member in members:
-                key = ExchangeKey(member["source_id"], member["exchange_id"])
-                day = DayRef(key.source_id, member["day"])
-                if (str(day.source_id), day.day.isoformat()) not in keys:
-                    raise bad_parameter("members", "duplicate_or_unpublished_member")
-                if (not member.get("session_id") and not member.get("thread_id")) or (
-                        member.get("session_id") is not None and not isinstance(member["session_id"], str)) or member["membership_state"] != "computed":
-                    raise bad_parameter("members", "invalid_membership")
-                try:
-                    connection.execute("INSERT INTO staged_members VALUES(?,?,?)", (str(key.source_id), str(key.exchange_id), canonical(member)))
-                except sqlite3.IntegrityError:
-                    raise bad_parameter("members", "duplicate_or_unpublished_member") from None
-        for key, ref in keys.items():
-            row = connection.execute("SELECT generation_ref_json FROM generation_roots WHERE source_id=? AND day=?", key).fetchone()
-            if row:
-                previous = json.loads(row[0])
-                if previous["generation_id"] == ref["generation_id"] and previous["cache_revision"] > ref["cache_revision"]:
-                    raise AppError("revision_conflict", details={"reason": "stale_generation_root"})
-        revision = store.catalog.bump(connection)
-        for key, ref in keys.items():
-            connection.execute("INSERT OR REPLACE INTO generation_roots VALUES(?,?,?,?)", (*key, canonical(ref), revision))
-        from ccwa.store.cache_policy import published
-        published(connection, keys, store.clock_us(), timeline=members is not None)
-        if members is not None:
-            from ccwa.store.thread_index import close_members, publish_member
-            close_members(connection, keys, revision)
-            for source, day in keys:
-                connection.execute("UPDATE session_members SET valid_to_catalog_revision=? WHERE source_id=? AND day=? AND valid_to_catalog_revision IS NULL",
-                                   (revision, source, day))
-            member_digest = hashlib.sha256(b"[")
-            client_keys_complete = True
-            thread_keys_complete = True
-            for index, staged_member in enumerate(connection.execute("SELECT value FROM staged_members ORDER BY source,exchange")):
-                if index:
-                    member_digest.update(b",")
-                member_digest.update(staged_member[0].encode("utf-8"))
-                member = json.loads(staged_member[0])
-                client_keys_complete = client_keys_complete and "client_session_id" in member
-                ref = keys[(member["source_id"], member["day"])]
-                row = connection.execute("SELECT day FROM exchange_locations WHERE source_id=? AND exchange_id=?",
-                                         (member["source_id"], member["exchange_id"])).fetchone()
-                if row is None or row[0] != member["day"]:
-                    raise AppError("source_unavailable", details={"reason": "member_fact_missing"})
-                if member["session_id"]:
-                    connection.execute("INSERT INTO session_members VALUES(?,?,?,?,NULL,?,?,?,?,?)", (
-                        member["session_id"], member["source_id"], member["exchange_id"], revision, member["day"],
-                        ref["generation_id"], ref["cache_revision"], member["started_utc_us"], member["membership_state"]))
-                    connection.execute("INSERT INTO client_session_members VALUES(?,?,?,?)",
-                        (member["source_id"], member["exchange_id"], revision, member.get("client_session_id")))
-                thread_keys_complete = publish_member(connection, member, revision) and thread_keys_complete
-            if client_keys_complete:
-                connection.execute("INSERT INTO client_session_publications VALUES(?)", (revision,))
-            if thread_keys_complete:
-                connection.execute("INSERT INTO thread_publications VALUES(?)", (revision,))
-            sources = {key[0] for key in keys}
-            member_digest.update(b"]")
-            connection.execute("INSERT INTO timeline_publications VALUES(?,?,?,?,?,'ready')",
-                               (str(uuid4()), revision, next(iter(sources)) if len(sources) == 1 else None,
-                                canonical(refs), member_digest.hexdigest()))
+    with opened(store.catalog.path) as connection:
+        staged = _stage_members(connection, keys, members) if members is not None else None
+        with transaction(connection):
+            for key, ref in keys.items():
+                row = connection.execute("SELECT generation_ref_json FROM generation_roots WHERE source_id=? AND day=?", key).fetchone()
+                if row:
+                    previous = json.loads(row[0])
+                    if previous["generation_id"] == ref["generation_id"] and previous["cache_revision"] > ref["cache_revision"]:
+                        raise AppError("revision_conflict", details={"reason": "stale_generation_root"})
+            revision = store.catalog.bump(connection)
+            for key, ref in keys.items():
+                connection.execute("INSERT OR REPLACE INTO generation_roots VALUES(?,?,?,?)", (*key, canonical(ref), revision))
+            from ccwa.store.cache_policy import published
+            published(connection, keys, store.clock_us(), timeline=members is not None)
+            if staged is not None:
+                _publish_members(connection, keys, refs, revision, staged)
     return revision
 
 

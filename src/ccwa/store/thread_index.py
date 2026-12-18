@@ -28,18 +28,16 @@ def close_members(connection, keys, revision):
             (revision, source, day))
 
 
-def publish_member(connection, member, revision):
+def thread_fields(member):
     import re
     thread_id = member.get("thread_id")
     if thread_id is None:
-        return False
+        return None, None
     ancestors = member.get("ancestor_thread_ids", [])
     if not isinstance(thread_id, str) or re.fullmatch(r"thread_[0-9a-f]{32}", thread_id) is None or not isinstance(ancestors, list) or any(
             not isinstance(value, str) or re.fullmatch(r"thread_[0-9a-f]{32}", value) is None for value in ancestors):
         raise bad_parameter("members", "invalid_thread_membership")
-    connection.execute("INSERT INTO thread_members VALUES(?,?,?,?,NULL,?,?)",
-        (thread_id, member["source_id"], member["exchange_id"], revision, member["day"], canonical(sorted(set(ancestors)))))
-    return True
+    return thread_id, canonical(sorted(set(ancestors)))
 
 
 def lookup_ready(connection):
