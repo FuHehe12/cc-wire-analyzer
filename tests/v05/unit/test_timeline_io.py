@@ -26,6 +26,39 @@ def content(value, name):
             "content_hash": hashlib.sha256(value.encode()).hexdigest(), "read_ref": name}
 
 
+def test_timeline_value_cache_is_bounded_local_and_still_checks_for_cancellation():
+    from types import SimpleNamespace
+    from ccwa.protocol.types import ContentRef
+    from ccwa.query.timeline_workers import TimelinePublisher
+
+    day = DayRef(uuid4(), "2026-05-30")
+    reads, active = [], True
+    def fetch(day, key, root, offset, length):
+        reads.append((key, root))
+        return {"text": key[0]*length, "total_chars": length}
+    def item(name, size=1):
+        return ContentRef("part", "content", size, size, "same-digest", name)
+    publisher = TimelinePublisher(None, SimpleNamespace(read_content=fetch), checkpoint=lambda: active)
+    work = SimpleNamespace(get=lambda bucket, key: (str(day.source_id), day.day.isoformat()))
+    read = publisher._reader(work, {day: "first"})
+    assert read(item("a")) == read(item("a")) == b"a"
+    assert read(item("b")) == b"b" and len(reads) == 2
+    for i in range(1024):
+        read(item(f"x{i}"))
+    read(item("a"))
+    assert reads.count(("a", "first")) == 2
+    for _ in range(2):
+        assert len(read(item("large", 4096))) == 4096
+    assert reads.count(("large", "first")) == 2
+    publisher._reader(work, {day: "next"})(item("a"))
+    assert reads[-1] == ("a", "next")
+    active = False
+    with pytest.raises(AppError) as stopped:
+        read(item("a"))
+    assert stopped.value.code == "busy"
+    assert stopped.value.details["reason"] == "timeline_cancelled"
+
+
 def test_batched_annotations_share_connection_and_keep_frozen_revision(system, monkeypatch):
     handles = [record(system) for _ in range(3)]
     artifacts = system[1]

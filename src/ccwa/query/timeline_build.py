@@ -113,7 +113,7 @@ def publish(publisher, work, roots, versions, capabilities, created, reader, ini
                     for content in refs(protocol):
                         copied = (generation, content["read_ref"])
                         if not work.has("copied", copied):
-                            batch.put(content, publisher._chunks(day, root, content))
+                            batch.put(content, publisher._chunks(day, root, content["read_ref"], content["unicode_chars"]))
                             work.put("copied", copied, True)
                     entities.append({"kind": "protocol", "id": sid, "data": protocol})
                     entities.append(timeline_entity(publisher, work, roots, step, reader))

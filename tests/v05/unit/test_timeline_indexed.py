@@ -61,6 +61,20 @@ def compare(tmp_path, steps):
                 [to_dict(r) for r in expected.pairing.results if r.step_id == sid], key=lambda r:r["occurrence_id"])
 
 
+def test_immediately_preceding_history_uses_the_ordered_row_only_when_ids_match(tmp_path, monkeypatch):
+    steps = cumulative_steps(8)
+    reader = reader_for(steps)
+    with TimelineSpool(tmp_path, encode, decode) as work:
+        for step in steps:
+            work.add_step(step)
+        indexed_context.prepare(work, reader)
+        with monkeypatch.context() as patch:
+            patch.setattr(work, "step", lambda _: pytest.fail("read the adjacent protocol twice"))
+            indexed_context.contexts(work, reader)
+        for a, b in zip(steps, steps[1:]):
+            assert work.get("contexts", b.step_id).predecessors == (a.step_id,)
+
+
 def test_indexed_matches_pure_rules_for_cumulative_and_copied_histories(tmp_path):
     compare(tmp_path, cumulative_steps(36))
     first = make_step(50, response=reply("one"))

@@ -5,9 +5,10 @@ refresh(staged_roots) accepts private completed protocol roots from replay_day.
 Unchanged days are read from published roots. No SQL, worker thread or polling
 is owned here. Run refresh in the replay scheduler after its parallel batch.
 """
+from functools import lru_cache
+
 from ccwa.core.errors import AppError
 from ccwa.core.ids import DayRef
-from ccwa.protocol.types import to_dict
 from ccwa.timeline.types import RULE_VERSION
 from ccwa.timeline.content import MissingContent
 from ccwa.store.read_session import FactReadSession
@@ -85,16 +86,7 @@ class TimelinePublisher:
         identity = {"work_format": 3, "rule_version": RULE_VERSION, "roots": [day.to_dict() | {"generation_ref": root} for day, root in roots.items()]}
         with timeline_spool(self.derived, encode, decode, self.check, identity) as work:
             count = work.phase("stage", lambda: stage(self, work, roots, facts))
-            def reader(content):
-                self.check()
-                location = work.get("locations", content.read_ref)
-                if location is None:
-                    raise MissingContent(content.read_ref)
-                day = DayRef(*location)
-                try:
-                    return b"".join(self._chunks(day, roots[day], to_dict(content)))
-                except AppError as error:
-                    raise MissingContent(content.read_ref) from error
+            reader = self._reader(work, roots)
             rebuild(work, reader)
             published = publish(self, work, roots, versions, capabilities, created, reader, initial)
             self.check()
@@ -108,12 +100,38 @@ class TimelinePublisher:
             work.complete = True
             return {"roots": published, "steps": count, "publication": publication}
 
-    def _chunks(self, day, root, content):
-        offset, total = 0, content["unicode_chars"]
+    def _reader(self, work, roots):
+        days = {(str(day.source_id), day.day.isoformat()): day for day in roots}
+
+        def fetch(content):
+            day = days.get(work.get("locations", content.read_ref))
+            if day is None:
+                raise MissingContent(content.read_ref)
+            return b"".join(self._chunks(day, roots[day], content.read_ref, content.unicode_chars))
+
+        # One frozen input vector only. The full reference, never the digest
+        # alone, distinguishes different occurrences and colliding values.
+        recent = lru_cache(maxsize=1024)(fetch)
+
+        def reader(content):
+            self.check()
+            try:
+                if content.unicode_chars is not None and content.unicode_chars <= 512:
+                    return recent(content)
+                return fetch(content)
+            except AppError as error:
+                raise MissingContent(content.read_ref) from error
+
+        return reader
+
+    def _chunks(self, day, root, read_ref, total):
+        offset = 0
         while total is None or offset < total:
             self.check()
             length = min(8192, total-offset) if total is not None else None
-            result = self.derived.read_content(day, content["read_ref"], root, offset, length)
+            result = self.derived.read_content(day, read_ref, root, offset, length)
+            if total is not None and total != result["total_chars"]:
+                raise AppError("integrity_failed", details={"reason": "content_length"})
             text = result["text"]
             total = result["total_chars"]
             if not text:

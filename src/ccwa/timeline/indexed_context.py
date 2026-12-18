@@ -46,7 +46,7 @@ def prepare(work, reader):
                 (step.step_id, f"{index:020d}"), (step.step_id, index), ordinal)
 
 
-def predecessors(work, step, reader, budget=ContextBudget()):
+def predecessors(work, step, reader, budget=ContextBudget(), *, adjacent=None):
     sid = step.step_id
     previous = next((p for p in step.parsed.request.server_history_refs if p.path == "/previous_response_id"), None)
     if previous and isinstance(previous.value, str):
@@ -82,7 +82,8 @@ def predecessors(work, step, reader, budget=ContextBudget()):
             break
         group = scope(step)+(step.parsed.protocol, size, digests[offset])
         for prior_id, candidate in work.linked("prefix", group):
-            prior = work.step(prior_id)
+            # The prefix index determines candidates. Adjacency is not evidence.
+            prior = adjacent if adjacent is not None and adjacent.step_id == prior_id else work.step(prior_id)
             if prior_id == sid or prior.order() >= step.order() or prior.parsed.request.model != step.parsed.request.model:
                 continue
             need = sum(ref.utf8_bytes for obj in (step, prior) for part in obj.parsed.parts
@@ -111,16 +112,18 @@ def predecessors(work, step, reader, budget=ContextBudget()):
 
 
 def contexts(work, reader):
+    adjacent = None
     for step in work.steps():
         sid, signals = step.step_id, work.get("signals", step.step_id)
         try:
             if work.has("missing", sid):
                 raise MissingContent(sid)
-            context = predecessors(work, step, reader)
+            context = predecessors(work, step, reader, adjacent=adjacent)
             classification = classify(step, signals, context, reader)
         except MissingContent:
             context = ContextCandidates(sid, (), (), (), "content_unavailable", 0, 0, 0)
             classification = RequestClassification("other", None, "content_unavailable", RULE_VERSION, "unresolved", (), reason="content_unavailable")
+        adjacent = step
         work.put("contexts", sid, context)
         work.put("classes", sid, classification)
         for relation in context.relations:
