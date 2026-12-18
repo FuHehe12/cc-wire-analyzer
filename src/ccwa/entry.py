@@ -60,8 +60,9 @@ def _registry():
     return registry
 
 
-def _parser() -> argparse.ArgumentParser:
-    registry = _registry()
+def _parser(registry=None) -> argparse.ArgumentParser:
+    if registry is None:
+        registry = _registry()
     parser = argparse.ArgumentParser(description="CC Wire Analyzer 0.5 engineering preview",
                                      formatter_class=argparse.RawDescriptionHelpFormatter,
                                      epilog="Use help for the operation index, or help <operation_id> --json for its contract.")
@@ -135,11 +136,10 @@ async def _serve(config, resources) -> int:
             signal.signal(value, handler)
 
 
-async def _query(config, operation: str, pairs: list[tuple[str, str]], path_values=None) -> int:
+async def _query(config, registry, operation: str, pairs: list[tuple[str, str]], path_values=None) -> int:
     import httpx
     from ccwa.app.discovery import verify
     from ccwa.app.files import read_json
-    registry = _registry()
     spec = registry.get(operation)
     if spec.audience != "shared" or spec.method != "GET":
         raise AppError("capability_required")
@@ -181,11 +181,10 @@ async def _query(config, operation: str, pairs: list[tuple[str, str]], path_valu
         return 1
 
 
-async def _invoke(config, operation, body, key, path_values=None):
+async def _invoke(config, registry, operation, body, key, path_values=None):
     import httpx
     from ccwa.app.discovery import verify
     from ccwa.app.files import read_json
-    registry = _registry()
     spec = registry.get(operation)
     if spec.audience != "shared" or spec.method != "POST":
         raise AppError("capability_required")
@@ -240,10 +239,10 @@ def main(argv: list[str] | None = None) -> int:
                     data = static_guide()
             print(render(data, "json" if help_args.json else "markdown"), end="\n")
             return 0
-        args = _parser().parse_args(argv)
+        registry = _registry()
+        args = _parser(registry).parse_args(argv)
         if (args.worker and not args.ccwa_update_helper) or (args.ccwa_update_helper and args.command is not None):
             raise AppError("bad_parameter", details={"reason": "invalid_update_helper_invocation"})
-        registry = _registry()
         if args.command == "schema":
             print(json.dumps(registry.export_schema(), ensure_ascii=False) if args.format == "json" else registry.export_jsdoc())
             return 0
@@ -289,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
             except (ValueError, UnicodeError):
                 raise AppError("bad_parameter", details={"field": "body", "reason": "invalid_json"}) from None
             paths = {name[5:]: value for name, value in vars(args).items() if name.startswith("path_") and value}
-            return asyncio.run(_invoke(config, args.operation, body, args.idempotency_key, paths))
+            return asyncio.run(_invoke(config, registry, args.operation, body, args.idempotency_key, paths))
         pairs = []
         for item in args.param:
             key, separator, value = item.partition("=")
@@ -300,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
             if key.startswith("field_") and values is not None:
                 pairs.extend((key[6:], value) for value in values)
         paths = {key[5:]: value for key, value in vars(args).items() if key.startswith("path_") and value is not None}
-        return asyncio.run(_query(config, args.operation, pairs, paths))
+        return asyncio.run(_query(config, registry, args.operation, pairs, paths))
     except AppError as error:
         print(json.dumps(error.to_dict(str(uuid4())), ensure_ascii=False), file=sys.stderr)
         return error.cli_exit_code
