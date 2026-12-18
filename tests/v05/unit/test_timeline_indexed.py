@@ -34,6 +34,51 @@ def test_compact_work_fields_reject_spoofed_and_incomplete_dtos(tmp_path):
         assert work.get("synthetic", "marker") == value
 
 
+def test_stream_coordinates_share_only_identical_exchange_keys(tmp_path):
+    from ccwa.protocol.types import OriginRef
+
+    key = make_step(1).parsed.exchange_key
+    other = make_step(2).parsed.exchange_key
+    refs = tuple(OriginRef(key, "response", json_pointer="/choices/0/delta/content", event_index=n,
+        decoded_span=(n, n+1) if n else None, raw_spans=((n, n+1), (n+4, n+5)) if n else (),
+        ready_arrival_seq=n+1, mapping="exact", operation="append", content_field="text", semantic_bytes=n)
+        for n in range(96))
+    old = {"$tuple": [encode(r) for r in refs]}
+    assert decode(json.loads(json.dumps(old))) == refs
+    packed = json.dumps(encode(refs))
+    assert packed.count(str(key.exchange_id)) == 1
+    assert decode(json.loads(packed)) == refs
+    with pytest.raises(ValueError):
+        decode(json.loads(packed) | {"rows": [[]]})
+    with pytest.raises(ValueError):
+        decode(json.loads(packed) | {"$origins": "not an exchange key"})
+    mixed = (*refs, "boundary", replace(refs[-1], exchange_key=other))
+    split = (refs[0], mixed[-1])
+    value = {"$origins": "input", "$arrivals": "text", "mixed": mixed, "split": split}
+    with TimelineSpool(tmp_path, encode, decode, identity={"sample": "stream"}) as work:
+        work.phase("stage", lambda: work.put("data", 1, (refs, value)))
+    with TimelineSpool(tmp_path, encode, decode, identity={"sample": "stream"}) as work:
+        assert work.get("data", 1) == (refs, value)
+        work.complete = True
+
+
+def test_many_arrival_times_preserve_every_clock_and_protocol_field(tmp_path):
+    from ccwa.timeline.types import TimePoint
+
+    base = make_step(13, headers=cc_headers())
+    arrivals = tuple((n, TimePoint("run" if n % 2 else "other", n*13, None if n % 3 else 0))
+                     for n in range(1, 101))
+    step = replace(base, arrivals=arrivals)
+    old = {"$tuple": [encode(p) for p in arrivals]}
+    assert decode(json.loads(json.dumps(old))) == arrivals
+    assert len(json.dumps(encode(arrivals))) < len(json.dumps(old))
+    with TimelineSpool(tmp_path, encode, decode) as work:
+        work.add_step(step)
+        assert work.step(base.step_id) == step
+        assert list(work.steps()) == [step]
+    compare(tmp_path, [step])
+
+
 def compare(tmp_path, steps):
     reader = reader_for(steps)
     expected = reference(steps)
