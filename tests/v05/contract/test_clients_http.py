@@ -57,8 +57,15 @@ def test_force_kill_interrupts_connection_then_restart_restores_owned_config(ser
             return client.post(selected["proxy_url"]+"/v1/messages", json={"stream": True, "messages": []},
                 headers={"X-Fixture-Mode": "infinite"})
     with ThreadPoolExecutor(max_workers=1) as executor:
+        deadline = time.monotonic()+5
         pending = executor.submit(request)
         assert fake_upstream.first_sent.wait(5)
+        # A network write can precede the asynchronous recorder's first
+        # commit. Crash a live stream with a known durable exchange.
+        active = eventually(server, "/api/steps?limit=1", lambda page: bool(page["data"]["items"]),
+                            timeout=deadline-time.monotonic())["data"]["items"][0]
+        assert active["capture_state"] == "recording"
+        assert not pending.done()
         server.finish()
         with pytest.raises(httpx.HTTPError):
             pending.result(timeout=6)
@@ -74,6 +81,7 @@ def test_force_kill_interrupts_connection_then_restart_restores_owned_config(ser
     assert runtime(restarted)["previous_exit"]["reason"] == "unclean"
     assert runtime(restarted)["recording_sessions"] == []
     page = eventually(restarted, "/api/steps?limit=5", lambda value: bool(value["data"]["items"]))
+    assert page["data"]["items"][0]["step_id"] == active["step_id"]
     assert page["data"]["items"][0]["capture_state"] == "partial"
     fresh_token = restarted.exchange()["ui_token"]
     active = restarted.request("GET", "/api/ui/lines", headers={"X-CCWA-UI-Token": fresh_token}).json()["data"]["items"]
