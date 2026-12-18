@@ -204,3 +204,44 @@ def test_incremental_protocol_reads_changed_exchanges_including_late_response(sy
     assert store.read_entity(day, "protocol", pending.step_id, partial)["normalized"]["coverage"]["state"] != "complete"
     assert list(SearchIndex(store).candidates(day, new, ["late response"], step_id=pending.step_id))
     assert not list(SearchIndex(store).candidates(day, old, ["late response"], step_id=pending.step_id))
+
+
+def test_chat_usage_is_frozen_at_publication_even_after_the_response_is_saved(system):
+    from ccwa.query.reads import ReadService
+
+    raw, artifacts, store = system[:3]
+    reads = ReadService(raw, store, artifacts)
+    period = {"since": "2026-05-30T00:00:00Z", "until": "2026-06-01T00:00:00Z"}
+    handle = raw.begin({"line_id": "line", "method": "POST", "path": "/v1/chat/completions",
+        "upstream_safe": "https://api.z.ai", "headers": [("content-type", "application/json")],
+        "started_utc_us": 1780185500000000})
+    raw.offer(handle, "request", b'{"model":"synthetic","messages":[{"role":"user","content":"sum"}],"stream":false}')
+    raw.event(handle, "request_body_end")
+    raw.event(handle, "upstream_send_end")
+    assert raw.flush()
+    publish(system)
+    sending = reads.read("steps.list", period)
+    row, = sending["data"]["items"]
+    assert (row["status"], row["capture_state"]) == ("pending", "recording")
+
+    response = (b'{"choices":[{"index":0,"message":{"role":"assistant","content":"3"},"finish_reason":"stop"}],'
+                b'"usage":{"prompt_tokens":10,"completion_tokens":4,"completion_tokens_details":{"reasoning_tokens":2}}}')
+    raw.event(handle, "response_headers", {"status_code": 200}, headers=(("content-type", "application/json"),))
+    raw.offer(handle, "response", response)
+    raw.finish(handle, status_code=200)
+    assert raw.flush()
+    assert raw.read_raw(handle.step_id, "response").bytes == response
+    saved = reads.read("steps.list", period)
+    row, = saved["data"]["items"]
+    assert (row["status"], row["capture_state"], row["parse_state"]) == ("unknown", "complete", "partial")
+    keys = ("input_total", "output", "reasoning")
+    assert all(row["usage"][key] is None for key in keys)
+
+    publish(system)
+    current, = reads.read("steps.list", period)["data"]["items"]
+    assert current["step_id"] == handle.step_id and current["status"] == "ok"
+    assert current["parse_state"] == "complete"
+    assert [current["usage"][key] for key in keys] == [10, 4, 2]
+    for earlier in (sending, saved):
+        again = reads.read("steps.list", {"snapshot_id": earlier["snapshot_id"]})
+        assert again["data"] == earlier["data"]
