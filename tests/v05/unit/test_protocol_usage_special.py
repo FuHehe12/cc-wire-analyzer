@@ -69,6 +69,7 @@ def test_unknown_cache_write_overlap_does_not_guess_uncached():
 @pytest.mark.parametrize("upstream,provider,field", [
     ("https://api.deepseek.com", "deepseek", "reasoning_content"),
     ("https://opencode.ai/zen/go/v1", "opencode", "reasoning_content"),
+    ("https://opencode.ai/zen/go/v1", "opencode", "reasoning"),
     ("https://dashscope.aliyuncs.com", "qwen", "reasoning_content"),
     ("https://api.z.ai", "zhipu", "reasoning_content"),
     ("https://api.moonshot.cn", "kimi", "reasoning_content"),
@@ -96,6 +97,35 @@ def test_go_full_chat_reasoning_and_usage_are_independent_and_domain_bound():
     spoof = parse_exchange(exchange("chat", response=response, upstream="https://opencode.ai.example.invalid"))
     assert spoof.provider is None and not response_parts(spoof, "reasoning")
     assert [u.reason_code for u in spoof.unknowns] == ["unknown_field"]
+
+
+def test_go_short_reasoning_deltas_keep_separate_sources_and_usage():
+    events = [{"choices": [{"index": 0, "delta": {"reasoning": "one "}}]},
+              {"choices": [{"index": 0, "delta": {"reasoning": "two"}}]},
+              {"choices": [{"index": 0, "delta": {"content": "answer"}, "finish_reason": "stop"}]},
+              {"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 5,
+                  "completion_tokens_details": {"reasoning_tokens": 2}, "total_tokens": 25}}]
+    out = chat(events, "https://opencode.ai/zen/go/v1")
+    assert out.coverage.state == "complete" and out.provider == "opencode"
+    assert [read(out, p.payload["content"]) for p in response_parts(out, "text")] == ["answer"]
+    thought, = response_parts(out, "reasoning")
+    assert thought.payload["visibility"] == "plain" and read(out, thought.payload["content"]) == "one two"
+    refs = [r for r in thought.source_refs if r.content_field == "content"]
+    assert [r.semantic_bytes for r in refs] == [4, 3] and len({r.event_index for r in refs}) == 2
+    assert all(r.json_pointer == "/choices/0/delta/reasoning" for r in refs)
+    assert out.response.usage.reasoning == 2 and out.response.usage.output == 5
+    other = chat(events, "https://opencode.ai.example.invalid")
+    assert other.provider is None and not response_parts(other, "reasoning")
+    assert [u.reason_code for u in other.unknowns] == ["unknown_field", "unknown_field"]
+
+
+def test_go_short_reasoning_rejects_non_text_and_keeps_unknown_fields():
+    out = chat([{"choices": [{"index": 0, "delta": {"reasoning": {"text": "not plain"},
+        "other_extension": 3, "reasoning_content": "valid"}, "finish_reason": "stop"}]}],
+        "https://opencode.ai/zen/go/v1")
+    assert [read(out, p.payload["content"]) for p in response_parts(out, "reasoning")] == ["valid"]
+    assert {u.protocol_path: u.reason_code for u in out.unknowns} == {
+        "/choices/0/delta/other_extension": "unknown_field", "/choices/0/delta/reasoning": "invalid_delta"}
 
 
 def test_claude_effort_beta_is_known_without_suppressing_unknown_betas():
