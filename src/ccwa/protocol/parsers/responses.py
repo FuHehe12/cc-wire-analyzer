@@ -36,7 +36,8 @@ def response_item(b, doc, value, path, stable, *, operation="finalize", complete
             state.payload["visibility"] = "encrypted"
             b.field(state, "content", value["encrypted_content"], doc.ref(pointer(path, "encrypted_content"), operation))
     elif raw_type in CALL_TYPES:
-        call(b, doc, value, path, cid, stable=stable + "/call", complete=complete, operation=operation)
+        call(b, doc, value, path, cid, stable=stable + "/call", complete=complete,
+             operation=operation, inspected=True)
     else:
         block(b, doc, value, path, cid, stable=stable + "/value", complete=complete, operation=operation)
     return cid

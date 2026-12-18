@@ -280,3 +280,48 @@ def test_full_chat_metadata_does_not_hide_future_stream_fields():
     go = chat([{"choices": [choice | {"stop_reason": None}]}], "https://opencode.ai/zen/go/v1")
     assert any(u.protocol_path == "/request_id" for u in glm.unknowns)
     assert any(u.protocol_path == "/choices/0/stop_reason" for u in go.unknowns)
+
+
+@pytest.mark.parametrize("kind,execution", [("tool_use", "client"), ("server_tool_use", "server")])
+def test_messages_history_cache_control_belongs_to_the_tool_block(kind, execution):
+    tool = {"type": kind, "id": "tool_1", "name": "read", "input": {"path": "fixture"},
+            "cache_control": {"type": "ephemeral"}, "caller": {"type": "direct"}}
+    request = {"model": "model", "max_tokens": 32, "messages": [{"role": "assistant", "content": [tool]}]}
+    out = parse_exchange(exchange(request=request))
+    assert out.coverage.state == "complete" and not out.unknowns
+    part, = [p for p in out.parts if p.kind == "tool_call"]
+    assert (part.payload["execution"], part.payload["call_id"], part.payload["name"]) == (execution, "tool_1", "read")
+    assert read(out, part.payload["arguments"]) == '{"path":"fixture"}'
+    tool["future_field"] = 1
+    newer = parse_exchange(exchange(request=request))
+    assert [(u.protocol_path, u.reason_code) for u in newer.unknowns] == [
+        ("/messages/0/content/0/future_field", "unknown_field")]
+
+
+def test_messages_duplicate_key_in_tool_block_reported_once():
+    response = (b'{"type":"message","role":"assistant","stop_reason":"tool_use","content":['
+                b'{"type":"tool_use","id":"tool_1","name":"first","name":"last","input":{}}]}')
+    out = parse_exchange(exchange(response=response))
+    assert [(u.protocol_path, u.reason_code) for u in out.unknowns] == [
+        ("/content/0/name", "duplicate_json_key")]
+    assert response_parts(out, "tool_call")[0].payload["name"] == "last"
+
+
+def test_responses_call_keeps_unknown_item_field_once():
+    response = complete_body("responses")
+    response["output"] = [{"type": "function_call", "id": "item_1", "call_id": "tool_1",
+                           "name": "read", "arguments": "{}", "cache_control": {"type": "ephemeral"}}]
+    out = parse_exchange(exchange("responses", response=response))
+    assert [(u.protocol_path, u.reason_code) for u in out.unknowns] == [
+        ("/output/0/cache_control", "unknown_field")]
+
+
+def test_chat_call_checks_wrapper_and_nested_function_separately():
+    response = complete_body("chat")
+    response["choices"][0]["message"]["tool_calls"] = [
+        {"type": "function", "id": "tool_1", "cache_control": {"type": "ephemeral"},
+         "function": {"name": "read", "arguments": "{}", "future_field": 42}}]
+    out = parse_exchange(exchange("chat", response=response))
+    assert [(u.protocol_path, u.reason_code) for u in out.unknowns] == [
+        ("/choices/0/message/tool_calls/0/cache_control", "unknown_field"),
+        ("/choices/0/message/tool_calls/0/function/future_field", "unknown_field")]

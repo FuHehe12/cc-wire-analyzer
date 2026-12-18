@@ -4,7 +4,7 @@
 Only this module declares protocol vocabulary. Arbitrary tool names, schemas,
 and user payloads are not protocol vocabulary and are never recursively scanned.
 """
-KNOWN_SET_VERSION = "2026-12-18.5"
+KNOWN_SET_VERSION = "2026-12-18.6"
 
 REQUEST_FIELDS = {
     "messages": frozenset("model messages system tools tool_choice max_tokens stream metadata stop_sequences temperature top_p top_k thinking output_config service_tier container context_management cache_control betas".split()),

@@ -37,7 +37,8 @@ def block(builder, doc, value, path, cid, *, stable=None, complete=True, operati
         state.payload["visibility"] = "redacted"
         builder.field(state, "content", value.get("data", ""), doc.ref(pointer(path, "data"), operation))
     elif raw_type in CALL_TYPES:
-        state = call(builder, doc, value, path, cid, stable=stable, complete=complete, operation=operation)
+        state = call(builder, doc, value, path, cid, stable=stable, complete=complete,
+                     operation=operation, inspected=True)
     elif raw_type in RESULT_TYPES:
         state = result(builder, doc, value, path, cid, stable=stable, operation=operation)
     elif raw_type in MEDIA_TYPES:
@@ -63,7 +64,7 @@ def other(b, doc, value, path, cid, stable, reason, recognized=False):
     return state
 
 
-def call(b, doc, value, path, cid, *, stable=None, complete=True, operation="finalize"):
+def call(b, doc, value, path, cid, *, stable=None, complete=True, operation="finalize", inspected=False):
     stable = path if stable is None else stable
     state = b.part(cid, stable, "tool_call", doc.ref(path, operation))
     raw_type = value.get("type", "function")
@@ -74,7 +75,9 @@ def call(b, doc, value, path, cid, *, stable=None, complete=True, operation="fin
         b.unknown_value(doc, path, value, reason="invalid_tool_call")
         function = {}
     fp = pointer(path, "function") if "function" in value else pointer(path, "custom") if "custom" in value else path
-    b.inspect(doc, value, path, "call" if "function" in value else "item")
+    # Messages blocks and Responses items already checked the outer fields in their own context.
+    if not inspected:
+        b.inspect(doc, value, path, "call" if "function" in value else "item")
     if fp != path:
         b.inspect(doc, function, fp, "function")
     execution = "server" if raw_type in {"server_tool_use", "mcp_call", "web_search_call", "file_search_call", "code_interpreter_call"} else "client"
