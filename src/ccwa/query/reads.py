@@ -12,7 +12,7 @@ from ccwa.core.ids import DayRef, decode_step_id
 from ccwa.core.scope import Scope, PageRequest, parse_scope_page, parse_timestamp
 from ccwa.query.cursors import Cursors, canonical
 from ccwa.query.filtering import matches, coverage
-from ccwa.query.projections import summary, descriptors, part_index
+from ccwa.query.projections import summary, descriptors, part_index, source_page, SOURCE_PREVIEW
 from ccwa.store.read_session import read_records
 
 
@@ -145,7 +145,10 @@ class ReadService:
         token = self.cursors.encode(operation, context["snapshot_id"], position | {"options": extras},
             params={"scope": scope.to_dict(), "options": extras, "path": path},
             expires_at=context["expires_at"]/1_000_000, budget=budget)
-        return "/api/steps?"+urlencode({"cursor": token})
+        route = "/api/steps"
+        if operation == "steps.part":
+            route += f"/{path['id']}/parts/{quote(path['part'], safe='')}"
+        return route+"?"+urlencode({"cursor": token})
 
     def read(self, operation, arguments):
         with self.derived.read_session():
@@ -187,7 +190,7 @@ class ReadService:
             data = {"step_id": path["id"], "direction": direction,
                     "parts": self.descriptors(record, normalized, generation, context, direction=direction) if normalized else []}
         elif operation == "steps.part":
-            return self.read_part(context, page, extras, path, record, normalized, generation, stats)
+            return self.read_part(context, scope, page, extras, position, path, record, normalized, generation, stats)
         else:
             raise AppError("unknown_operation")
         return self.outline_page(operation, data, record, normalized, generation, context, scope, page, extras, position, path, stats)
@@ -297,7 +300,7 @@ class ReadService:
         link = None if finished else self.cursor_link("steps.list", context, scope, page, extras, path, {"last": before, "stats": stats})
         return self.envelope({"items": items}, context, stats, link)
 
-    def read_part(self, context, page, extras, path, record, normalized, generation, stats):
+    def read_part(self, context, scope, page, extras, position, path, record, normalized, generation, stats):
         if normalized is None:
             raise AppError("capability_unavailable", details={"state": "building"})
         candidates = [item for item in part_index(normalized) if item["ref"]["part_id"] == path["part"]
@@ -307,8 +310,16 @@ class ReadService:
         if len(candidates) != 1:
             raise AppError("bad_parameter", details={"field": "field", "reason": "ambiguous_part_field"})
         item = candidates[0]
-        offset = extras.get("offset_chars", 0)
         total = item["ref"]["unicode_chars"]
+        origins = item["part"]["source_refs"]
+        # A source continuation returns coordinates only. It never replays text
+        # or changes the character offset of a separate next.parts link.
+        start = position.get("source_offset", 0)
+        offset = total if start else extras.get("offset_chars", 0)
+        # Estimate an initial batch for long metadata lists. The serialized
+        # envelope below (including the signed link) is the actual byte limit.
+        take = max(1, page.max_bytes//128) if start or page.view == "full" else SOURCE_PREVIEW
+        take = min(take, len(origins)-start)
         length = min(extras.get("length_chars", 65536), max(0, total-offset))
         if offset > total:
             raise AppError("range_invalid")
@@ -317,13 +328,20 @@ class ReadService:
             content["text"] = page_text(content["text"], length, complete=offset+len(content["text"]) == total)
             next_offset = offset+len(content["text"])
             link = f"/api/steps/{path['id']}/parts/{quote(path['part'], safe='')}?"+urlencode({"field": item["ref"]["field"],
-                "snapshot_id": context["snapshot_id"], "offset_chars": next_offset, "max_bytes": page.max_bytes}) if next_offset < total else None
+                "snapshot_id": context["snapshot_id"], "offset_chars": next_offset,
+                "max_bytes": page.max_bytes, "view": page.view}) if next_offset < total else None
+            more = self.cursor_link("steps.part", context, scope, page, extras, path,
+                {"source_offset": start+take}) if start+take < len(origins) else None
             data = {"part_id": path["part"], "field": item["ref"]["field"], "offset_chars": offset,
                 "text": content["text"], "total_chars": content["total_chars"], "is_last": next_offset == total,
-                "content_hash": content["content_hash"], "source_refs": item["part"]["source_refs"]}
+                "content_hash": content["content_hash"], **source_page(origins, start, take),
+                "source_refs_offset": start, "source_refs_next": more}
             result = self.envelope(data, context, stats, parts=[link] if link else [])
             if len(canonical(result)) <= page.max_bytes:
                 return result
+            if take > 1 and (start or take > SOURCE_PREVIEW or take < len(origins) or length <= 1):
+                take //= 2
+                continue
             if length <= 1:
                 raise AppError("input_too_large", details={"field": "max_bytes", "reason": "minimum_part_budget"})
             length //= 2

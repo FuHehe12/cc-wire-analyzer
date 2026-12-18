@@ -10,7 +10,7 @@ from ccwa.core.errors import AppError
 from ccwa.core.ids import DayRef
 from ccwa.query.cursors import canonical
 from ccwa.query.filtering import matches, coverage
-from ccwa.query.projections import part_index
+from ccwa.query.projections import part_index, source_page
 from ccwa.query.reads import restored_scope
 from ccwa.store.read_session import read_records, FactReadSession
 from ccwa.store.search import SearchIndex
@@ -154,7 +154,7 @@ def search(service, batch, state, row, parsed, day, root, options, context, chec
                 "session_id": row["session_id"], "client_session_id": row["client_session_id"],
                 "thread_id": row["thread_id"],
                 "part_id": ref["part_id"], "field": ref["field"], "zone": candidate["zone"],
-                "start_char": start, "end_char": end, "snippet": snippet, "source_refs": item["part"]["source_refs"],
+                "start_char": start, "end_char": end, "snippet": snippet, **source_page(item["part"]["source_refs"]),
                 "match_kind": options["match"], "read_link": service.reads.timeline.part_link(row["step_id"], ref, context["snapshot_id"])})
 
 

@@ -88,7 +88,9 @@ def register_reads(registry, handler):
          {"field": TEXT, "offset_chars": COUNT, "length_chars": {"type": "integer", "minimum": 1, "maximum": 1048576}},
          object_schema({"part_id": TEXT, "field": TEXT, "offset_chars": COUNT, "text": TEXT,
             "total_chars": COUNT, "is_last": {"type": "boolean"}, "content_hash": TEXT,
-            "source_refs": {"type": "array", "items": {"type": "object"}}}))]
+            "source_refs": {"type": "array", "items": {"type": "object"}},
+            "source_refs_total": COUNT, "source_refs_truncated": {"type": "boolean"},
+            "source_refs_offset": COUNT, "source_refs_next": NULLTEXT}))]
     for operation, path, description, questions, extra, result in rows:
         registry.register(OperationSpec(operation, "GET", path, description, ("PRO-05", "SEQ-05", "APP-04"),
             questions, parameters(extra=extra), page_schema(result)),

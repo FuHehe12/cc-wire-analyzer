@@ -5,6 +5,16 @@ from urllib.parse import quote, urlencode
 from ccwa.query.filtering import timestamp
 
 
+# SSE deltas can have more source coordinates than content bytes.
+SOURCE_PREVIEW = 4
+
+
+def source_page(origins, offset=0, limit=SOURCE_PREVIEW):
+    shown = origins[offset:offset+limit]
+    return {"source_refs": shown, "source_refs_total": len(origins),
+            "source_refs_truncated": len(shown) < len(origins)}
+
+
 def refs(value):
     if isinstance(value, dict):
         if {"read_ref", "content_hash", "part_id", "field", "utf8_bytes"} <= value.keys():

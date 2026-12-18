@@ -4,6 +4,7 @@ from ccwa.analysis.stats import empty_counts, USAGE
 from ccwa.core.text_boundary import page_text
 from ccwa.core.errors import AppError
 from ccwa.query.cursors import canonical
+from ccwa.query.projections import source_page
 
 
 def result_page(service, operation, context, scope, page, options, path, position, run):
@@ -19,6 +20,9 @@ def result_page(service, operation, context, scope, page, options, path, positio
         links, items, fragment_more, fragment_end = [], [], False, 0
         for row in selected:
             item = dict(row["data"])
+            if operation == "search.list" and "source_refs_total" not in item:
+                # Older frozen searches stored the whole coordinate list per hit.
+                item.update(source_page(item["source_refs"]))
             if operation == "unknowns.list" and series == "correlations":
                 from ccwa.analysis.radar import association
                 item = association(item, run["state"]["summary"])
