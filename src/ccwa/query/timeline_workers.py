@@ -57,7 +57,7 @@ class TimelinePublisher:
         from ccwa.timeline.codec import encode, decode
         from ccwa.timeline.indexed import rebuild
         staged = {(r["source_id"], r["day"]): r["generation_ref"] for r in staged_roots}
-        initial = set()
+        initial, revisable = set(), set()
         roots, originals, versions, capabilities = {}, {}, {}, {}
         for item in self.raw.get_days():
             if item["state"] != "ready" or source_ids is not None and item["source_id"] not in source_ids:
@@ -78,6 +78,10 @@ class TimelinePublisher:
                     and set(info["capabilities"]) == {"protocol", "search"}
                     and self.derived.can_extend_protocol(day, root)):
                 initial.add(day)
+            elif (staged and self.builtin_search and old and old["generation_id"] == root["generation_id"]
+                    and info["versions"].get("replay") and info["versions"].get("timeline") == RULE_VERSION
+                    and set(info["capabilities"]) == {"protocol", "search", "timeline"}):
+                revisable.add(day)
             versions[day] = info["versions"] | {"timeline": RULE_VERSION}
             capabilities[day] = sorted(set(info["capabilities"]) | {"timeline"})
         if not roots:
@@ -88,7 +92,7 @@ class TimelinePublisher:
             count = work.phase("stage", lambda: stage(self, work, roots, facts))
             reader = self._reader(work, roots)
             rebuild(work, reader)
-            published = publish(self, work, roots, versions, capabilities, created, reader, initial)
+            published = publish(self, work, roots, versions, capabilities, created, reader, initial, revisable)
             self.check()
             if any(self.derived.get_generation(day) != old for day, old in originals.items()):
                 raise AppError("revision_conflict", details={"reason": "timeline_input_changed"})

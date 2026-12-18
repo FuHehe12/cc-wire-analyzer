@@ -150,6 +150,26 @@ class DerivedStore:
             for ref in references:
                 verify_content(db, root, ref, check)
 
+    def at_head(self, day, root):
+        """A private revision after the published root may have an incomplete search index."""
+        self.validate_ref(day, root)
+        with self._read_connection(day) as db:
+            return db.execute("""SELECT 1 FROM generations WHERE generation_id=?
+                AND cache_revision=? AND state='ready'""",
+                (root["generation_id"], root["cache_revision"])).fetchone() is not None
+
+    def can_revise_timeline(self, day, root, watermarks):
+        current = {(v["source_id"], v["day"]): v["commit_seq"] for v in watermarks}
+        if any(current.get((v["source_id"], v["day"]), -1) < v["commit_seq"] for v in root["raw_watermarks"]):
+            return False
+        if not self.at_head(day, root):
+            return False
+        # Compact by rebuilding when closed intervals outnumber two live copies.
+        with self._read_connection(day) as db:
+            closed, live = db.execute("""SELECT count(valid_to_revision),count(*)-count(valid_to_revision)
+                FROM entities WHERE generation_id=? AND kind='timeline'""", (root["generation_id"],)).fetchone()
+        return closed < 2*max(live, 1)
+
     def can_extend_protocol(self, day, root):
         self.validate_ref(day, root)
         with self._read_connection(day) as db:
@@ -158,27 +178,28 @@ class DerivedStore:
         return (row is not None and row[0] == root["cache_revision"]
                 and "timeline" not in json.loads(row[2]) and not json.loads(row[1])["timeline"]["enabled"])
 
-    def extend_protocol(self, day, root, version, watermarks, batches):
-        """Append a private first timeline, preserving every older protocol revision."""
+    def extend_protocol(self, day, root, version, watermarks, batches, *, replace=False):
+        """Stage a complete timeline, preserving every older published revision."""
         self.validate_ref(day, root)
-        if not version or self.get_generation(day) is not None:
+        active = self.get_generation(day)
+        if not version or (active and active["generation_id"]) != (root["generation_id"] if replace else None):
             raise AppError("revision_conflict")
         prepared = (self._encode_batch(batch) for batch in batches)
         return self._publish(day, root["generation_id"], prepared, watermarks, root["cache_revision"],
-            activate=False, initial_timeline=version)
+            activate=False, timeline_version=version, replace=replace)
 
     def publish_revision(self, day, generation_id, *, entities, raw_watermarks, expected_revision=None, activate=True):
         return self._publish(day, generation_id, self._encode_batch(entities),
             raw_watermarks, expected_revision, activate)
 
-    def _publish(self, day, generation_id, batches, raw_watermarks, expected_revision, activate, initial_timeline=None):
+    def _publish(self, day, generation_id, batches, raw_watermarks, expected_revision, activate, timeline_version=None, replace=False):
         vector = self._validate_vector(raw_watermarks)
         if not any(item["source_id"] == str(day.source_id) and item["day"] == day.day.isoformat() for item in vector):
             raise bad_parameter("raw_watermarks", "own_day_required")
         with opened(self._path(day)) as connection:
             entity_codec.schema(connection, upgrade=True)
         from ccwa.store.derived_io import revision_writer
-        staged = batches if initial_timeline is not None else None
+        staged = batches if timeline_version is not None else None
         with opened(self._path(day)) as connection, revision_writer(connection, generation_id, expected_revision, staged):
             row = connection.execute("SELECT * FROM generations WHERE generation_id=?", (generation_id,)).fetchone()
             if row is None or row["state"] in ("failed", "retired"):
@@ -192,9 +213,15 @@ class DerivedStore:
             revision = row["cache_revision"]+1
             from ccwa.store.content import publish_content_refs
             states = json.loads(row["capabilities_json"])
-            if initial_timeline is not None and (states["timeline"]["enabled"] or "timeline" in json.loads(row["versions_json"])):
-                raise AppError("revision_conflict")
-            if initial_timeline is not None:
+            if timeline_version is not None:
+                versions = json.loads(row["versions_json"])
+                if replace:
+                    if not states["timeline"]["enabled"] or versions.get("timeline") != timeline_version:
+                        raise AppError("revision_conflict")
+                    from ccwa.store.derived_io import replace_timeline
+                    replace_timeline(connection, generation_id, revision)
+                elif states["timeline"]["enabled"] or "timeline" in versions:
+                    raise AppError("revision_conflict")
                 connection.execute("""INSERT INTO entities
                     SELECT ?, 'timeline', entity_id, ?, NULL, payload, codec, compact FROM initial_timeline""",
                     (generation_id, revision))
@@ -206,14 +233,15 @@ class DerivedStore:
                                        (revision, generation_id, kind, entity_id))
                     connection.execute("INSERT INTO entities VALUES(?,?,?,?,NULL,?,?,?)", (generation_id, kind, entity_id, revision, payload, codec, compact))
             connection.execute("INSERT INTO revisions VALUES(?,?,?,?)", (generation_id, revision, canonical(vector), self.clock_us()))
-            if initial_timeline is not None:
+            if timeline_version is not None:
                 missing = connection.execute("""SELECT entity_id FROM entities
                     WHERE generation_id=? AND kind IN ('protocol','timeline') AND valid_to_revision IS NULL
                     GROUP BY entity_id HAVING count(*) != 2 LIMIT 1""", (generation_id,)).fetchone()
                 if missing:
                     raise AppError("integrity_failed", details={"reason": "incomplete_timeline"})
-                versions = json.loads(row["versions_json"]) | {"timeline": initial_timeline}
-                states["timeline"].update(enabled=True, version=initial_timeline, from_revision=revision)
+            if timeline_version is not None and not replace:
+                versions["timeline"] = timeline_version
+                states["timeline"].update(enabled=True, version=timeline_version, from_revision=revision)
                 connection.execute("UPDATE generations SET versions_json=? WHERE generation_id=?",
                     (canonical(versions), generation_id))
             for value in states.values():

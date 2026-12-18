@@ -84,14 +84,15 @@ def initial_batches(publisher, work, roots, day, reader):
         yield entities
 
 
-def publish(publisher, work, roots, versions, capabilities, created, reader, initial):
+def publish(publisher, work, roots, versions, capabilities, created, reader, initial, revisable):
     vector = [next(v for v in root["raw_watermarks"] if v["source_id"] == str(day.source_id) and v["day"] == day.day.isoformat()) for day, root in roots.items()]
     published = []
     for day, root in roots.items():
         publisher.check()
-        if day in initial:
+        replace = day in revisable and publisher.derived.can_revise_timeline(day, root, vector)
+        if day in initial or replace:
             ref = publisher.derived.extend_protocol(day, root, versions[day]["timeline"], vector,
-                initial_batches(publisher, work, roots, day, reader))
+                initial_batches(publisher, work, roots, day, reader), replace=replace)
             published.append(day.to_dict() | {"generation_ref": ref})
             continue
         generation = publisher.derived.create_generation(day, versions[day], capabilities[day])

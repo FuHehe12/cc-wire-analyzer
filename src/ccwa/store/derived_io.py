@@ -94,6 +94,23 @@ def content_batch(store, day, generation):
         connection.close()
 
 
+def replace_timeline(connection, generation, revision):
+    """Keep matching intervals open, without letting an omitted prior row hide a gap."""
+    missing = connection.execute("""SELECT entity_id FROM entities
+        WHERE generation_id=? AND kind='protocol' AND valid_to_revision IS NULL
+        EXCEPT SELECT entity_id FROM initial_timeline LIMIT 1""", (generation,)).fetchone()
+    if missing:
+        raise AppError("integrity_failed", details={"reason": "incomplete_timeline"})
+    connection.execute("""DELETE FROM initial_timeline AS t WHERE EXISTS (
+        SELECT 1 FROM entities e WHERE e.generation_id=? AND e.kind='timeline'
+        AND e.entity_id=t.entity_id AND e.valid_to_revision IS NULL
+        AND e.payload_json IS t.payload AND e.payload_codec IS t.codec AND e.compact_json IS t.compact)""",
+        (generation,))
+    connection.execute("""UPDATE entities SET valid_to_revision=? WHERE generation_id=? AND kind='timeline'
+        AND valid_to_revision IS NULL AND entity_id IN (SELECT entity_id FROM initial_timeline)""",
+        (revision, generation))
+
+
 @contextmanager
 def revision_writer(connection, generation, revision, staged):
     """Encode private batches in a connection-local temp table before taking the write lock."""

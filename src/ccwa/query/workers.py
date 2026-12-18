@@ -189,7 +189,8 @@ class ReplayWorkers:
         root = self.derived.get_generation(day)
         info = self.derived.generation_info(day, root) if root else None
         reusable = info and ("timeline" not in info["capabilities"] or self.derived.cache.timeline_ready({str(day.source_id)}))
-        if not force and reusable and {k: v for k, v in info["versions"].items() if k != "timeline"} == VERSIONS:
+        if (not force and reusable and {k: v for k, v in info["versions"].items() if k != "timeline"} == VERSIONS
+                and self.derived.at_head(day, root)):
             generation = root["generation_id"]
         else:
             generation = self.derived.create_generation(day, VERSIONS, ("protocol", "search"))
@@ -198,6 +199,7 @@ class ReplayWorkers:
         vector = {(v["source_id"], v["day"]): v for v in root["raw_watermarks"]} if root else {}
         vector[watermark["source_id"], watermark["day"]] = watermark
         vector = sorted(vector.values(), key=lambda v: (v["source_id"], v["day"]))
+        published = root
         before = None
         while self.check_work():
             records = facts.list_records_at(context, limit=32, before_ingest_seq=before)
@@ -214,9 +216,9 @@ class ReplayWorkers:
                     fingerprint = hashlib.sha256(canonical({key: record[key] for key in
                         ("events", "headers", "body", "capture_state", "status_code", "transport_end")})).hexdigest()
                     previous = None
-                    if root:
+                    if published:
                         try:
-                            previous = self.derived.read_entity(day, "protocol", record["step_id"], root)
+                            previous = self.derived.read_entity(day, "protocol", record["step_id"], published)
                         except AppError as error:
                             if error.code != "not_found":
                                 raise
