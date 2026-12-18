@@ -106,12 +106,14 @@ class ChunkCodec:
         standalone = zstd.ZstdCompressor(level=3).compress(raw)
         result = {"codec": "zstd", "dictionary_chunk_id": None, "dependency_depth": 0,
                   "raw_len": len(raw), "stored_bytes": standalone, "raw_sha256": sha}
-        candidates = self.connection.execute("""SELECT c.chunk_id,c.dependency_depth FROM body_ranges r
-          JOIN exchanges e ON e.exchange_id=r.exchange_id JOIN body_chunks c ON c.chunk_id=r.chunk_id
-          WHERE e.line_id=? AND r.direction=? AND c.raw_len BETWEEN ? AND ?
-          AND ABS(r.body_offset/65536-?)<=2 AND c.dependency_depth<4 AND c.commit_seq<=?
-          GROUP BY c.chunk_id ORDER BY c.commit_seq DESC,c.chunk_id DESC LIMIT 4""",
-          (line_id, direction, int(len(raw)*.75), int(len(raw)*1.25), offset//65536, watermark)).fetchall()
+        # Walk newest committed blocks first. Many ranges may share one block.
+        candidates = self.connection.execute("""SELECT c.chunk_id,c.dependency_depth FROM body_chunks c
+          WHERE c.raw_len BETWEEN ? AND ? AND c.dependency_depth<4 AND c.commit_seq<=?
+          AND EXISTS(SELECT 1 FROM body_ranges r JOIN exchanges e ON e.exchange_id=r.exchange_id
+                     WHERE r.chunk_id=c.chunk_id AND r.direction=? AND e.line_id=?
+                     AND ABS(r.body_offset/65536-?)<=2)
+          ORDER BY c.commit_seq DESC,c.chunk_id DESC LIMIT 4""",
+          (int(len(raw)*.75), int(len(raw)*1.25), watermark, direction, line_id, offset//65536)).fetchall()
         for candidate in candidates:
             dictionary = zstd.ZstdCompressionDict(self.decode(candidate["chunk_id"]), dict_type=zstd.DICT_TYPE_RAWCONTENT)
             encoded = zstd.ZstdCompressor(level=3, dict_data=dictionary).compress(raw)

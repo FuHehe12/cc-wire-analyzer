@@ -68,6 +68,7 @@ class RawDay:
                 # unchanged. Imported/immutable readers never modify the file.
                 for table in FACT_TABLES:
                     self.connection.execute(f"CREATE INDEX IF NOT EXISTS facts_commit_{table} ON {table}(commit_seq)")
+                self.connection.execute("CREATE INDEX IF NOT EXISTS ranges_chunk ON body_ranges(chunk_id)")
         except BaseException:
             self.connection.close()
             raise
