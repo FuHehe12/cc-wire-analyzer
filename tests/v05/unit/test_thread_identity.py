@@ -140,6 +140,63 @@ def test_opencode_session_executor_alias_and_known_ancestors(thread_rows):
     assert relation["evidence"][0]["source_refs"]
 
 
+def oc_261(n, native, parent=None, extra=()):
+    # In two parallel task runs both routing fields stayed at root. Only
+    # x-opencode-session-id matched all three CLI session identifiers.
+    headers = [("x-opencode-session", "root"), ("x-session-id", "root")]
+    if native:
+        headers.append(("x-opencode-session-id", native))
+    if parent:
+        headers.extend([("x-parent-session-id", parent), ("x-opencode-parent-session-id", parent)])
+    return make_step(n, protocol="chat", client="opencode", version="2.6.1", headers=headers+list(extra))
+
+
+def test_opencode_261_session_headers_separate_siblings_without_guessing_triggers(thread_rows):
+    steps = [oc_261(1, "root"), oc_261(2, "a", "root"), oc_261(3, "b", "root"),
+             oc_261(4, "b", "root"), oc_261(5, "a", "root"), oc_261(6, "root")]
+    rows = thread_rows(steps)
+    root, a, b = [rows[s.step_id] for s in steps[:3]]
+    assert len({r["thread_id"] for r in rows.values()}) == 3
+    assert [rows[s.step_id]["thread_id"] for s in steps[3:]] == [r["thread_id"] for r in (b, a, root)]
+    assert root["parent_thread_ids"] == []
+    for child, native in [(a, "a"), (b, "b")]:
+        assert child["identity_state"] == "reported"
+        assert {v["value"] for v in child["native_refs"]} == {native}
+        assert {r["name"] for v in child["native_refs"] for r in v["source_refs"]} == {"x-opencode-session-id"}
+        assert child["parent_thread_ids"] == [root["thread_id"]]
+        assert [r["type"] for r in child["relations"]] == ["parent_session"]
+        assert "thread_trigger_not_recorded" in child["reasons"]
+
+
+def test_opencode_261_conflicting_or_missing_native_evidence_does_not_merge(thread_rows):
+    steps = [oc_261(1, "root"), oc_261(2, "a", "root", (("x-opencode-session-id", "b"),)),
+             oc_261(3, None, "root"), oc_261(4, "a", "root", (("x-parent-session-id", "b"),)),
+             oc_261(5, "b", "b"), replace(oc_261(6, "c", "root"), client_version="future")]
+    rows = thread_rows(steps)
+    root, conflict, missing, parents, self_parent, future = [rows[s.step_id] for s in steps]
+    assert conflict["identity_state"] == missing["identity_state"] == "unresolved"
+    assert len({v["thread_id"] for v in (root, conflict, missing)}) == 3
+    assert all(r["parent_thread_ids"] == [] for r in (parents, self_parent, future))
+    assert {v["value"] for v in future["native_refs"]} == {"root"}
+
+
+def test_claude_334_subagent_and_direct_parent_are_separate_evidence(thread_rows):
+    def step(n, actor=None, parent=None):
+        headers = cc_headers("main", actor)
+        if parent:
+            headers += (("x-claude-code-parent-agent-id", parent),)
+        return make_step(n, client="claude_code", version="2.1.334", headers=headers)
+    steps = [step(1), step(2, "a"), step(3, "b"), step(4, "c", "a"), step(5, "a"), step(6)]
+    rows = thread_rows(steps)
+    root, a, b, c, again, last = [rows[s.step_id] for s in steps]
+    assert root["thread_id"] == last["thread_id"] and a["thread_id"] == again["thread_id"]
+    assert len({row["thread_id"] for row in rows.values()}) == 4
+    assert not a["parent_thread_ids"] and not b["parent_thread_ids"]
+    assert c["parent_thread_ids"] == [a["thread_id"]]
+    assert all("thread_trigger_not_recorded" in row["reasons"] for row in (a, b, c))
+    assert "thread_trigger_not_recorded" not in root["reasons"]
+
+
 def test_missing_parent_and_unverified_parent_do_not_become_ancestry(thread_rows):
     missing = opencode(1, "child", "not-recorded")
     unverified = replace(opencode(2, "other", "child"), client_version="future")

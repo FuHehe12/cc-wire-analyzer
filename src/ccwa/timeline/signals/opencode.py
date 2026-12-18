@@ -1,18 +1,26 @@
 # feature_ids: SEQ-01, SEQ-02
-"""opencode 2.0.15 uses child sessions as explicitly reported executors."""
+"""Version-specific session headers and separately verified result formats."""
 from dataclasses import replace
 from ccwa.timeline.signals.common import headers
 
 VERIFIED = frozenset({"2.0.15"})
 
-
 def extract(step, reader):
-    out = list(headers(step, {"x-opencode-session": "session", "x-session-id": "session", "x-parent-session-id": "parent_session"}))
-    if step.client_version in VERIFIED:
-        out.extend(replace(signal, type="actor") for signal in list(out) if signal.type == "session")
+    if step.client_version == "2.6.1":
+        # x-opencode-session and x-session-id route the whole task, including
+        # its children. Only the native session header identifies the actor.
+        out = list(headers(step, {"x-opencode-session-id": "session",
+            "x-opencode-parent-session-id": "parent_session", "x-parent-session-id": "parent_session"}))
+        sessions = {s.value for s in out if s.type == "session"}
+        parents = {s.value for s in out if s.type == "parent_session"}
+        if len(sessions) != 1 or len(parents) > 1 or parents & sessions:
+            out = [replace(s, confidence="unresolved") if s.type == "parent_session" else s for s in out]
     else:
-        out = [replace(signal, confidence="unresolved") if signal.type == "parent_session" else signal for signal in out]
-    return tuple(out)
+        out = list(headers(step, {"x-opencode-session": "session", "x-session-id": "session",
+                                  "x-parent-session-id": "parent_session"}))
+        if step.client_version not in VERIFIED:
+            return tuple(replace(s, confidence="unresolved") if s.type == "parent_session" else s for s in out)
+    return (*out, *(replace(s, type="actor") for s in out if s.type == "session"))
 
 
 def triggers(steps, pairing, memberships, relations, reader):

@@ -7,10 +7,10 @@ from ccwa.timeline.signals.common import headers
 from ccwa.timeline.types import IdentitySignal
 
 VERIFIED = frozenset({"2.1.220", "2.1.238", "2.1.251", "2.1.258", "2.1.260", "2.1.268", "2.1.280"})
-# In 2.1.296 Explore runs, child executors carried this header on both
+# In 2.1.296 and 2.1.334 runs, child executors carried this header on both
 # requests; parent requests did not. This verifies only the header's subagent
 # meaning, not billing, reminder or auxiliary templates.
-AGENT_HEADER_SUBAGENT_VERSIONS = frozenset({"2.1.296"})
+AGENT_HEADER_SUBAGENT_VERSIONS = frozenset({"2.1.296", "2.1.334"})
 
 
 def extract(step, reader):
