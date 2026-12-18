@@ -56,6 +56,24 @@ def test_duplicate_headers_connection_tokens_and_separate_auth_copy():
     assert encoded == [(b"Accept-Encoding", b"gzip, br")]
 
 
+@pytest.mark.parametrize("name", [
+    "ChatGPT-Account-Id", "OpenAI-Organization", "OpenAI-Project", "X-OpenCode-Org-Id",
+    "X-Goog-Api-Key", "X-Amz-Security-Token", "X-Dashscope-Api-Key",
+])
+def test_private_provider_headers_stay_on_the_wire_only(name):
+    from ccwa.store.types import safe_headers
+
+    original = [(name.encode(), b"one"), (b"x-opencode-session", b"session"),
+                (name.lower().encode(), b"two"), (b"x-parent-session-id", b"parent")]
+    assert transport_headers(original, request=True) == original + [(b"Accept-Encoding", b"identity")]
+    recorded = recording_headers(original)
+    assert [value for _, value in recorded] == ["[redacted]", "session", "[redacted]", "parent"]
+    for headers in (original, recorded):
+        assert safe_headers(headers) == [
+            (name, "[REDACTED]", 1), ("x-opencode-session", "session", 0),
+            (name.lower(), "[REDACTED]", 1), ("x-parent-session-id", "parent", 0)]
+
+
 def test_ownership_overlap_global_stop_and_detach_do_not_retire_lines():
     runtime = Runtime("instance", SimpleNamespace(version="test"), "serve", None)
     routes = Routes()

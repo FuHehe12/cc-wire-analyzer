@@ -1,10 +1,12 @@
 # feature_ids: NFR-03, REC-01, REC-05
 """Duplicate-preserving transport headers, and a separate redacted record copy."""
 from urllib.parse import unquote_plus
+
+from ccwa.core.headers import PRIVATE_HEADER_NAMES
+
 HOP_HEADERS = frozenset({b"connection", b"keep-alive", b"proxy-authenticate", b"proxy-authorization",
                          b"te", b"trailer", b"transfer-encoding", b"upgrade"})
-PRIVATE_HEADERS = frozenset({b"authorization", b"proxy-authorization", b"x-api-key", b"api-key",
-                            b"cookie", b"set-cookie", b"x-auth-token"})
+PRIVATE_HEADERS = frozenset(name.encode("ascii") for name in PRIVATE_HEADER_NAMES)
 
 
 def transport_headers(headers: list[tuple[bytes, bytes]], *, request: bool = False) -> list[tuple[bytes, bytes]]:

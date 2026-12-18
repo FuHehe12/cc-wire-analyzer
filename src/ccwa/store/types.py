@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from ccwa.core.ids import ExchangeKey, encode_step_id, parse_uuid
 from ccwa.core.errors import bad_parameter
+from ccwa.core.headers import PRIVATE_HEADER_NAMES
 
 
 @dataclass(frozen=True)
@@ -92,14 +93,11 @@ class RecorderLimits:
 
 def safe_headers(headers):
     """Redact even if caller already did; duplicates and order remain facts."""
-    sensitive = {"authorization", "proxy-authorization", "x-api-key", "api-key",
-                 "cookie", "set-cookie", "x-auth-token", "x-goog-api-key", "x-amz-security-token",
-                 "x-dashscope-api-key"}
     result = []
     for item in headers:
         name, value = item[:2]
         name = name.decode("latin-1") if isinstance(name, bytes) else str(name)
         value = value.decode("latin-1") if isinstance(value, bytes) else str(value)
-        redacted = name.lower() in sensitive or (len(item) > 2 and bool(item[2]))
+        redacted = name.lower() in PRIVATE_HEADER_NAMES or (len(item) > 2 and bool(item[2]))
         result.append((name, "[REDACTED]" if redacted else value, int(redacted)))
     return result
