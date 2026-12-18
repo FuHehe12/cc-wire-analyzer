@@ -81,6 +81,24 @@ def test_responses_sniff_does_not_consume_plain_json_or_exceed_replay_budget():
     assert "response:decoded_budget_exceeded" in parse_exchange(wire, limits=ParserLimits(decoded_bytes=64)).coverage.reasons
 
 
+def test_codex_text_event_metadata_does_not_hide_unrelated_extensions():
+    item = {"type": "message", "role": "assistant", "content": [], "id": "m"}
+    events = [
+        {"type": "response.output_item.added", "output_index": 0, "item": item},
+        {"type": "response.content_part.added", "output_index": 0, "content_index": 0,
+         "part": {"type": "output_text", "text": ""}},
+        {"type": "response.output_text.delta", "output_index": 0, "content_index": 0,
+         "delta": "37", "logprobs": [], "safety_buffering": False, "unrelated": 1},
+        {"type": "response.output_text.done", "output_index": 0, "content_index": 0,
+         "text": "37", "logprobs": []},
+        {"type": "response.completed", "response": {"object": "response", "status": "completed"}},
+    ]
+    wire = exchange("responses", stream=True, response=b"".join(event(e, e["type"]) for e in events))
+    out = parse_exchange(replace(wire, response_headers=()))
+    assert [u.protocol_path for u in out.unknowns] == ["/unrelated"]
+    assert [read(out, p.payload["content"]) for p in response_parts(out, "text")] == ["37"]
+
+
 def test_responses_additional_tool_namespace_and_history_retain_source_paths():
     history = [{"type": "additional_tools", "role": "developer", "id": "set-1", "tools": [
             {"type": "namespace", "name": "functions", "description": "local tools", "tools": [

@@ -4,7 +4,7 @@
 Only this module declares protocol vocabulary. Arbitrary tool names, schemas,
 and user payloads are not protocol vocabulary and are never recursively scanned.
 """
-KNOWN_SET_VERSION = "2026-12-18.3"
+KNOWN_SET_VERSION = "2026-12-18.4"
 
 REQUEST_FIELDS = {
     "messages": frozenset("model messages system tools tool_choice max_tokens stream metadata stop_sequences temperature top_p top_k thinking output_config service_tier container context_management cache_control betas".split()),
@@ -27,7 +27,7 @@ FIELDS = {
     "choice": frozenset("index delta message finish_reason native_finish_reason logprobs usage".split()),
     "message_event": frozenset("type index message_index message content_block delta usage error".split()),
     "message_delta": frozenset("type text thinking signature partial_json stop_reason stop_sequence citation".split()),
-    "response_event": frozenset("type sequence_number response response_id metadata item output_index item_id call_id content_index summary_index part delta text arguments input refusal name error code message param obfuscation".split()),
+    "response_event": frozenset("type sequence_number response response_id metadata logprobs safety_buffering item output_index item_id call_id content_index summary_index part delta text arguments input refusal name error code message param obfuscation".split()),
     "error": frozenset("type code message param".split()),
     "source": frozenset("type media_type data url file_id".split()),
     "reasoning_detail": frozenset("type id index format text summary data signature".split()),
