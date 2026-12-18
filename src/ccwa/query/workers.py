@@ -84,10 +84,15 @@ class ReplayWorkers:
 
     async def _cycle(self, loop):
         await asyncio.to_thread(self.cache_jobs.tick)
-        days = await asyncio.to_thread(self.derived.cache.poll_days)
+        days, published = await asyncio.to_thread(self.derived.cache.replay_catalog)
         watermarks = await asyncio.to_thread(self.raw.get_watermarks, days)
         for item in watermarks:
             key = item["source_id"], item["day"]
+            # A deleted day can reappear between polls with the very same
+            # commit number. Its old progress is useless without a published root.
+            if key not in published:
+                self.completed.pop(key, None)
+                continue
             if key not in self.completed:
                 root = await asyncio.to_thread(self.derived.get_generation, DayRef(*key))
                 if root:

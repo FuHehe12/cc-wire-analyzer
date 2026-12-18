@@ -37,6 +37,53 @@ def test_restart_polls_no_cold_database_and_does_not_rebuild(system, monkeypatch
     assert not worker.completed
 
 
+@pytest.mark.parametrize("keep_other_day", [False, True])
+def test_recreated_day_with_the_same_commit_number_is_replayed(system, monkeypatch, keep_other_day):
+    from ccwa.store.bundle import BundleManager
+    from test_timeline_store import read
+
+    raw, artifacts, store = system[:3]
+    worker = ReplayWorkers(raw, store, lambda: None, cache_days=lambda: 0)
+    bundles = BundleManager(raw, artifacts)
+
+    async def cycle():
+        await worker._cycle(asyncio.get_running_loop())
+
+    def add(session, index, **options):
+        # Queue one full exchange per commit so both databases end at the same sequence.
+        with raw._condition:
+            return record(system, session=session, stamp=1780185500000000+index, **options)
+
+    old = add("old", 0)
+    add("old", 1)
+    if keep_other_day:
+        record(system, session="other", stamp=1780271999999999)
+    ref = DayRef(raw.source_id, old.day)
+    asyncio.run(cycle())
+    before = raw.get_watermarks([ref])
+    assert store.get_generation(ref) and read(system, params={"client_session_id": "old"})["data"]["items"]
+    preview = bundles.preview_delete([ref])
+    bundles.confirm_delete(preview["preview_token"])
+    assert store.get_generation(ref) is None
+
+    call = {"type": "tool_use", "id": "fresh", "name": "Read", "input": {"file_path": "new.txt"}}
+    first = add("new", 0, response={"id": "message", "type": "message", "role": "assistant",
+        "model": "synthetic", "content": [call], "stop_reason": "tool_use"})
+    add("new", 1, request={"model": "synthetic", "max_tokens": 20, "messages": [
+        {"role": "user", "content": "hello"}, {"role": "assistant", "content": [call]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "fresh", "content": "new"}]}]})
+    assert raw.get_watermarks([ref]) == before
+    asyncio.run(cycle())
+    assert store.get_generation(ref) is not None
+    assert not read(system, params={"client_session_id": "old"})["data"]["items"]
+    assert read(system, params={"client_session_id": "new"})["data"]["items"][0]["step_count"] == 2
+    calls = read(system, "tools.list", {"client_session_id": "new"})["data"]["items"]
+    assert len(calls) == 1 and calls[0]["step_id"] == first.step_id and calls[0]["visible_result_count"] == 1
+    monkeypatch.setattr(worker, "replay_day", lambda *a: pytest.fail("unchanged day replayed"))
+    asyncio.run(cycle())
+    assert worker.health["failed_count"] == 0
+
+
 def test_object_read_rebuilds_one_day_and_full_timeline_waits_for_history(system):
     (a, b), days = two_cold_days(system)
     raw, artifacts, store = system[:3]

@@ -71,14 +71,19 @@ class CachePolicy:
             return {(r["source_id"], r["day"]): dict(r) for r in connection.execute("SELECT * FROM cache_days")}
 
     def poll_days(self):
+        return self.replay_catalog()[0]
+
+    def replay_catalog(self):
         """Never open cold raw databases. A new receipt on a cold day wakes it."""
         with opened(self.derived.catalog.path, readonly=True) as connection:
-            rows = connection.execute("""SELECT d.source_id,d.day FROM days d
-              LEFT JOIN cache_days c USING(source_id,day) WHERE d.state='ready'
+            rows = connection.execute("""SELECT d.source_id,d.day,g.source_id IS NOT NULL FROM days d
+              LEFT JOIN cache_days c USING(source_id,day)
+              LEFT JOIN generation_roots g USING(source_id,day) WHERE d.state='ready'
               AND (c.state IS NULL OR c.state='hot' OR (c.state='cold' AND EXISTS(
                 SELECT 1 FROM ingest_receipts r WHERE r.source_id=d.source_id AND r.day=d.day
                 AND r.state='ready' AND r.ingest_seq>c.cold_after_ingest))) ORDER BY d.source_id,d.day""").fetchall()
-        return [DayRef(*row) for row in rows]
+        days = [DayRef(source, day) for source, day, _ in rows]
+        return days, {(source, day) for source, day, published in rows if published}
 
     def candidates(self, keep_days, *, limit=32, after=None):
         if type(keep_days) is not int or keep_days < 0:
