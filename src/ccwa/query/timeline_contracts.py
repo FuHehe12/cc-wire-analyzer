@@ -11,12 +11,13 @@ TEXTS = {"type": "array", "items": TEXT}
 OBJECTS = {"type": "array", "items": OBJ}
 
 
-def session_schema():
+def session_schema(*, counts=False):
+    detail = ({"actor_id_count": COUNT, "subagent_step_count": COUNT} if counts else
+              {"input_preview": NULLTEXT, "preview_step_id": NULLTEXT, "last_input_preview": NULLTEXT,
+               "preview_basis": TEXT, "actors": TEXTS})
     return object_schema({"session_id": TEXT, "source_id": TEXT, "client": TEXT, "client_session_id": NULLTEXT,
-        "first_seen_at": TEXT, "last_seen_at": TEXT, "step_count": COUNT,
-        "input_preview": NULLTEXT, "preview_step_id": NULLTEXT, "last_input_preview": NULLTEXT,
-        "preview_basis": TEXT, "last_input_at": NULLTEXT,
-        "turn_count": COUNT, "tool_count": COUNT, "error_count": COUNT, "actors": TEXTS,
+        "first_seen_at": TEXT, "last_seen_at": TEXT, "step_count": COUNT, "last_input_at": NULLTEXT,
+        "turn_count": COUNT, "tool_count": COUNT, "error_count": COUNT, **detail,
         "membership_state": {"const": "computed"}, "coverage": OBJ})
 
 
@@ -74,7 +75,10 @@ def register_timeline(registry, handler):
         "recorded_only": {"const": True}, "total_items": COUNT})
     rows = [
         ("sessions.list", "/api/sessions", ("Q-03", "Q-17"),
-            {"q": {"type": "string", "minLength": 1, "maxLength": 256}, "order": {"enum": ["recent", "recent_input"]}}, listing(session_schema()), 20),
+            {"q": {"type": "string", "minLength": 1, "maxLength": 256}, "order": {"enum": ["recent", "recent_input"]},
+             "fields": {"enum": ["counts"], "description": "Q-03: omit input previews and actor lists. Count distinct reported actor IDs and classified subagent steps separately. Neither is an agent count."}},
+            {"oneOf": [listing(session_schema()), object_schema({"fields": {"const": "counts"},
+                "items": {"type": "array", "items": session_schema(counts=True)}})]}, 20),
         ("sessions.get", "/api/sessions/{id}", ("Q-04",), {}, object_schema({"session": session_schema(),
             "turns": {"type": "array", "items": turn_schema(), "description": "Page-local turns; turns and unresolved_step_ids share limit and next.page."},
             "unresolved_step_ids": TEXTS | {"description": "Page-local unresolved references after turns; total is session.coverage.unresolved_turn_steps. Follow next.page for both arrays."}}), 50),

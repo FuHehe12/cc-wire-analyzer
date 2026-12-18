@@ -60,6 +60,8 @@ class TimelineService:
             raise AppError("bad_parameter", details={"field":"occurrences"})
         if "turn_id" in extras and (operation != "sessions.timeline" or not isinstance(extras["turn_id"], str) or not extras["turn_id"]):
             raise AppError("bad_parameter", details={"field": "turn_id"})
+        if operation == "sessions.list" and "fields" in extras and extras["fields"] != "counts":
+            raise AppError("bad_parameter", details={"field": "fields"})
         if operation == "sessions.timeline" and extras.get("fields", "graph") not in {"graph", "relations"}:
             raise AppError("bad_parameter", details={"field": "fields"})
         value = self.cursors.decode(args["cursor"], operation) if args.get("cursor") else None
@@ -225,13 +227,15 @@ class TimelineService:
 
     def prepare(self, operation, context, scope, extras, path, entries, stats):
         if operation == "sessions.list":
-            items = self.sessions(entries)
+            counts = extras.get("fields") == "counts"
+            items = self.sessions(entries, counts=counts)
             if extras.get("q"):
                 found = {e["row"]["session_id"] for e in entries if e.get("keyword_match")}
                 items = [item for item in items if item["session_id"] in found]
             if extras.get("order") == "recent_input":
                 items.sort(key=lambda item: (item["last_input_at"] or "", item["session_id"]), reverse=True)
-            project = lambda selected: {"items": selected}
+            def project(selected):
+                return {"fields": "counts", "items": selected} if counts else {"items": selected}
         elif operation in {"sessions.get", "sessions.turns"}:
             summaries = self.sessions(entries)
             if not summaries:
@@ -352,7 +356,7 @@ class TimelineService:
             take = (low+high)//2
 
     @staticmethod
-    def sessions(entries):
+    def sessions(entries, *, counts=False):
         grouped = defaultdict(list)
         for entry in entries:
             sid = entry["row"]["session_id"]
@@ -364,17 +368,23 @@ class TimelineService:
             rows = [e["row"] for e in values]
             first, last = rows[0], rows[-1]
             previews = [e for e in values if e["timeline"]["input_preview"]]
+            actors = {r["actor_id"] for r in rows if r["actor_id"]}
+            if counts:
+                detail = {"actor_id_count": len(actors), "subagent_step_count": sum(r["kind"] == "subagent" for r in rows)}
+            else:
+                detail = {"input_preview": previews[0]["timeline"]["input_preview"] if previews else None,
+                    "preview_step_id": previews[0]["row"]["step_id"] if previews else None,
+                    "last_input_preview": previews[-1]["timeline"]["input_preview"] if previews else None,
+                    "preview_basis": previews[0]["timeline"]["preview_basis"] if previews else "unavailable",
+                    "actors": sorted(actors)}
             result.append({"session_id": sid, "source_id": first["source_id"], "client": first["client"],
                 "client_session_id": first["client_session_id"], "first_seen_at": first["started_at"], "last_seen_at": last["started_at"],
-                "input_preview": previews[0]["timeline"]["input_preview"] if previews else None,
-                "preview_step_id": previews[0]["row"]["step_id"] if previews else None,
-                "last_input_preview": previews[-1]["timeline"]["input_preview"] if previews else None,
-                "preview_basis": previews[0]["timeline"]["preview_basis"] if previews else "unavailable",
+                **detail,
                 "last_input_at": previews[-1]["row"]["started_at"] if previews else None,
                 "step_count": len(rows), "turn_count": len({r["turn_id"] for r in rows if r["turn_id"]}),
                 "tool_count": sum(len(e["timeline"]["calls"]) for e in values),
                 "error_count": sum(r["status"] in {"upstream_error", "network_error"} for r in rows),
-                "actors": sorted({r["actor_id"] for r in rows if r["actor_id"]}), "membership_state": "computed",
+                "membership_state": "computed",
                 "coverage": {"days": sorted({e["record"]["day"] for e in values}),
                     "unresolved_turn_steps": sum(r["turn_id"] is None for r in rows)}})
         return sorted(result, key=lambda s: (s["last_seen_at"], s["session_id"]), reverse=True)

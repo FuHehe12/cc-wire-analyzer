@@ -9,6 +9,7 @@ USAGE = ("Usage: ccwa serve starts service; no arguments opens desktop. "
          "HTTP values use UTF-8. Reads default recent; history uses source/since/until. Set max_bytes (Q-05: 16384). "
          "Follow next.page/next.parts unchanged; coverage counts steps; null is unknown. "
          "Jobs: save next.page, poll jobs.get; on succeeded follow saved link. failed/cancelled/interrupted are terminal. "
+         "Q-03: sessions.list fields=counts. "
          "Q-06: sessions.turns tool_call_ids; tools.get occurrences=all includes history. "
          "Q-10: threads.tree or sessions.timeline fields=relations. Writes require UUID Idempotency-Key; UI operations omitted.")
 
