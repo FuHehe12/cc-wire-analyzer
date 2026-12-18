@@ -305,3 +305,29 @@ def test_reused_content_checks_identity_even_for_empty_values(system):
     with pytest.raises(AppError) as error:
         store.verify_contents(day, root, [empty | {"part_id": "wrong"}], lambda: None)
     assert error.value.code == "integrity_failed"
+
+
+def test_reference_walk_keeps_nested_positions_and_skips_scalar_calls(monkeypatch):
+    from ccwa.query import projections
+    first = {"read_ref": "r1", "part_id": "p1", "field": "text", "utf8_bytes": 0, "content_hash": "h"}
+    second = first | {"read_ref": "r2", "part_id": "p2"}
+    meta = first | {"read_ref": "r3", "part_id": "m"}
+    # A partial lookalike can still have real descendants. A complete
+    # reference is a leaf, even if it has extra metadata.
+    leaf = first | {"extra": {"ignored": second}}
+    payload = {"read_ref": "incomplete", "nested": [leaf, {"value": [second, leaf]}]}
+    parts = [{"payload": payload}, {"payload": [second]}]
+    tree = {"parts": parts, "paths": [[i, i+1, "response", None, False] for i in range(256)], "meta": meta}
+    walk = projections.refs
+    scalar_calls = 0
+    def counted(value):
+        nonlocal scalar_calls
+        if not isinstance(value, (dict, list)):
+            scalar_calls += 1
+        return walk(value)
+    monkeypatch.setattr(projections, "refs", counted)
+    assert list(walk(tree)) == [leaf, second, leaf, second, meta]
+    assert projections.part_index(tree) == [
+        {"part": parts[0], "ref": leaf}, {"part": parts[0], "ref": second},
+        {"part": {"part_id": "m", "kind": "metadata", "source_refs": []}, "ref": meta}]
+    assert scalar_calls == 0

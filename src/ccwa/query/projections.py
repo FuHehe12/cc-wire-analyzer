@@ -7,6 +7,7 @@ from ccwa.query.filtering import timestamp
 
 # SSE deltas can have more source coordinates than content bytes.
 SOURCE_PREVIEW = 4
+CONTENT_REF_FIELDS = frozenset({"read_ref", "content_hash", "part_id", "field", "utf8_bytes"})
 
 
 def source_page(origins, offset=0, limit=SOURCE_PREVIEW):
@@ -17,13 +18,17 @@ def source_page(origins, offset=0, limit=SOURCE_PREVIEW):
 
 def refs(value):
     if isinstance(value, dict):
-        if {"read_ref", "content_hash", "part_id", "field", "utf8_bytes"} <= value.keys():
+        if "read_ref" in value and CONTENT_REF_FIELDS <= value.keys():
             yield value
-        else:
-            for child in value.values():
-                yield from refs(child)
+            return
+        children = value.values()
     elif isinstance(value, list):
-        for child in value:
+        children = value
+    else:
+        return
+    # Origin coordinates contain many scalar leaves, none can be a reference.
+    for child in children:
+        if isinstance(child, (dict, list)):
             yield from refs(child)
 
 
