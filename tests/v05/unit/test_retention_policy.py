@@ -115,6 +115,61 @@ def test_policy_edit_invalidates_queued_cleanup(management, tmp_path):
     assert len(management.raw.get_days()) == 1
 
 
+@pytest.mark.parametrize("automatic", [False, True], ids=["preview", "retention"])
+def test_new_content_snapshot_survives_removal_of_obsolete_timeline_dependency(
+        system, management, tmp_path, automatic):
+    from test_query_reads import read, replay
+    from test_timeline_store import record
+
+    old = record(system, session="old")
+    kept = record(system, session="kept", stamp=int(datetime(2026, 6, 30, tzinfo=timezone.utc).timestamp()*1e6))
+    replay(system)
+    raw, _, store = system[:3]
+    ref = DayRef(raw.source_id, old.day)
+    if automatic:
+        service, _ = policy(management, tmp_path)
+        service.tick()
+        assert settled(management, service.last_job)["state"] == "succeeded"
+    else:
+        preview = management.bundles.preview_delete([ref])
+        management.bundles.confirm_delete(preview["preview_token"])
+    assert [d["day"] for d in raw.get_days()] == [kept.day]
+    outline = read(system, "steps.get", path={"id": kept.step_id})
+    snapshot = outline["snapshot_id"]
+    part = next(p for p in outline["data"]["parts"] if p["direction"] == "response" and p["kind"] == "text")
+    result = read(system, "steps.part", {"snapshot_id": snapshot, "field": part["field"]},
+                  {"id": kept.step_id, "part": part["part_id"]})
+    assert result["data"]["text"] == part["preview"] == "answer"
+    assert result["snapshot_id"] == snapshot
+    frozen = store.get_snapshot(snapshot)
+    assert "protocol" in frozen["capabilities"] and "timeline" not in frozen["capabilities"]
+    assert outline["data"]["step"]["session_id"] is None
+    with pytest.raises(AppError) as denied:
+        read(system, "sessions.list", {"snapshot_id": snapshot})
+    assert denied.value.code == "capability_unavailable"
+
+
+def test_removed_dependency_does_not_revalidate_old_snapshot_when_day_reappears(system, management):
+    from test_query_reads import replay
+    from test_timeline_store import record
+
+    old = record(system, session="earlier")
+    kept = record(system, session="later", stamp=1780271999999999)
+    replay(system)
+    raw, _, store = system[:3]
+    frozen = store.freeze({}, "steps.get", "ingest_seq_desc", [DayRef(raw.source_id, kept.day)])
+    assert "timeline" in frozen["capabilities"]
+    assert all(d["day"] != old.day for d in frozen["resolved_days"])
+    assert any(d["day"] == old.day for d in frozen["cache_generation"][0]["generation_ref"]["raw_watermarks"])
+    preview = management.bundles.preview_delete([DayRef(raw.source_id, old.day)])
+    management.bundles.confirm_delete(preview["preview_token"])
+    replacement = record(system, session="different")
+    assert replacement.day == old.day and replacement.step_id != old.step_id
+    with pytest.raises(AppError) as expired:
+        store.get_snapshot(frozen["snapshot_id"])
+    assert expired.value.code == "cursor_expired"
+
+
 def test_day_boundary_uses_capture_timezone(management, tmp_path, monkeypatch):
     import ccwa.app.retention as module
     fixed = datetime(2026, 9, 27, 20, 0, tzinfo=timezone.utc)

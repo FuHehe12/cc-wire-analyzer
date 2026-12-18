@@ -63,6 +63,27 @@ def request(text="question", **extra):
     return {"model": "synthetic", "max_tokens": 20, "messages": [{"role": "user", "content": text}], **extra}
 
 
+def test_retained_day_search_continues_on_its_own_snapshot_after_deletion(system, analysis):
+    from ccwa.core.ids import DayRef
+    from ccwa.store.bundle import BundleManager
+
+    raw, artifacts, store = system[:3]
+    old = record(system, request=request("needle before"))
+    kept = [record(system, request=request(f"needle kept {n}"), stamp=1780271999999900+n)
+            for n in range(2)]
+    publish(system)
+    bundles = BundleManager(raw, artifacts)
+    before = bundles.preview_delete([DayRef(raw.source_id, old.day)])
+    bundles.confirm_delete(before["preview_token"])
+    first = completed(analysis, "search.list", {"q": "needle", "limit": 1})
+    assert "timeline" not in store.get_snapshot(first["snapshot_id"])["capabilities"]
+    result = list(pages(analysis, "search.list", first))
+    assert len(result) == 2
+    assert all(page["snapshot_id"] == first["snapshot_id"] for page in result)
+    assert [page["data"]["items"][0]["step_id"] for page in result] == [h.step_id for h in reversed(kept)]
+    assert all(page["data"]["items"][0]["session_id"] is None for page in result)
+
+
 def test_search_reuses_readers_across_batches_and_preserves_frozen_stars(system, analysis, monkeypatch):
     import sqlite3
 

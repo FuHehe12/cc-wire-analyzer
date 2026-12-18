@@ -14,6 +14,7 @@ from ccwa.core.ids import DayRef, parse_uuid
 from ccwa.store.bundle import _read_json, file_hash, safe_child
 from ccwa.store.db import opened, transaction, canonical, now_us, backup
 from ccwa.store.day_versions import versions
+from ccwa.store.snapshots import uses_days
 
 
 def move_directory(source, target):
@@ -118,11 +119,7 @@ class Maintenance:
                 if automatic and connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='query_snapshots'").fetchone():
                     wanted = {(str(ref.source_id), ref.day.isoformat()) for ref in refs}
                     for row in connection.execute("SELECT context_json FROM query_snapshots WHERE invalidated=0 AND expires_at>?", (self.bundles.clock_us(),)):
-                        context = json.loads(row[0])
-                        dependencies = list(context["resolved_days"])
-                        for generation in context["cache_generation"]:
-                            dependencies.extend(generation["generation_ref"]["raw_watermarks"])
-                        if wanted & {(item["source_id"], item["day"]) for item in dependencies}:
+                        if uses_days(json.loads(row[0]), wanted):
                             raise AppError("day_busy", details={"reason": "snapshot_lease"})
                 if preview_token:
                     updated = connection.execute("UPDATE delete_previews SET used_intent_id=? WHERE preview_token=? AND used_intent_id IS NULL AND expires_at>?",
@@ -267,7 +264,7 @@ class Maintenance:
                                            (revision, source, day))
                     connection.execute("INSERT INTO timeline_publications VALUES(?,?,NULL,'[]','','ready')", (str(uuid4()), revision))
                     for snapshot in connection.execute("SELECT snapshot_id,context_json FROM query_snapshots WHERE invalidated=0").fetchall():
-                        if any((day["source_id"], day["day"]) in removed for day in json.loads(snapshot[1])["resolved_days"]):
+                        if uses_days(json.loads(snapshot[1]), removed):
                             connection.execute("UPDATE query_snapshots SET invalidated=1 WHERE snapshot_id=?", (snapshot[0],))
             connection.execute("UPDATE maintenance_intents SET state='catalog_committed' WHERE intent_id=?", (intent["intent_id"],))
 

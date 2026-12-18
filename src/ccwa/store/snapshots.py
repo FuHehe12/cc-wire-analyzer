@@ -102,6 +102,24 @@ def freeze(store, scope, operation, ordering, resolved_days, *, session_id=None,
     return context
 
 
+def dependent_days(context):
+    """Only a published timeline reads across capture days.
+
+    A retained day's protocol and search still use its own validated revision
+    while its old timeline is unavailable after a deletion.
+    """
+    for item in context["resolved_days"]:
+        yield item["source_id"], item["day"], "day_removed"
+    if "timeline" in context["capabilities"]:
+        for item in context["cache_generation"]:
+            for dependency in item["generation_ref"]["raw_watermarks"]:
+                yield dependency["source_id"], dependency["day"], "dependency_day_removed"
+
+
+def uses_days(context, keys):
+    return any((source, day) in keys for source, day, _ in dependent_days(context))
+
+
 def get_snapshot(store, snapshot_id):
     stamp = store.clock_us()
     with opened(store.catalog.path) as connection, transaction(connection):
@@ -113,20 +131,15 @@ def get_snapshot(store, snapshot_id):
             raise AppError("cursor_expired")
         context = json.loads(row["context_json"])
         checked = set()
-        for item in context["resolved_days"]:
-            day = connection.execute("SELECT state FROM days WHERE source_id=? AND day=?", (item["source_id"], item["day"])).fetchone()
+        for source, name, reason in dependent_days(context):
+            key = source, name
+            if key in checked:
+                continue
+            day = connection.execute("SELECT state FROM days WHERE source_id=? AND day=?", key).fetchone()
             if day is None or day[0] != "ready":
-                raise AppError("cursor_expired", details={"reason": "day_removed"})
-            checked.add((item["source_id"], item["day"]))
+                raise AppError("cursor_expired", details={"reason": reason})
+            checked.add(key)
         for item in context["cache_generation"]:
-            for dependency in item["generation_ref"]["raw_watermarks"]:
-                key = (dependency["source_id"], dependency["day"])
-                if key in checked:
-                    continue
-                present = connection.execute("SELECT state FROM days WHERE source_id=? AND day=?", key).fetchone()
-                if present is None or present[0] != "ready":
-                    raise AppError("cursor_expired", details={"reason": "dependency_day_removed"})
-                checked.add(key)
             try:
                 store.validate_ref(DayRef(item["source_id"], item["day"]), item["generation_ref"])
             except AppError:
