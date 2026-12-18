@@ -12,6 +12,11 @@ _RESPONSE_FRAME = re.compile(
     rb'data:[ \t]*\{[ \t]*"type"[ \t]*:[ \t]*"response\.[a-z_.]+")')
 
 
+def is_message_count(target):
+    """Provider base paths can precede the versioned Messages endpoint."""
+    return urlsplit(target).path.rstrip("/").endswith("/v1/messages/count_tokens")
+
+
 def response_stream(exchange, request, content_type, stream, limits):
     """Peek only at ambiguous Responses bodies. Replay original mapped segments."""
     if "text/event-stream" in content_type:

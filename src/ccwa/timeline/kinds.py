@@ -1,9 +1,9 @@
 # feature_ids: SEQ-01, SEQ-02
 """Sole classification rules: explicit priority, verified clients, evidence."""
-from urllib.parse import urlsplit
 import re
 
 from ccwa.core.scope import REQUEST_KINDS
+from ccwa.protocol.detect import is_message_count
 from ccwa.timeline.content import parameters, system_texts, user_parts, read_text
 from ccwa.timeline.signals.claude import VERIFIED
 from ccwa.timeline.signals.opencode import VERIFIED as OPENCODE_VERIFIED
@@ -37,8 +37,7 @@ def classify(step, signals, context, reader):
     if len(sessions) > 1 or len(actors) > 1 or len(subagents) > 1 or (actors and "false" in subagents):
         evidence.extend(Evidence("identity_conflict", (s.source_ref,)) for s in signals)
         return result("other", "identity_conflict", "unresolved", "conflicting_identity", ("main", "subagent"))
-    path = urlsplit(step.path).path
-    if path == "/v1/messages/count_tokens" and parsed.protocol == "messages" and parsed.request.containers:
+    if parsed.protocol == "messages" and parsed.request.containers and is_message_count(step.path):
         evidence.append(Evidence("count_tokens_endpoint", explanation_key="kind.count_tokens"))
         return result("count_tokens", "count_tokens_endpoint", "reported")
     if step.client not in {"claude", "claude_code"} or step.client_version not in VERIFIED:

@@ -16,6 +16,62 @@ def sample(value, mode="snapshot"):
     return UsageSample(freeze(value), OriginRef(KEY, "response"), mode)
 
 
+COUNT_PATH = "/api/anthropic/v1/messages/count_tokens?beta=true"
+
+
+def count_response(response, path=COUNT_PATH, status=200):
+    return parse_exchange(replace(exchange(response=response, status_code=status), path=path))
+
+
+@pytest.mark.parametrize("value", [0, 51, 10001])
+def test_message_count_is_an_estimate_with_source_not_a_billable_reply(value):
+    result = count_response({"input_tokens": value})
+    assert result.coverage.state == "complete" and not result.unknowns
+    assert not result.response.candidates and not result.response.termination.terminal_event_seen
+    usage = result.response.usage
+    estimate, = usage.raw_samples
+    assert estimate.mode == "estimate" and estimate.value == {"input_tokens": value}
+    assert (estimate.source_ref.direction, estimate.source_ref.json_pointer) == ("response", "/input_tokens")
+    assert estimate.source_ref.raw_spans and not usage.anomalies
+    assert (usage.input, usage.input_total, usage.output, usage.cache_read, usage.cache_write, usage.reasoning) == (None,) * 6
+    actual = sample({"input_tokens": 12, "output_tokens": 4}, "cumulative")
+    mixed = normalize_usage([actual, estimate], "messages", DialectProfile())
+    assert (mixed.input, mixed.output, mixed.anomalies) == (12, 4, ())
+    assert aggregate_cache_rate([usage])["records"] == 0
+
+
+@pytest.mark.parametrize("body", [{}, {"input_tokens": True}, {"input_tokens": -1},
+                                   {"input_tokens": "51"}, {"input_tokens": None}])
+def test_invalid_message_count_is_visible(body):
+    result = count_response(body)
+    assert result.coverage.state == "partial"
+    assert [u.reason_code for u in result.unknowns] == ["invalid_token_count"]
+    assert not result.response.usage.raw_samples
+
+
+def test_message_count_preserves_extensions_duplicates_and_errors():
+    result = count_response(b'{"input_tokens":1,"input_tokens":3,"extra":4}')
+    assert {(u.protocol_path, u.reason_code) for u in result.unknowns} == {
+        ("/input_tokens", "duplicate_json_key"), ("/extra", "unknown_field")}
+    assert result.response.usage.raw_samples[0].value == {"input_tokens": 3}
+    for status in (200, 429):
+        error = count_response({"error": {"type": "limit", "message": "busy"}, "input_tokens": 5}, status=status)
+        assert error.response.errors and not error.response.usage.raw_samples
+    assert not count_response({"input_tokens": 42}, status=503).response.usage.raw_samples
+
+
+@pytest.mark.parametrize("path", ["/v1/messages?redirect=/v1/messages/count_tokens",
+                                   "/v1/messages/count_tokens/more", "/fakev1/messages/count_tokens"])
+def test_similar_paths_do_not_relabel_an_unknown_counter(path):
+    result = count_response({"input_tokens": 9}, path)
+    assert not result.response.usage.raw_samples
+    if path.endswith("/more"):
+        assert result.protocol is None and result.coverage.state == "unsupported"
+    result = count_response({"type": "message", "input_tokens": 9}, path)
+    assert result.protocol == "messages" and not result.response.usage.raw_samples
+    assert any(u.protocol_path == "/input_tokens" for u in result.unknowns)
+
+
 def test_messages_cumulative_usage_cache_total_and_missing_does_not_zero():
     usage = normalize_usage([
         sample({"input_tokens": 7, "output_tokens": 0, "cache_read_input_tokens": 11, "cache_creation_input_tokens": 13}, "cumulative"),

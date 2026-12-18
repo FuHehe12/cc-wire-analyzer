@@ -4,7 +4,7 @@
 Only this module declares protocol vocabulary. Arbitrary tool names, schemas,
 and user payloads are not protocol vocabulary and are never recursively scanned.
 """
-KNOWN_SET_VERSION = "2026-12-18.6"
+KNOWN_SET_VERSION = "2026-12-18.7"
 
 REQUEST_FIELDS = {
     "messages": frozenset("model messages system tools tool_choice max_tokens stream metadata stop_sequences temperature top_p top_k thinking output_config service_tier container context_management cache_control betas".split()),
@@ -14,6 +14,7 @@ REQUEST_FIELDS = {
 DIALECT_PARAMETERS = frozenset("thinking enable_thinking thinking_budget preserve_thinking clear_thinking reasoning_split reasoning tool_stream separate_reasoning dsh_plugin_packages dsh_session_log".split())
 
 FIELDS = {
+    "message_count": frozenset({"input_tokens"}),
     "message": frozenset("id type role content name tool_call_id tool_calls function_call refusal audio annotations status cache_control".split()),
     "block": frozenset("type id text thinking signature data source cache_control citations tool_use_id content is_error name input caller encrypted_content refusal annotations image_url input_audio audio_url file file_id filename detail media_type mime_type url duration size".split()),
     "tool": frozenset("type name namespace description input_schema parameters function custom strict cache_control defer_loading allowed_domains blocked_domains max_uses location server_label server_url require_approval headers authorization tools filters search_context_size user_location computer_width computer_height display_width_px display_height_px display_number environment container format".split()),

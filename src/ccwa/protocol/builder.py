@@ -114,10 +114,10 @@ class Builder:
                 self.unknown_value(doc, duplicate, "duplicate object key; final value used",
                                    reason="duplicate_json_key")
 
-    def usage(self, doc, value, path):
+    def usage(self, doc, value, path, *, mode=None):
         if isinstance(value, dict):
             self.claim(len(text_of(value)) * 8 + 1024)
-            self.samples.append(UsageSample(freeze(value), doc.ref(path), self.profile.usage_mode))
+            self.samples.append(UsageSample(freeze(value), doc.ref(path), mode or self.profile.usage_mode))
 
     def error(self, doc, value, path="/error"):
         if value is None:

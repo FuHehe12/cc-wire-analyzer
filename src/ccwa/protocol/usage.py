@@ -16,6 +16,9 @@ def _flatten(value, path=""):
 def normalize_usage(samples, protocol, profile):
     raw, anomalies = {}, []
     for sample in samples:
+        # Count requests estimate a future input, never the usage of a model reply.
+        if sample.mode == "estimate":
+            continue
         for key, value in _flatten(sample.value):
             if sample.mode not in {"snapshot", "cumulative", "delta"}:
                 anomalies.append("unknown_sample_mode")

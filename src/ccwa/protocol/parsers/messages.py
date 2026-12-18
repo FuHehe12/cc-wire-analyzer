@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from ccwa.protocol.blocks import block
+from ccwa.protocol.detect import is_message_count
 from ccwa.protocol.known import MESSAGES_EVENTS
 from ccwa.protocol.origin import pointer
 
@@ -17,6 +18,17 @@ class MessagesParser:
 
     def full(self, doc):
         b, value = self.b, doc.value
+        if (is_message_count(b.exchange.path) and 200 <= (b.exchange.status_code or 0) < 300
+                and "error" not in value):
+            b.inspect(doc, value, "", "message_count")
+            count = value.get("input_tokens")
+            if type(count) is int and count >= 0:
+                b.usage(doc, {"input_tokens": count}, "/input_tokens", mode="estimate")
+            elif "input_tokens" in value:
+                b.unknown_value(doc, "/input_tokens", count, reason="invalid_token_count")
+            else:
+                b.unknown_value(doc, "", value, reason="invalid_token_count")
+            return
         b.inspect(doc, value, "", "messages_response")
         if "error" in value:
             b.error(doc, value["error"])

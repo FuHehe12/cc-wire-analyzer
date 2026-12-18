@@ -59,6 +59,14 @@ def test_unknown_client_version_does_not_reuse_templates(kind, body, path):
         assert result.confidence == "unresolved"
 
 
+def test_count_endpoint_under_provider_base_uses_no_client_template():
+    path = "/api/anthropic/v1/messages/count_tokens/?beta=true"
+    result = classified(BASE, path, client="unknown", version=None)
+    assert (result.kind, result.confidence, result.auxiliary) == ("count_tokens", "reported", True)
+    for path in ("/v1/messages/count_tokens/more", "/fakev1/messages/count_tokens", "/v1/messages?next=" + path):
+        assert classified(BASE, path).kind != "count_tokens"
+
+
 def test_kind_enum_coverage_and_near_misses():
     assert {kind for kind, _, _ in CASES} == set(REQUEST_KINDS)
     assert classified(BASE, "/v1/messages?redirect=/v1/messages/count_tokens").kind != "count_tokens"
