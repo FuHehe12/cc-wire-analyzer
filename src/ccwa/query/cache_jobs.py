@@ -75,6 +75,7 @@ class CacheJobs:
             return
         self.next_check = time.monotonic()+60
         self.cache.recover(self.workers.raw)
+        self.cache.prune_members()
         keep = self.cache_days()
         candidates = self.cache.candidates(keep, after=self.eviction_after)
         if not candidates:

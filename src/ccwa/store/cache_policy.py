@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS cache_days(source_id TEXT,day TEXT,state TEXT NOT NUL
  last_accessed_at INTEGER NOT NULL,cold_after_ingest INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(source_id,day));
 CREATE TABLE IF NOT EXISTS cache_sources(source_id TEXT PRIMARY KEY,timeline_ready INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS closed_sessions ON session_members(valid_to_catalog_revision) WHERE valid_to_catalog_revision IS NOT NULL;
+CREATE INDEX IF NOT EXISTS closed_threads ON thread_members(valid_to_catalog_revision) WHERE valid_to_catalog_revision IS NOT NULL;
 """
 
 
@@ -84,6 +86,51 @@ class CachePolicy:
                 AND r.state='ready' AND r.ingest_seq>c.cold_after_ingest))) ORDER BY d.source_id,d.day""").fetchall()
         days = [DayRef(source, day) for source, day, _ in rows]
         return days, {(source, day) for source, day, published in rows if published}
+
+    def prune_members(self, *, batch_size=256, max_batches=16):
+        """Drop closed membership intervals older than every live snapshot."""
+        with opened(self.derived.catalog.path) as db:
+            # One read view. A later freeze can only use the current or a newer
+            # publication. A narrowed lease retains its parent's revision.
+            floor = db.execute("""
+                SELECT min(rev) FROM (
+                  SELECT coalesce(max(catalog_revision),0) AS rev FROM timeline_publications WHERE state='ready'
+                  UNION ALL
+                  SELECT coalesce(cast(json_extract(context_json,'$.membership_catalog_revision') AS INTEGER),0)
+                    FROM query_snapshots WHERE invalidated=0 AND expires_at>?)
+                """, (self.derived.clock_us(),)).fetchone()[0]
+            if not floor:
+                return
+            # Release the catalog writer between small batches. Session and
+            # client lookup entries must disappear in the same transaction.
+            for _ in range(max_batches):
+                # Scanning old identities can touch the entire history of a
+                # deleted day. Do so without blocking the recorder's writer.
+                # Keep evidence of each former ID after a split or correction.
+                threads = db.execute("""SELECT h.source_id,h.exchange_id,h.valid_from_catalog_revision,
+                      h.valid_to_catalog_revision,h.thread_id,h.day
+                    FROM thread_members h WHERE h.valid_to_catalog_revision<=?
+                      AND EXISTS(SELECT 1 FROM thread_members n
+                        WHERE n.source_id=h.source_id AND n.exchange_id=h.exchange_id
+                          AND n.valid_from_catalog_revision>h.valid_from_catalog_revision
+                          AND n.valid_from_catalog_revision<=? AND n.day=h.day AND n.thread_id=h.thread_id)
+                    ORDER BY h.valid_to_catalog_revision LIMIT ?""", (floor, floor, batch_size)).fetchall()
+                if not threads and not db.execute("SELECT 1 FROM session_members WHERE valid_to_catalog_revision<=? LIMIT 1",
+                                                 (floor,)).fetchone():
+                    break
+                with transaction(db):
+                    removed = db.execute("""DELETE FROM session_members WHERE rowid IN (
+                        SELECT rowid FROM session_members WHERE valid_to_catalog_revision<=?
+                        ORDER BY valid_to_catalog_revision LIMIT ?)
+                        RETURNING source_id,exchange_id,valid_from_catalog_revision""",
+                        (floor, batch_size)).fetchall()
+                    db.executemany("""DELETE FROM client_session_members
+                        WHERE source_id=? AND exchange_id=? AND revision=?""", removed)
+                    db.executemany("""DELETE FROM thread_members
+                        WHERE source_id=? AND exchange_id=? AND valid_from_catalog_revision=?
+                          AND valid_to_catalog_revision=? AND thread_id=? AND day=?""", threads)
+                if max(len(removed), len(threads)) < batch_size:
+                    break
 
     def candidates(self, keep_days, *, limit=32, after=None):
         if type(keep_days) is not int or keep_days < 0:
