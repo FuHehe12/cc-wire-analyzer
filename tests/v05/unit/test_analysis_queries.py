@@ -63,6 +63,53 @@ def request(text="question", **extra):
     return {"model": "synthetic", "max_tokens": 20, "messages": [{"role": "user", "content": text}], **extra}
 
 
+def test_search_reuses_readers_across_batches_and_preserves_frozen_stars(system, analysis, monkeypatch):
+    import sqlite3
+
+    handles = [record(system, request=request(f"needle {n}")) for n in range(34)]
+    publish(system)
+    selected = [handles[n].step_id for n in (0, 16, 33)]
+    for step_id in selected:
+        system[1].save_annotation(step_id, expected_revision=0, star=True)
+    context, *_ = analysis.context("search.list", RANGE | {"q": "needle", "star": True})
+    system[1].save_annotation(selected[0], expected_revision=1, star=False)
+    opened = {"annotations": set(), "locations": set(), "occurrences": set()}
+    connect = sqlite3.connect
+
+    class TrackedConnection(sqlite3.Connection):
+        closed = False
+
+        def close(self):
+            super().close()
+            self.closed = True
+
+    def track(*args, **kwargs):
+        db = connect(*args, factory=TrackedConnection, **kwargs)
+        def trace(sql):
+            for name, clause in (("annotations", "FROM annotations "), ("locations", "FROM ingest_receipts r JOIN"),
+                                 ("occurrences", "FROM search_occurrences")):
+                if clause in sql:
+                    opened[name].add(db)
+        db.set_trace_callback(trace)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", track)
+    monkeypatch.setattr(analysis, "should_defer", lambda *args: True)
+    pending = checked(analysis, "search.list", {"q": "needle", "snapshot_id": context["snapshot_id"]})
+    assert analysis.jobs.wait_idle(20)
+    assert analysis.jobs.get(pending["data"]["job"]["job_id"])["state"] == "succeeded"
+    result = checked(analysis, "search.list", {"cursor": cursor(pending["next"]["page"])})
+    assert result["coverage"]["scanned"] == 34 and result["coverage"]["complete"]
+    assert [hit["step_id"] for hit in result["data"]["items"]] == selected[::-1]
+    assert result["snapshot_id"] == context["snapshot_id"]
+    assert {name: len(readers) for name, readers in opened.items()} == {
+        "annotations": 1, "locations": 1, "occurrences": 1}
+    for readers in opened.values():
+        assert next(iter(readers)).closed
+        with pytest.raises(sqlite3.ProgrammingError):
+            next(iter(readers)).execute("SELECT 1")
+
+
 def test_search_cross_day_unicode_zones_frozen_pages(system, analysis):
     first = record(system, request=request("x"*4095+"汉😀字 straße suffix"))
     second = record(system, stamp=1780271999999999, request=request("汉😀字 STRASSE suffix"))

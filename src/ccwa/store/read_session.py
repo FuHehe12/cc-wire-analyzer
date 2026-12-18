@@ -103,7 +103,8 @@ class FactReadSession:
         watermarks = {(item["source_id"], item["day"]): item["commit_seq"] for item in context["commit_seq"]}
         result = []
         while len(result) < limit:
-            candidates = self.raw.catalog.list_locations(limit=max(100, limit-len(result)), before_ingest_seq=before_ingest_seq,
+            candidates = self.raw.catalog.list_locations(connection=self.catalog, limit=limit-len(result),
+                before_ingest_seq=before_ingest_seq,
                 catalog_revision=context["catalog_revision"], resolved_days=context["resolved_days"],
                 client_session_id=context.get("member_predicate", {}).get("client_session_id"),
                 thread_id=context.get("member_predicate", {}).get("thread_id"),

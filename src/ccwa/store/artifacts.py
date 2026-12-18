@@ -2,6 +2,7 @@
 """Durable mutation reservations and job state; no workers or external side effects."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -286,11 +287,18 @@ class ArtifactStore:
 
     def annotations_at(self, step_ids, revision):
         """Read a bounded query batch at its frozen annotation revision."""
+        with self.annotation_reader(revision) as read:
+            return read(step_ids)
+
+    @contextmanager
+    def annotation_reader(self, revision):
         from ccwa.store.annotations import get_annotation
-        if len(step_ids) > 1000:
-            raise ValueError("annotation batch exceeds 1000 steps")
         with opened(self.path, readonly=True) as connection:
-            return {key: get_annotation(connection, key, revision) for key in step_ids}
+            def read(step_ids):
+                if len(step_ids) > 1000:
+                    raise ValueError("annotation batch exceeds 1000 steps")
+                return {key: get_annotation(connection, key, revision) for key in step_ids}
+            yield read
 
     def save_annotation(self, step_id, *, expected_revision, star=None, note=None, reservation=None):
         from ccwa.store.annotations import save_annotation, get_annotation

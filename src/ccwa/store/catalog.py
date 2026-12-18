@@ -2,6 +2,7 @@
 """Local ingestion order and source/day locations, independent of source clocks."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 from uuid import uuid4
 
@@ -130,7 +131,8 @@ class Catalog:
         return DayRef(key.source_id, row["day"]), row["ingest_seq"]
 
     def list_locations(self, *, limit=100, before_ingest_seq=None, catalog_revision=None, resolved_days=None,
-                       client_session_id=None, membership_revision=None, thread_id=None, include_descendants=False):
+                       client_session_id=None, membership_revision=None, thread_id=None, include_descendants=False,
+                       connection=None):
         revision = self.revision if catalog_revision is None else catalog_revision
         from ccwa.store.db import canonical
         day_filter = ""
@@ -155,8 +157,8 @@ class Catalog:
             day_filter += predicate
             values.extend(arguments)
         values.append(limit)
-        with opened(self.path, readonly=True) as connection:
-            rows = connection.execute("""SELECT r.* FROM ingest_receipts r JOIN exchange_locations e
+        with (opened(self.path, readonly=True) if connection is None else nullcontext(connection)) as reader:
+            rows = reader.execute("""SELECT r.* FROM ingest_receipts r JOIN exchange_locations e
               ON r.source_id=e.source_id AND r.exchange_id=e.exchange_id
               WHERE r.state='ready' AND r.ready_catalog_revision<=? AND r.ingest_seq<?"""+day_filter+
               " ORDER BY r.ingest_seq DESC LIMIT ?", values).fetchall()

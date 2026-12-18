@@ -50,12 +50,12 @@ def scan(service, job, run, context):
     search_index = SearchIndex(service.derived)
     check()
     with service.cache.writer(run_id) as writer, FactReadSession(service.raw) as facts:
-        while True:
-            with service.derived.read_session():
+        with service.derived.read_session(), service.artifacts.annotation_reader(context["annotation_revision"]) as annotations_at:
+            while True:
                 records = read_records(service.raw, context, limit=16, before_ingest_seq=state["before"], facts=facts)
                 if not records:
                     break
-                annotations = service.artifacts.annotations_at([r["step_id"] for r in records], context["annotation_revision"])
+                annotations = annotations_at([r["step_id"] for r in records])
                 with writer.batch() as batch:
                     for record in records:
                         check()
