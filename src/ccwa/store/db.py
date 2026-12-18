@@ -82,4 +82,7 @@ def backup(source: Path, target: Path) -> None:
     with opened(source, readonly=True) as src, opened(target) as dst:
         src.backup(dst)
         dst.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        # Full verification revisits index pages in row order. Keep a bounded
+        # working set on this short-lived copy connection only.
+        dst.execute("PRAGMA main.cache_size=-16384")
         integrity(dst)

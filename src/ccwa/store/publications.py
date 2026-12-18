@@ -91,7 +91,8 @@ def _publish_members(connection, keys, refs, revision, staged, continuing):
     connection.execute("""INSERT INTO client_session_members
         SELECT s.source,s.exchange,?,s.client FROM staged_members s JOIN session_members m
           ON s.source=m.source_id AND s.exchange=m.exchange_id
-          AND m.valid_from_catalog_revision=? WHERE s.session_id IS NOT NULL""", (revision, revision))
+          AND m.valid_from_catalog_revision=? AND m.valid_to_catalog_revision IS NULL
+        WHERE s.session_id IS NOT NULL""", (revision, revision))
     connection.execute("""INSERT INTO thread_members
         SELECT thread,source,exchange,?,NULL,day,ancestors FROM staged_members s WHERE thread IS NOT NULL
           AND NOT EXISTS(SELECT 1 FROM thread_members t WHERE t.source_id=s.source AND t.exchange_id=s.exchange

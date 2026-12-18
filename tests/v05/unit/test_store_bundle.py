@@ -173,3 +173,36 @@ def test_delete_preview_is_fixed_and_single_use(tmp_path, package):
         assert error.value.code == "revision_conflict"
     finally:
         store.close()
+
+
+def test_backup_checks_full_copy_with_local_cache_and_rejects_broken_links(tmp_path, monkeypatch):
+    from ccwa.store import db
+
+    source, target = tmp_path/"source.sqlite", tmp_path/"copy.sqlite"
+    with db.opened(source) as raw:
+        raw.executescript("""
+            CREATE TABLE parent(id INTEGER PRIMARY KEY);
+            CREATE TABLE child(ref REFERENCES parent(id));
+            INSERT INTO parent VALUES(1);
+            INSERT INTO child VALUES(1);
+        """)
+        original = raw.execute("PRAGMA cache_size").fetchone()[0]
+    validate = db.integrity
+    checks = []
+    def inspect_copy(copy):
+        checks.append(copy.execute("PRAGMA cache_size").fetchone()[0])
+        validate(copy)
+    monkeypatch.setattr(db, "integrity", inspect_copy)
+    db.backup(source, target)
+    with db.opened(target, readonly=True) as copy:
+        assert copy.execute("SELECT ref FROM child").fetchone()[0] == 1
+        assert copy.execute("PRAGMA cache_size").fetchone()[0] == original
+    with db.opened(source) as raw:
+        assert raw.execute("PRAGMA cache_size").fetchone()[0] == original
+        raw.execute("PRAGMA foreign_keys=OFF")
+        raw.execute("DELETE FROM parent")
+        raw.commit()
+    with pytest.raises(AppError) as error:
+        db.backup(source, target)
+    assert error.value.code == "integrity_failed" and error.value.details["reason"] == "foreign_key"
+    assert checks == [-16384, -16384]

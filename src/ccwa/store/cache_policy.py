@@ -17,6 +17,10 @@ CREATE TABLE IF NOT EXISTS replaced_generations(source_id TEXT,day TEXT,generati
  PRIMARY KEY(source_id,day,generation_id));
 CREATE INDEX IF NOT EXISTS closed_sessions ON session_members(valid_to_catalog_revision) WHERE valid_to_catalog_revision IS NOT NULL;
 CREATE INDEX IF NOT EXISTS closed_threads ON thread_members(valid_to_catalog_revision) WHERE valid_to_catalog_revision IS NOT NULL;
+-- Publication and deletion only update open intervals. Historical revisions
+-- can outnumber them by hundreds to one in a catalog created before upgrades.
+CREATE INDEX IF NOT EXISTS active_sessions ON session_members(source_id,exchange_id,day) WHERE valid_to_catalog_revision IS NULL;
+CREATE INDEX IF NOT EXISTS active_threads ON thread_members(source_id,exchange_id,day) WHERE valid_to_catalog_revision IS NULL;
 """
 
 

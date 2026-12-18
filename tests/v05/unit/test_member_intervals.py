@@ -81,3 +81,55 @@ def test_removed_and_restored_member_stays_absent_on_intermediate_snapshot(setup
         store.release_snapshot(key)
     store.cache.prune_members()
     assert counts(store) == (2, 2, 2)
+
+
+def test_republishing_active_rows_does_not_scan_closed_members_on_upgrade(setup_store, monkeypatch):
+    from contextlib import contextmanager
+    from ccwa.store import publications
+    from ccwa.store.db import transaction
+
+    store = setup_store[2]
+    days, roots, rows = inputs(setup_store)
+    with opened(store.catalog.path) as db, transaction(db):
+        db.execute("UPDATE meta SET revision=revision+512")
+    store.publish_membership(roots, rows)
+    view = store.freeze({}, "steps.list", "ingest_seq_desc", days, session_id="local")
+    frozen = store.list_members("local", view["snapshot_id"])
+    ticks = []
+
+    @contextmanager
+    def measured(db):
+        with transaction(db):
+            ticks.append(0)
+            def progress():
+                ticks[-1] += 1
+                return 0
+            db.set_progress_handler(progress, 100)
+            try:
+                yield db
+            finally:
+                db.set_progress_handler(None, 0)
+
+    monkeypatch.setattr(publications, "transaction", measured)
+    store.publish_membership(roots, rows)
+    # Older catalogs kept another interval per step on every append, even
+    # when all identities were unchanged. Keep both days and all closed rows.
+    with opened(store.catalog.path) as db, transaction(db):
+        db.execute("DROP INDEX IF EXISTS active_sessions")
+        db.execute("DROP INDEX IF EXISTS active_threads")
+        series = "WITH RECURSIVE history(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM history WHERE n<512) "
+        db.execute(series + """INSERT INTO session_members
+            SELECT session_id,source_id,exchange_id,n,n+1,day,generation_id,cache_revision,started_utc_us,membership_state
+            FROM session_members CROSS JOIN history WHERE valid_to_catalog_revision IS NULL""")
+        db.execute(series + """INSERT INTO client_session_members
+            SELECT source_id,exchange_id,n,client_session_id FROM client_session_members CROSS JOIN history""")
+        db.execute(series + """INSERT INTO thread_members
+            SELECT thread_id,source_id,exchange_id,n,n+1,day,ancestors_json
+            FROM thread_members CROSS JOIN history WHERE valid_to_catalog_revision IS NULL""")
+    store.start()
+    advance(store, days, roots)
+    store.publish_membership(roots, reversed(rows))
+    assert store.list_members("local", view["snapshot_id"]) == frozen
+    assert counts(store) == (1026, 1026, 1026)
+    # Compare SQLite work inside the writer transaction, independent of CPU speed.
+    assert len(ticks) == 2 and 0 < ticks[1] < 2*ticks[0], ticks
