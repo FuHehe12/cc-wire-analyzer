@@ -102,6 +102,9 @@ def compare(tmp_path, steps):
                 {r.from_ref.id, r.to_ref.id} & {sid, actual["membership"]["session_id"], actual["membership"]["actor_id"],
                     *[c.tool_call_id for c in expected.pairing.calls if c.step_id == sid]}}
             assert actual["calls"] == [to_dict(c) for c in expected.pairing.calls if c.step_id == sid]
+            history = [to_dict(p) for p in expected.pairing.history_only if p["step_id"] == sid]
+            assert sorted(actual["history_only"], key=lambda p: p["part_id"]) == sorted(
+                history, key=lambda p: p["part_id"])
             assert sorted(actual["results"], key=lambda r:r["occurrence_id"]) == sorted(
                 [to_dict(r) for r in expected.pairing.results if r.step_id == sid], key=lambda r:r["occurrence_id"])
 
@@ -166,9 +169,19 @@ def test_tool_pairing_does_not_reload_whole_histories_per_occurrence(tmp_path, m
         messages.extend([{"role":"assistant", "content":[call]},
             {"role":"user", "content":[{"type":"tool_result", "tool_use_id":call['id'], "content":str(number)}]}])
     original, full_reads, metadata_reads = indexed_tools.pair, [], []
+    scope_reads, actor_reads = [], []
     def measured(work, reader):
         lookup = work.step
         get = work.get
+        linked, count = work.linked, work.count
+        def links(bucket, group, **opts):
+            if bucket == "calls_scope":
+                scope_reads.append(group)
+            return linked(bucket, group, **opts)
+        def counts(bucket, group=None):
+            if bucket == "actors":
+                actor_reads.append(group)
+            return count(bucket, group)
         def watched(sid):
             full_reads.append(sid)
             return lookup(sid)
@@ -179,11 +192,49 @@ def test_tool_pairing_does_not_reload_whole_histories_per_occurrence(tmp_path, m
         with monkeypatch.context() as patch:
             patch.setattr(work, "step", watched)
             patch.setattr(work, "get", counted)
+            patch.setattr(work, "linked", links)
+            patch.setattr(work, "count", counts)
             return original(work, reader)
     monkeypatch.setattr(indexed_tools, "pair", measured)
     compare(tmp_path, steps)
     assert len(full_reads) <= len(steps), "Pairing reloaded cumulative protocol DTOs for every old result"
     assert len(metadata_reads) < 500, "Pairing repeatedly decoded unchanged membership/ancestry/call metadata"
+    assert len(scope_reads) <= sum(range(len(steps)))
+    assert not actor_reads
+
+
+def test_same_step_server_result_does_not_prove_a_historical_client_call(tmp_path):
+    response = tool_response() | {"content": [
+        {"type": "server_tool_use", "id": "s", "name": "web_search", "input": {"query": "q"}},
+        {"type": "web_search_tool_result", "tool_use_id": "s", "content": "response"}]}
+    step = make_step(1, messages=tool_history("earlier", "s"), response=response)
+    pairing = reference([step]).pairing
+    assert [p["call_id"] for p in pairing.history_only] == ["s"]
+    assert sorted(r.pairing_state for r in pairing.results) == ["history_only", "paired"]
+    compare(tmp_path, [step])
+
+
+def test_request_result_does_not_hide_unrelated_history_in_another_actor(tmp_path):
+    opts = {"client": "claude", "version": "2.1.280"}
+    steps = [make_step(1, response=tool_response(), headers=cc_headers("s", "first"), **opts),
+             make_step(2, messages=tool_history(), headers=cc_headers("s", "first"), **opts),
+             make_step(3, messages=tool_history(), headers=cc_headers("s", "second"), **opts)]
+    # The second actor has copied the first actor's exact history. The original
+    # call was captured, but the other actor's result cannot be assigned to it.
+    shared = reference(steps)
+    assert [r.pairing_state for r in shared.pairing.results] == ["paired", "history_only"]
+    assert shared.contexts[steps[-1].step_id].predecessors == (steps[0].step_id,)
+    assert not shared.pairing.history_only
+    compare(tmp_path, steps)
+
+    # Same call ID in a distinct conversation has no such predecessor.
+    separate = tool_history()
+    separate[0]["content"] = "unrelated task"
+    steps[-1] = make_step(3, messages=separate, headers=cc_headers("s", "second"), **opts)
+    pairing = reference(steps).pairing
+    assert [r.pairing_state for r in pairing.results] == ["paired", "history_only"]
+    assert [p["step_id"] for p in pairing.history_only] == [steps[-1].step_id]
+    compare(tmp_path, steps)
 
 
 @pytest.mark.parametrize("case", ["cycle", "duplicate_response", "actors", "late_results", "server", "trigger", "missing"])

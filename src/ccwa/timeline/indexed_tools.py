@@ -112,7 +112,9 @@ def pair(work, reader):
         if not history and not any(part.kind == "tool_result" for part in step.parsed.parts):
             continue
         member, order = index.get("members", sid), index.get("order", sid)
-        history_ids = {call_identifier(part) for part in history}
+        # Mark only calls proved present by an eligible request result in this step.
+        # Candidate ambiguity still belongs to the result, not to history-only calls.
+        history_seen = dict.fromkeys((call_identifier(part) for part in history), False)
         for position, (result, direction) in enumerate(results(step, request, response)):
             candidates = []
             if result.call_id:
@@ -123,16 +125,18 @@ def pair(work, reader):
             branch = [cid for cid in candidates if index.ancestor(index.get("calls", cid).step_id, sid)]
             ids = tuple(branch or candidates)
             state = "paired" if len(ids) == 1 else "ambiguous" if ids else "unmatched"
-            if not ids and result.call_id and result.call_id in history_ids:
-                state = "history_only"
+            if result.call_id and result.call_id in history_seen:
+                if not ids:
+                    state = "history_only"
+                elif direction == "request":
+                    history_seen[result.call_id] = True
             if len(ids) == 1:
                 call = index.get("calls", ids[0])
-                if call.execution != "server":
+                if call.execution != "server" and not branch:
                     owner = index.get("members", call.step_id)
-                    prior = index.ancestor(call.step_id, sid)
-                    if not member.actor_id and work.count("actors", member.session_id) > 1 and not prior:
+                    if not member.actor_id and work.count("actors", member.session_id) > 1:
                         state = "ambiguous"
-                    if index.get("contexts", sid) in {"ambiguous_history", "candidate_budget_exceeded"} and not prior and not (member.actor_id and member.actor_id == owner.actor_id):
+                    if index.get("contexts", sid) in {"ambiguous_history", "candidate_budget_exceeded"} and not (member.actor_id and member.actor_id == owner.actor_id):
                         state = "ambiguous"
             updated = replace(result, paired_tool_call_ids=ids if state == "paired" else (), pairing_state=state,
                 candidate_tool_call_ids=ids if state == "ambiguous" else ())
@@ -145,9 +149,12 @@ def pair(work, reader):
                     (result.occurrence_id, result.part_id, duplicate is None), order)
             work.link("results", sid, result.occurrence_id, updated, position)
         for part in history:
+            call_id = call_identifier(part)
+            if history_seen[call_id]:
+                continue
             possible = False
-            if call_identifier(part):
-                for cid in work.linked("calls_scope", call_scope(step, call_identifier(part))):
+            if call_id:
+                for cid in work.linked("calls_scope", call_scope(step, call_id)):
                     call = index.get("calls", cid)
                     owner = index.get("members", call.step_id)
                     if index.get("order", call.step_id) < index.get("order", sid) and (member.actor_id and owner.actor_id == member.actor_id or index.ancestor(call.step_id, sid)
@@ -156,7 +163,7 @@ def pair(work, reader):
                         break
             if not possible:
                 work.link("history_only", sid, part.part_id, {"step_id": sid, "part_id": part.part_id,
-                    "call_id": call_identifier(part), "name": part.payload.get("name"), "namespace": part.payload.get("namespace"), "state": "history_only"})
+                    "call_id": call_id, "name": part.payload.get("name"), "namespace": part.payload.get("namespace"), "state": "history_only"})
 
 
 def completed_call(work, cid):
