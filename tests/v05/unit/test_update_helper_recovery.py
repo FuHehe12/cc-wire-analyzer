@@ -198,13 +198,17 @@ def test_failed_handoff_cannot_reopen_completed_transaction(install_fixture, mon
     assert journal.path.read_bytes() == saved
 
 
-def test_gui_permission_lookup_failure_does_not_begin_draining(install_fixture, monkeypatch):
+@pytest.mark.parametrize("failure", [
+    subprocess.TimeoutExpired("whoami", 5, stderr=b"private-output"),
+    subprocess.CalledProcessError(1, "whoami", stderr=b"private-output"),
+])
+def test_gui_permission_lookup_failure_does_not_begin_draining(install_fixture, monkeypatch, caplog, failure):
     from ccwa.app import desktop_update
     from ccwa.core.errors import AppError
     config, journal, _, _ = install_fixture
     monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
     def fail_sid():
-        raise subprocess.TimeoutExpired("whoami", 5)
+        raise failure
     monkeypatch.setattr(desktop_update, "current_user_sid", fail_sid)
     client = SimpleNamespace(post=lambda *a, **k: pytest.fail("Server would start draining"))
     session = SimpleNamespace(config=config, origin="http://127.0.0.1:12345",
@@ -212,3 +216,6 @@ def test_gui_permission_lookup_failure_does_not_begin_draining(install_fixture, 
     with pytest.raises(AppError) as error:
         desktop_update.apply(session, {"download_id": journal.plan["download_id"], "expected_runtime_revision": 0})
     assert error.value.code == "capability_unavailable"
+    assert error.value.details["reason"] == "update_helper_start_failed"
+    assert type(failure).__name__ in caplog.text and "fail_sid:" in caplog.text
+    assert "whoami" not in caplog.text and "private-output" not in caplog.text
