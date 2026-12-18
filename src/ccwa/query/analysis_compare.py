@@ -19,6 +19,9 @@ from ccwa.store.search import SearchIndex
 
 
 DEFINITIONS = "system_and_definitions"
+# A frozen Responses request parsed by these versions can silently omit an
+# entire empty namespace. Even inspecting every stored child cannot rule it out.
+INCOMPLETE_RESPONSE_GROUPS = {"0.5.2", "0.5.3", "0.5.4"}
 
 
 def definition_parts(parsed):
@@ -82,6 +85,9 @@ def selected_parts(service, reference, part, context):
         if (parsed_state["state"] in {"unsupported", "malformed"} or (incomplete and not uploaded)
                 or (request_only and not parsed["request"]["containers"]) or missing_tools):
             raise AppError("source_unavailable", details={"reason": "comparison_requires_complete_input"})
+        if (part in {"tools", "system_and_tools", DEFINITIONS} and parsed["protocol"] == "responses"
+                and parsed["parser_version"] in INCOMPLETE_RESPONSE_GROUPS):
+            raise AppError("source_unavailable", details={"reason": "comparison_requires_whole_definitions"})
         definitions = definition_parts(parsed) if part == DEFINITIONS else None
         if part == DEFINITIONS and definitions is None:
             raise AppError("source_unavailable", details={"reason": "comparison_requires_whole_definitions"})

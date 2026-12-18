@@ -10,7 +10,7 @@ from ccwa.timeline.content import reader_for
 from support.protocol_samples import PATHS, complete_body, encoded
 from test_analysis_queries import RANGE, analysis, checked, completed, cursor
 from test_timeline import make_step
-from test_timeline_store import system, publish
+from test_timeline_store import system, publish, record
 
 
 TOOL = {"type": "function", "name": "lookup", "parameters": {"type": "object"}, "strict": True}
@@ -102,6 +102,7 @@ def test_compare_does_not_infer_missing_namespace_evidence(system, analysis, mon
         analysis.read("compare.get", RANGE | {"a": sid, "b": sid, "part": "system_and_definitions"})
     assert caught.value.code == "source_unavailable"
 
+
 @pytest.mark.parametrize("during_request", [True, False])
 def test_interruption_records_which_side_lost_the_tool_evidence(monkeypatch, during_request):
     from ccwa.protocol.builder import Builder
@@ -119,3 +120,36 @@ def test_interruption_records_which_side_lost_the_tool_evidence(monkeypatch, dur
     row = changes(second, first, reader_for([first, second]))
     assert row["tools_change"] == ("unknown" if during_request else "same")
     assert ("request:memory_budget_exceeded" in second.parsed.coverage.reasons) == during_request
+
+
+@pytest.mark.parametrize("version,group", [
+    ("0.5.4", GROUP),
+    ("0.5.3", {"type": "namespace", "name": "empty", "tools": []}),
+    ("0.5.2", GROUP),
+])
+def test_frozen_responses_without_namespace_evidence(system, analysis, monkeypatch, version, group):
+    a = capture(system[0], [group])
+    b = capture(system[0], [group | {"name": "other"}])
+    ordinary = record(system, request={"model": "m", "tools": [{"name": "Read", "input_schema": {}}],
+                                       "messages": [{"role": "user", "content": "sample"}]})
+    publish(system)
+    original = analysis.reads.project
+
+    def old_projection(*args):
+        row, pred, parsed, root = original(*args)
+        parts = [p for p in parsed["parts"] if "namespace_size" not in p["payload"]]
+        for part in parts:
+            part["payload"].pop("namespace_description", None)
+        return row, pred, parsed | {"parser_version": version, "parts": parts}, root
+
+    monkeypatch.setattr(analysis.reads, "project", old_projection)
+    params = RANGE | {"a": a, "b": b}
+    system_page = checked(analysis, "compare.get", params | {"part": "system"})
+    frozen = params | {"snapshot_id": system_page["snapshot_id"]}
+    assert checked(analysis, "compare.get", frozen | {"part": "response"})["data"]["raw_equal"]
+    other = frozen | {"a": ordinary.step_id, "b": ordinary.step_id, "part": "system_and_tools"}
+    assert checked(analysis, "compare.get", other)["data"]["raw_equal"]
+    for mode in ("system_and_tools", "tools", "system_and_definitions"):
+        with pytest.raises(AppError) as error:
+            checked(analysis, "compare.get", frozen | {"part": mode})
+        assert error.value.code == "source_unavailable"
