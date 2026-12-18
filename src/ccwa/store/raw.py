@@ -44,6 +44,57 @@ class FactStream:
         return digest(facts)
 
 
+class _BodyBatch:
+    """Track each stream only within the current transaction, including partial sends."""
+    def __init__(self, connection, codec, seq):
+        self.connection, self.codec, self.seq = connection, codec, seq
+        self.heads, self.inserted = {}, {}
+        self.arrivals, self.ranges = [], []
+
+    def start(self, eid):
+        for direction in ("request", "response"):
+            self.heads[eid, direction] = (1, 0)
+
+    def head(self, eid, direction):
+        if (eid, direction) not in self.heads:
+            row = self.connection.execute("""
+                SELECT (SELECT COALESCE(MAX(arrival_seq),0)+1 FROM arrivals WHERE exchange_id=?1 AND direction=?2),
+                       (SELECT COALESCE(MAX(body_offset+length),0) FROM body_ranges WHERE exchange_id=?1 AND direction=?2)
+                FROM exchanges WHERE exchange_id=?1
+                """, (eid, direction)).fetchone()
+            if row is None:
+                raise AppError("integrity_failed", details={"reason": "body_without_start"})
+            self.heads[eid, direction] = row
+        return self.heads[eid, direction]
+
+    def append(self, eid, data, chunks):
+        direction = data["direction"]
+        arrival_seq, available = self.head(eid, direction)
+        if available != data["offset"]:
+            raise AppError("integrity_failed", details={"reason": "noncontiguous_append"})
+        length = len(data["bytes"])
+        descriptor = [eid, direction, arrival_seq, available, length, data["mono_ns"]]
+        self.arrivals.append((*descriptor, digest(descriptor), self.seq))
+        self.heads[eid, direction] = (arrival_seq+1, available+length)
+        for offset, count, chunk_offset, prepared in chunks:
+            if id(prepared) not in self.inserted:
+                self.inserted[id(prepared)] = self.codec.insert(prepared, self.seq)
+            values = [eid, direction, available+offset, count, self.inserted[id(prepared)], chunk_offset]
+            self.ranges.append((*values, digest(values), self.seq))
+            if len(self.ranges) == 64:
+                self.flush()
+        if len(self.arrivals) == 64:
+            self.flush()
+
+    def flush(self):
+        # Both tables have eight columns. Keep row order for the commit digest.
+        for table, rows in (("arrivals", self.arrivals), ("body_ranges", self.ranges)):
+            if rows:
+                values = ",".join(["(?,?,?,?,?,?,?,?)"]*len(rows))
+                self.connection.execute(f"INSERT INTO {table} VALUES {values}", [v for row in rows for v in row])
+                rows.clear()
+
+
 class RawDay:
     def __init__(self, path: Path, *, source_id: str, day: str, capture_timezone="UTC",
                  run_id=None, producer_version="0.5.0", source_kind="local", source_host=None, readonly=False):
@@ -130,7 +181,7 @@ class RawDay:
                 mono = min((meta.started_mono_ns for meta in starts), default=time.monotonic_ns())
                 self.connection.execute("INSERT OR IGNORE INTO capture_runs VALUES(?,?,?,?,?)",
                                         (self.run_id, stamp, mono, self.producer_version, seq))
-            inserted = {}
+            bodies = _BodyBatch(self.connection, self.codec, seq)
             for index, (kind, handle, data) in enumerate(messages):
                 eid = str(handle.key.exchange_id)
                 if kind == "begin":
@@ -140,44 +191,29 @@ class RawDay:
                         meta.control_session_id, meta.started_utc_us, meta.started_mono_ns, meta.method,
                         meta.request_target_safe, meta.upstream_safe, meta.client_hint, meta.provider_hint, seq
                     ))
+                    bodies.start(eid)
                     self._headers(eid, "request", meta.headers, seq)
                     self._event(eid, "request_start", {}, meta.started_mono_ns, seq)
                 elif kind == "body":
-                    self._body(eid, data, prepared_bodies[index], inserted, seq)
+                    bodies.append(eid, data, prepared_bodies[index])
                 elif kind == "event":
                     self._event(eid, data["kind"], data["payload"], data["mono_ns"], seq)
                     if data["headers"]:
                         self._headers(eid, "response", data["headers"], seq)
                 elif kind == "finish":
-                    self._finish(eid, data, seq)
+                    self._finish(eid, data, seq, bodies)
                 elif kind == "interrupt":
                     self._event(eid, "capture_interrupted", {"observed_end": None}, None, seq)
                 elif kind == "run_end":
                     self.connection.execute("INSERT INTO capture_run_events VALUES(?,1,'normal_end',?,?,?,?)",
                                             (self.run_id, now_us(), time.monotonic_ns(), "{}", seq))
+            bodies.flush()
             self.connection.execute("UPDATE commits SET batch_digest=? WHERE commit_seq=?", (fact_digest(self.connection, seq), seq))
         return seq
 
-    def _body(self, eid, data, chunks, inserted, seq):
-        direction = data["direction"]
-        arrival_seq = self.connection.execute("SELECT COALESCE(MAX(arrival_seq),0)+1 FROM arrivals WHERE exchange_id=? AND direction=?",
-                                             (eid, direction)).fetchone()[0]
-        available = self.connection.execute("SELECT COALESCE(MAX(body_offset+length),0) FROM body_ranges WHERE exchange_id=? AND direction=?",
-                                            (eid, direction)).fetchone()[0]
-        if available != data["offset"]:
-            raise AppError("integrity_failed", details={"reason": "noncontiguous_append"})
-        descriptor = [eid, direction, arrival_seq, data["offset"], len(data["bytes"]), data["mono_ns"]]
-        self.connection.execute("INSERT INTO arrivals VALUES(?,?,?,?,?,?,?,?)", (*descriptor, digest(descriptor), seq))
-        for offset, length, chunk_offset, prepared in chunks:
-            if id(prepared) not in inserted:
-                inserted[id(prepared)] = self.codec.insert(prepared, seq)
-            values = [eid, direction, data["offset"]+offset, length, inserted[id(prepared)], chunk_offset]
-            self.connection.execute("INSERT INTO body_ranges VALUES(?,?,?,?,?,?,?,?)", (*values, digest(values), seq))
-
-    def _finish(self, eid, data, seq):
+    def _finish(self, eid, data, seq, bodies):
         for direction in ("request", "response"):
-            available = self.connection.execute("SELECT COALESCE(MAX(body_offset+length),0) FROM body_ranges WHERE exchange_id=? AND direction=?",
-                                                (eid, direction)).fetchone()[0]
+            _, available = bodies.head(eid, direction)
             observed = data["observed"][direction]
             if data.get("abandoned") or observed > available:
                 self.connection.execute("INSERT INTO gaps VALUES(?,?,1,?,?,?,?)",
