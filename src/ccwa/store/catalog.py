@@ -43,6 +43,7 @@ class Catalog:
         # the independent raw writer while a large search index is removed.
         self.generation_lock = Lock()
         self._receipts = local()
+        self._locations = local()
 
     def start(self, source_id=None) -> str:
         exists = self.path.exists()
@@ -132,8 +133,22 @@ class Catalog:
                                (row["source_id"], row["exchange_id"], row["day"], row["ingest_seq"]))
             return revision
 
-    def path_for(self, ref: DayRef) -> Path:
+    @contextmanager
+    def location_reader(self):
+        """Reuse a read-only handle, without pinning rows or sharing the receipt writer."""
+        current = getattr(self._locations, "reader", None)
+        if current is not None:
+            yield current
+            return
         with opened(self.path, readonly=True) as connection:
+            self._locations.reader = connection
+            try:
+                yield connection
+            finally:
+                del self._locations.reader
+
+    def path_for(self, ref: DayRef) -> Path:
+        with self.location_reader() as connection:
             row = connection.execute("SELECT storage_class,state FROM days WHERE source_id=? AND day=?",
                                      (str(ref.source_id), ref.day.isoformat())).fetchone()
         if row is None:
@@ -145,7 +160,7 @@ class Catalog:
         return self.root / "imports" / str(ref.source_id) / ref.day.isoformat() / "raw.sqlite"
 
     def locate(self, key: ExchangeKey) -> tuple[DayRef, int]:
-        with opened(self.path, readonly=True) as connection:
+        with self.location_reader() as connection:
             row = connection.execute("SELECT day,ingest_seq FROM exchange_locations WHERE source_id=? AND exchange_id=?",
                                      (str(key.source_id), str(key.exchange_id))).fetchone()
         if row is None:

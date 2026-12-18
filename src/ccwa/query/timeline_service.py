@@ -313,6 +313,15 @@ class TimelineService:
         return items, project
 
     def page(self, operation, context, scope, page, extras, path, offset, items, project, stats):
+        args = operation, context, scope, page, extras, path, offset, items, project, stats
+        if operation == "tools.get":
+            # Trial page sizes revisit the same inputs. Release readers before
+            # persisting the page or waiting for another job checkpoint.
+            with self.raw.catalog.location_reader(), self.derived.read_session():
+                return self._page(*args)
+        return self._page(*args)
+
+    def _page(self, operation, context, scope, page, extras, path, offset, items, project, stats):
         take = min(page.limit, len(items)-offset)
         if take < 0:
             raise AppError("cursor_mismatch")
@@ -331,20 +340,12 @@ class TimelineService:
                     if operation in {"sessions.turns", "sessions.timeline"}:
                         route += "/"+operation.split(".")[1]
                 link = route+"?"+urlencode({"cursor": cursor})
-            data = project(items[offset:end])
-            parts = []
             if operation == "tools.get":
-                parts = [value["read_link"] for value in [data["input"]]+[r["content"] for r in data["results"]]
-                         if not value["is_last"]]
-            output = ReadService.envelope(data, context, stats, link, parts)
-            if operation == "tools.get" and len(canonical(output)) < page.max_bytes:
-                # Metadata and continuation links consume the same public byte
-                # budget as content. Reserve only offset digit growth.
-                remaining = max(0, page.max_bytes-len(canonical(output))-32*(take+1))
-                data = project(items[offset:end], remaining)
-                parts = [value["read_link"] for value in [data["input"]]+[r["content"] for r in data["results"]]
-                         if not value["is_last"]]
-                output = ReadService.envelope(data, context, stats, link, parts)
+                from ccwa.query.tool_preview import detail_page
+                output = detail_page(project, items[offset:end], page.max_bytes,
+                    lambda data, parts: ReadService.envelope(data, context, stats, link, parts))
+            else:
+                output = ReadService.envelope(project(items[offset:end]), context, stats, link)
             if len(canonical(output)) <= page.max_bytes:
                 accepted, low = output, take+1
             else:

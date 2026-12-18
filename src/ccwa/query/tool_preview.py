@@ -42,6 +42,37 @@ def detail(service, context, call, selected, gap, budget=0):
 
 
 
+def detail_page(project, selected, limit, envelope):
+    """Measure a complete page before charging for redundant continuation links."""
+    def pending(data):
+        fields = [data["input"]] + [r["content"] for r in data["results"]]
+        return [field["read_link"] for field in fields if not field["is_last"]]
+
+    data = project(selected)
+    parts = pending(data)
+    empty = envelope(data, [])
+    if not parts:
+        return empty
+    # A short result can cost less than its second link in next.parts. The
+    # UTF-8 length is a lower bound because JSON can still need escaping.
+    room = limit - len(canonical(empty))
+    raw_bytes = data["call"]["input_ref"]["utf8_bytes"] + sum(r["content_ref"]["utf8_bytes"] for r in selected)
+    if raw_bytes <= room:
+        filled = project(selected, room)
+        if not pending(filled):
+            complete = envelope(filled, [])
+            if len(canonical(complete)) <= limit:
+                return complete
+
+    output = envelope(data, parts)
+    # A partial page must retain the links and room for offset digit growth.
+    remaining = limit - len(canonical(output)) - 32 * (len(selected) + 1)
+    if remaining <= 0:
+        return output
+    data = project(selected, remaining)
+    return envelope(data, pending(data))
+
+
 def call_page(call, occurrences):
     """Occurrence IDs/evidence describe this page; count retains the whole scope."""
     part_ids = {result["part_id"] for result in occurrences}
