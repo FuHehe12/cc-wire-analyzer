@@ -1,14 +1,19 @@
 # feature_ids: PRO-01, PRO-02, REC-04
 """Restore our versioned JSON projection without importing runtime services."""
+from types import MappingProxyType
+
 from ccwa.core.ids import ExchangeKey
 from ccwa.protocol import types as t
 
 
-def origin(value):
+def origin(value, record_key=None):
     if value is None:
         return None
     data = dict(value)
-    data["exchange_key"] = ExchangeKey(**data["exchange_key"])
+    if record_key is not None and data["exchange_key"] == record_key[0]:
+        data["exchange_key"] = record_key[1]
+    else:
+        data["exchange_key"] = ExchangeKey(**data["exchange_key"])
     data["raw_spans"] = tuple(tuple(pair) for pair in data["raw_spans"])
     if data["decoded_span"] is not None:
         data["decoded_span"] = tuple(data["decoded_span"])
@@ -19,8 +24,9 @@ def payload(value):
     if isinstance(value, dict):
         if set(value) == {"part_id", "field", "utf8_bytes", "unicode_chars", "content_hash", "read_ref"}:
             return t.ContentRef(**value)
-        return t.freeze({key: payload(item) for key, item in value.items()})
-    if isinstance(value, list):
+        # Descendants are already immutable. Freeze only this newly built level.
+        return MappingProxyType({key: payload(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
         return tuple(payload(item) for item in value)
     return value
 
@@ -63,8 +69,11 @@ def restore(value):
     data["response"] = t.ParsedResponse(tuple(response["response_ids"]), candidates,
         t.Usage(**(usage | {"raw_samples": samples, "anomalies": tuple(usage["anomalies"])})),
         termination(response["termination"]), tuple(map(error, response["errors"])))
+    # Streaming parts may have thousands of references to this same exchange.
+    record_key = value["exchange_key"], data["exchange_key"]
     data["parts"] = tuple(t.Part(**(part | {"payload": payload(part["payload"]),
-        "source_refs": tuple(map(origin, part["source_refs"])), "unknowns": tuple(map(unknown, part["unknowns"]))}))
+        "source_refs": tuple(origin(ref, record_key) for ref in part["source_refs"]),
+        "unknowns": tuple(map(unknown, part["unknowns"]))}))
         for part in data["parts"])
     coverage = data["coverage"]
     data["coverage"] = t.ParseCoverage(**(coverage | {"stopped_at": origin(coverage["stopped_at"]), "reasons": tuple(coverage["reasons"])}))
