@@ -198,6 +198,35 @@ def test_error_exact_groups_full_samples_parameter_missing_and_unknown_evidence(
     assert shape["responsibility"] == "undetermined" and shape["evidence_rule"] is None
 
 
+def test_chat_stream_error_after_usage_keeps_zero_output_and_one_protocol_failure(system, analysis):
+    raw = system[0]
+    handle = raw.begin({"line_id": "line", "method": "POST", "path": "/v1/chat/completions",
+        "upstream_safe": "https://opencode.ai/zen/go/v1", "headers": [("content-type", "application/json")],
+        "started_utc_us": 1780185500000000})
+    raw.offer(handle, "request", b'{"model":"synthetic","messages":[{"role":"user","content":"sum"}],"stream":true}')
+    raw.event(handle, "request_body_end")
+    raw.event(handle, "upstream_send_end")
+    raw.event(handle, "response_headers", {"status_code": 200}, headers=(("content-type", "text/event-stream"),))
+    raw.offer(handle, "response", b'data: {"id":"test","created":1,"object":"chat.completion.chunk","model":"synthetic",'
+        b'"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],'
+        b'"usage":{"prompt_tokens":12,"completion_tokens":0,"total_tokens":12}}\n\n')
+    raw.offer(handle, "response", b'data: {"error":{"message":"synthetic provider failure"}}\n\n')
+    raw.finish(handle, status_code=200)
+    assert raw.flush()
+    publish(system)
+
+    row, = analysis.reads.read("steps.list", RANGE)["data"]["items"]
+    assert (row["capture_state"], row["parse_state"], row["status"]) == ("complete", "partial", "upstream_error")
+    assert row["usage"]["input_total"] == 12 and row["usage"]["output"] == 0
+    errors = completed(analysis, "errors.list", {"max_bytes": 16384})
+    error, = errors["data"]["items"]
+    assert (error["http_status"], error["category"], error["count"]) == (200, "protocol", 1)
+    assert error["sample_step_ids"] == [handle.step_id] and error["raw_message_link"]
+    assert error["raw_message"] == "synthetic provider failure"
+    assert not errors["next"].get("page") and len(canonical(errors)) <= 16384
+    assert not completed(analysis, "unknowns.list")["data"]["items"]
+
+
 def test_comparison_long_diff_pages_normalization_and_special_characters(system, analysis):
     a = record(system, request=request(system="2026-09-27 " + "ab"*5000 + "Ａ\u200b"))
     b = record(system, request=request(system="2027-10-28 " + "ba"*5000 + "A"))
