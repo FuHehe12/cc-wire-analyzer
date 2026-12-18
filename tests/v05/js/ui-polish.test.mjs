@@ -85,9 +85,14 @@ test('continuous reader renders semantic role classes, inline copy button and fo
   ];
   const outline = envelope({step: {step_id: 'st_1', source_id: 's'}, parts, pending: false});
   const texts = {p_user: 'hello', p_think: 'thinking', p_tool: '{"path":"<script>x"}'};
+  const contracts = createContracts(guide([
+    operation('ui.translate', 'POST', '/api/ui/translate', {audience: 'ui', input_schema: object({}, []), output_schema: {type: 'object'}}),
+    operation('ui.explain', 'POST', '/api/ui/explain', {audience: 'ui', input_schema: object({}, []), output_schema: {type: 'object'}}),
+    operation('ui.snapshots.create', 'POST', '/api/ui/snapshots', {audience: 'ui', input_schema: object({}, []), output_schema: {type: 'object'}}),
+  ]));
   for (const language of ['zh', 'en', 'ja']) {
     const html = renderContinuous({
-      language, selected: ref, cache: {get: () => outline},
+      language, authorized: true, contracts, selected: ref, cache: {get: () => outline},
       readerDisplay: {preview: {json: true}},
       readers: {preview: {ref, outlineKey: 'k', outlineStatus: 'ready', inlineParts: {[inlineId(parts[2])]: {complete: true, readChars: 20, totalChars: 20}}}},
       controllers: {preview: {inlineText: part => texts[part.part_id] || ''}},
@@ -96,6 +101,10 @@ test('continuous reader renders semantic role classes, inline copy button and fo
     assert.ok(html.includes('block-reasoning'));
     assert.ok(html.includes('block-tool'));
     assert.ok(html.includes('data-action="inline-copy"'));
+    assert.ok(html.includes('data-action="inline-model-review"'));
+    assert.ok(html.includes('data-value="translate:preview:2"'));
+    assert.ok(html.includes('data-value="explain:preview:2"'));
+    assert.ok(html.includes('data-action="inline-snapshot-part"'));
     assert.ok(html.includes('&lt;script&gt;'));
     assert.ok(!html.includes('<script>'));
     assert.ok(html.includes('{\n  &quot;path&quot;: &quot;&lt;script&gt;x&quot;\n}'));

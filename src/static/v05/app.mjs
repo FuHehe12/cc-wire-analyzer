@@ -37,6 +37,7 @@ import {errorPresentation} from './services/errors.mjs';
 import {renderWorkspace, escapeText, recordingOwners} from './views/workspace.mjs';
 import {ui} from './i18n/workspace.mjs';
 import {preferredPart} from './views/parts.mjs';
+import {inlineId} from './services/inline-reader.mjs';
 import {createSnapshotsController} from './services/snapshots.mjs';
 import {installUnsavedFlag,snapshotDraftDirty,hasUnsavedChanges} from './core/drafts.mjs';
 import {createManagementController} from './services/management.mjs';
@@ -227,11 +228,11 @@ async function saveSnapshot() {
   if(stableJson(state.snapshotDraft)===submitted)state.snapshotDraft={id,name:detail.snapshot.name,note:detail.snapshot.note,tags:detail.snapshot.tags.join(', ')};
   const part=detail.sections.find(item=>item.section_id===section)||detail.sections[0];if(part)await state.snapshotController.select(part.section_id);scheduleRender();
 }
-function openModelReview(mode,pane) {
+function openModelReview(mode,pane,inlineIndex=null) {
   const profile=state.settings?.model_profiles[0];if(!profile){announce(ui('configure_model',state.language));navigate('settings');return;}
-  const reader=pane==='snapshot'?state.snapshotController:state.controllers[pane],snapshot=reader.snapshot(),text=pane==='snapshot'?reader.text():reader.loadedText();
-  const range=characterSelection(root.querySelector(`[data-reader-pane="${pane}"]`),window.getSelection(),text);
-  const input=modelRequest(snapshot,{range,...(pane==='snapshot'?{promptSnapshotId:state.snapshots.detail.data.snapshot.prompt_snapshot_id}:{})});
+  let input;
+  if(inlineIndex!==null){const controller=state.controllers[pane],detail=controller.snapshot(),part=state.cache.get(detail.outlineKey)?.data.parts[inlineIndex],item=part&&detail.inlineParts?.[inlineId(part)];if(!part||!item)return;const text=controller.inlineText(part),range=characterSelection(root.querySelector(`[data-inline-pane="${pane}:${inlineIndex}"]`),window.getSelection(),text);input=modelRequest({ref:detail.ref,part,totalChars:item.totalChars,contentHash:item.contentHash},{range});}
+  else{const reader=pane==='snapshot'?state.snapshotController:state.controllers[pane],snapshot=reader.snapshot(),text=pane==='snapshot'?reader.text():reader.loadedText();const range=characterSelection(root.querySelector(`[data-reader-pane="${pane}"]`),window.getSelection(),text);input=modelRequest(snapshot,{range,...(pane==='snapshot'?{promptSnapshotId:state.snapshots.detail.data.snapshot.prompt_snapshot_id}:{})});}
   const spec=state.contracts.get(`ui.${mode}`).spec.input_schema.properties;const promptChoices=spec.prompt_profile?.enum||[];
   state.modelReview={mode,input,profile_id:profile.profile_id,chunk_chars:profile.chunk_chars,target_language:state.settings.translation.target_language,promptChoices,prompt_profile:promptChoices[0],submitting:false};render();document.getElementById('review-profile')?.focus();
 }
@@ -322,6 +323,8 @@ async function action(name,value,element) {
   if(name==='model-result-copy-full'||name==='snapshot-copy-full'){copyAbort?.abort();const abort=new AbortController();copyAbort=abort;const snapshot=name==='snapshot-copy-full';state.copying=snapshot?'snapshot':'model-result';render();try{const text=await loadCompleteText(snapshot?state.snapshotController:state.modelResultsController,snapshot?'snapshot':'model',{signal:abort.signal});abort.signal.throwIfAborted();await navigator.clipboard.writeText(text);announce(ui('copied',state.language)+' · '+[...text].length+' '+ui('characters',state.language));}finally{if(copyAbort===abort){state.copying=null;render();}}return;}
   if(name==='model-result-copy'){await navigator.clipboard.writeText(state.modelResultsController.text());announce(ui('copied',state.language));return;}
   if(name==='model-review'){const [mode,pane]=value.split(':');return openModelReview(mode,pane);}
+  if(name==='inline-model-review'){const [mode,pane,index]=value.split(':');return openModelReview(mode,pane,Number(index));}
+  if(name==='inline-snapshot-part'){const [pane,index]=value.split(':'),reader=state.controllers[pane].snapshot(),part=state.cache.get(reader.outlineKey)?.data.parts[Number(index)];if(!part)return;const name_=await askReview(ui('snapshot_name',state.language),{prompt:true});if(name_===null)return;const page=await write('ui.snapshots.create',{step_id:reader.ref.id,parts:[{part_id:part.part_id,field:part.field}],name:name_,note:'',tags:[]});if(page)await snapshotChanged(page);return;}
   if(name==='model-review-close'){state.modelReview=null;render();return;}
   if(name==='usage-refresh')return loadManagement('usage');
   if(name==='storage-refresh')return loadManagement('storage');
