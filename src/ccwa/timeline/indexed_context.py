@@ -50,7 +50,7 @@ def prepare(work, reader):
     return has_tool_parts
 
 
-def predecessors(work, step, reader, budget=ContextBudget(), *, adjacent=None):
+def predecessors(work, step, reader, budget=ContextBudget(), *, adjacent=None, ordinal=None):
     sid = step.step_id
     previous = next((p for p in step.parsed.request.server_history_refs if p.path == "/previous_response_id"), None)
     if previous and isinstance(previous.value, str):
@@ -79,13 +79,15 @@ def predecessors(work, step, reader, budget=ContextBudget(), *, adjacent=None):
     request_hash = sequence(step.parsed, "request", reader, content=False)
     # Only one request's prefix digests are retained; matching histories stay on disk.
     digests = tuple(prefix_digests(request_hash))
+    request = None
     count, examined, matches, remaining, exhausted = 0, 0, [], 0, False
     for offset in range(len(digests)-1, -1, -1):
         size = offset+1
         if matches and size < matches[0][1]:
             break
         group = scope(step)+(step.parsed.protocol, size, digests[offset])
-        for prior_id, candidate in work.linked("prefix", group):
+        # Both passes use the same frozen step order, including clock ties.
+        for prior_id, candidate in work.linked("prefix", group, before=ordinal):
             # The prefix index determines candidates. Adjacency is not evidence.
             prior = adjacent if adjacent is not None and adjacent.step_id == prior_id else work.step(prior_id)
             if prior_id == sid or prior.order() >= step.order() or prior.parsed.request.model != step.parsed.request.model:
@@ -98,7 +100,8 @@ def predecessors(work, step, reader, budget=ContextBudget(), *, adjacent=None):
                 continue
             count += need
             examined += 1
-            request = sequence(step.parsed, "request", reader)
+            if request is None:
+                request = sequence(step.parsed, "request", reader)
             actual = sequence(prior.parsed, "request", reader)+sequence(prior.parsed, "response", reader, candidate=candidate)
             if request[:size] == actual:
                 matches.append((prior_id, size))
@@ -117,12 +120,12 @@ def predecessors(work, step, reader, budget=ContextBudget(), *, adjacent=None):
 
 def contexts(work, reader):
     adjacent = None
-    for step in work.steps():
+    for ordinal, step in enumerate(work.steps()):
         sid, signals = step.step_id, work.get("signals", step.step_id)
         try:
             if work.has("missing", sid):
                 raise MissingContent(sid)
-            context = predecessors(work, step, reader, adjacent=adjacent)
+            context = predecessors(work, step, reader, adjacent=adjacent, ordinal=ordinal)
             classification = classify(step, signals, context, reader)
         except MissingContent:
             context = ContextCandidates(sid, (), (), (), "content_unavailable", 0, 0, 0)

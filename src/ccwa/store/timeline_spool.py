@@ -136,9 +136,12 @@ class TimelineSpool:
         self.connection.execute("INSERT OR REPLACE INTO links VALUES(?,?,?,?,?)",
             (bucket, key(group), key(member), self.pack(value), ordinal))
 
-    def linked(self, bucket, group, *, reverse=False):
+    def linked(self, bucket, group, *, reverse=False, before=None):
         direction = "DESC" if reverse else "ASC"
-        rows = self.connection.execute(f"SELECT value FROM links WHERE bucket=? AND group_key=? ORDER BY ordinal {direction},member {direction}", (bucket, key(group)))
+        boundary = " AND ordinal<?" if before is not None else ""
+        params = (bucket, key(group)) if before is None else (bucket, key(group), before)
+        rows = self.connection.execute(f"SELECT value FROM links WHERE bucket=? AND group_key=?{boundary} "
+            f"ORDER BY ordinal {direction},member {direction}", params)
         for row in rows:
             self.pulse()
             yield self.unpack(row[0])

@@ -123,6 +123,52 @@ def test_immediately_preceding_history_uses_the_ordered_row_only_when_ids_match(
             assert work.get("contexts", b.step_id).predecessors == (a.step_id,)
 
 
+@pytest.mark.parametrize("earlier", [2, 66])
+def test_copied_history_only_loads_earlier_steps_and_reads_current_request_once(tmp_path, monkeypatch, earlier):
+    from ccwa.timeline.context import ContextIndex, find_predecessors
+    from ccwa.timeline.types import ContextBudget, TimePoint
+
+    # Even identical wall and monotonic times have a deterministic final key.
+    stamp = TimePoint("same", 123, 456)
+    by_number = {i: make_step(i, response=reply("shared"), started=stamp) for i in range(1, earlier+6)}
+    order = sorted(by_number, key=lambda i: by_number[i].order())
+    current = make_step(order[earlier], started=stamp, messages=[
+        {"role": "user", "content": "hello"}, {"role": "assistant", "content": "shared"},
+        {"role": "user", "content": "continue"}])
+    by_number[order[earlier]] = current
+    steps = [by_number[i] for i in order]
+    reader = reader_for(steps)
+    expected = find_predecessors(current, ContextIndex(steps, reader))
+    assert expected.reason == ("ambiguous_history" if earlier == 2 else "candidate_budget_exceeded")
+    assert expected.examined + expected.remaining == earlier
+
+    with TimelineSpool(tmp_path, encode, decode, identity={"case": earlier}) as work:
+        for step in reversed(steps):
+            work.add_step(step)
+        work.phase("prepare", lambda: indexed_context.prepare(work, reader))
+    with TimelineSpool(tmp_path, encode, decode, identity={"case": earlier}) as work:
+        def forbidden(ref):
+            pytest.fail("text read beyond comparison budget")
+        over = indexed_context.predecessors(work, current, forbidden, ContextBudget(text_bytes=0))
+        assert over.examined == 0 and over.remaining == earlier
+        reads, inputs = [], []
+        load, sequence = work.step, indexed_context.sequence
+        def observed(sid):
+            reads.append(sid)
+            return load(sid)
+        def counted(parsed, direction, *args, **kwargs):
+            if parsed.exchange_key == current.parsed.exchange_key and kwargs.get("content", True):
+                inputs.append(direction)
+            return sequence(parsed, direction, *args, **kwargs)
+        monkeypatch.setattr(work, "step", observed)
+        monkeypatch.setattr(indexed_context, "sequence", counted)
+        indexed_context.contexts(work, reader)
+        assert work.get("contexts", current.step_id) == expected
+        assert set(reads) <= {s.step_id for s in steps[:earlier]}
+        assert inputs == ["request"]
+        work.complete = True
+
+
 def test_indexed_matches_pure_rules_for_cumulative_and_copied_histories(tmp_path):
     compare(tmp_path, cumulative_steps(36))
     first = make_step(50, response=reply("one"))
