@@ -217,8 +217,7 @@ class ReadService:
         day = DayRef(record["source_id"], record["day"])
         for row in selected:
             item = indexed[row["part_id"], row["field"]]
-            payload = item["part"].get("payload", {})
-            if row["kind"] == "media" or payload.get("visibility") in {"encrypted", "redacted", "signature"}:
+            if row["kind"] == "media" or row["visibility"] in {"encrypted", "redacted", "signature"}:
                 continue
             ref = item["ref"]
             length = min(160, ref["unicode_chars"]) if ref["unicode_chars"] is not None else None
@@ -235,6 +234,14 @@ class ReadService:
             result = self.envelope(data | {"parts": selected}, context, stats, link)
             if len(canonical(result)) <= page.max_bytes:
                 return result
+            # Keep the original part order and totals. Before dropping parts,
+            # shorten only the source preview; steps.part exposes every location.
+            if page.view != "full" and any(len(row["source_refs"]) > SOURCE_PREVIEW for row in selected):
+                for row in selected:
+                    if len(row["source_refs"]) > SOURCE_PREVIEW:
+                        row["source_refs"] = row["source_refs"][:SOURCE_PREVIEW]
+                        row["source_refs_truncated"] = True
+                continue
             if len(selected) <= 1:
                 raise AppError("input_too_large", details={"field": "max_bytes", "reason": "minimum_outline_budget"})
             selected = selected[:len(selected)//2]
