@@ -68,6 +68,7 @@ def test_unknown_cache_write_overlap_does_not_guess_uncached():
 
 @pytest.mark.parametrize("upstream,provider,field", [
     ("https://api.deepseek.com", "deepseek", "reasoning_content"),
+    ("https://opencode.ai/zen/go/v1", "opencode", "reasoning_content"),
     ("https://dashscope.aliyuncs.com", "qwen", "reasoning_content"),
     ("https://api.z.ai", "zhipu", "reasoning_content"),
     ("https://api.moonshot.cn", "kimi", "reasoning_content"),
@@ -81,6 +82,27 @@ def test_registered_vendor_history_and_stream_reasoning(upstream, provider, fiel
     request = {"model": "m", "messages": [{"role": "assistant", "content": "old", field: "history"}]}
     result = parse_exchange(exchange("chat", request=request, upstream=upstream))
     assert any(p.kind == "reasoning" and read(result, p.payload["content"]) == "history" for p in result.parts)
+
+
+def test_go_full_chat_reasoning_and_usage_are_independent_and_domain_bound():
+    response = complete_body("chat")
+    response["choices"][0]["message"]["reasoning_content"] = "one thought"
+    response["usage"] = {"prompt_tokens": 65, "completion_tokens": 171,
+                         "completion_tokens_details": {"reasoning_tokens": 151}, "total_tokens": 236}
+    result = parse_exchange(exchange("chat", response=response, upstream="https://opencode.ai/zen/go/v1"))
+    assert result.coverage.state == "complete"
+    assert [read(result, p.payload["content"]) for p in response_parts(result, "reasoning")] == ["one thought"]
+    assert result.response.usage.reasoning == 151 and result.response.usage.output == 171
+    spoof = parse_exchange(exchange("chat", response=response, upstream="https://opencode.ai.example.invalid"))
+    assert spoof.provider is None and not response_parts(spoof, "reasoning")
+    assert [u.reason_code for u in spoof.unknowns] == ["unknown_field"]
+
+
+def test_claude_effort_beta_is_known_without_suppressing_unknown_betas():
+    headers = (("anthropic-beta", "effort-2025-11-24, unrelated-beta"),)
+    result = parse_exchange(replace(exchange(), request_headers=headers))
+    assert [u.reason_code for u in result.unknowns] == ["unknown_beta_feature"]
+    assert parse_exchange(replace(exchange(), request_headers=(("anthropic-beta", "effort-2025-11-24"),))).coverage.state == "complete"
 
 
 def test_domain_spoof_and_plain_tags_never_identify_vendor():

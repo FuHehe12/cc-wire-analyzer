@@ -3,11 +3,12 @@
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-DIALECT_VERSION = "2026-09-27.1"
+DIALECT_VERSION = "2026-12-18.1"
 DOMAINS = {
     "anthropic": ("anthropic.com",), "openai": ("openai.com", "chatgpt.com"),
     "deepseek": ("deepseek.com",), "qwen": ("dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"),
     "zhipu": ("bigmodel.cn", "api.z.ai"), "kimi": ("moonshot.cn", "moonshot.ai"),
+    "opencode": ("opencode.ai",),
     "minimax": ("minimax.io", "minimax.chat"), "openrouter": ("openrouter.ai",),
 }
 
@@ -37,6 +38,7 @@ def resolve(selection):
     fields = {
         "deepseek": ("reasoning_content",), "qwen": ("reasoning_content",),
         "zhipu": ("reasoning_content",), "kimi": ("reasoning_content",),
+        "opencode": ("reasoning_content",),
         "minimax": ("reasoning_content", "reasoning_details"),
         "openrouter": ("reasoning", "reasoning_details"), "ollama": ("reasoning",),
     }.get(provider, ())
