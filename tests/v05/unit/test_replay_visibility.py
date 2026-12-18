@@ -6,6 +6,7 @@ import threading
 
 import pytest
 
+from ccwa.core.errors import AppError
 from ccwa.core.ids import DayRef
 from ccwa.query.reads import ReadService
 from ccwa.query.workers import ReplayWorkers
@@ -87,6 +88,29 @@ def test_older_vector_ignores_uncommitted_and_future_receipts(system):
     record(system, session='newer', stamp=1780185500000100)
     with FactReadSession(raw) as facts:
         assert facts.replay_catalog_ready(context)
+
+
+def test_incremental_batches_reject_receipts_outside_the_frozen_catalog(system):
+    raw = system[0]
+    first = record(system)
+    day = DayRef(raw.source_id, first.day)
+    before = raw.get_watermarks([day])[0]['commit_seq']
+    revision = raw.catalog.revision
+    last = record(system, session='later', stamp=1780185500000100)
+    hidden = {'catalog_revision': revision, 'resolved_days': [day.to_dict()],
+              'commit_seq': raw.get_watermarks([day])}
+    with FactReadSession(raw) as facts:
+        assert not facts.replay_catalog_ready(hidden)
+        assert [row['step_id'] for batch in facts.replay_batches(hidden, day, None)
+                for row in batch] == [first.step_id]
+        with pytest.raises(AppError) as caught:
+            list(facts.replay_batches(hidden, day, before))
+        assert caught.value.code == 'revision_conflict'
+        assert caught.value.details['reason'] == 'unconfirmed_exchange'
+        visible = hidden | {'catalog_revision': raw.catalog.revision}
+        assert facts.replay_catalog_ready(visible)
+        assert [row['step_id'] for batch in facts.replay_batches(visible, day, before)
+                for row in batch] == [last.step_id]
 
 
 def test_same_commit_waits_for_every_receipt_confirmation(system, monkeypatch):
@@ -210,6 +234,11 @@ def test_incomplete_legacy_publication_rebuilds_without_new_raw_facts(system, mo
                     legacy.setattr(module, 'RULE_VERSION', '2026-11-04.2')
                 legacy.setattr(worker_module, 'VERSIONS', {key: value for key, value in worker_module.VERSIONS.items() if key != 'replay'})
                 legacy.setattr(FactReadSession, 'replay_catalog_ready', lambda self, context: True)
+                # Legacy replay scanned only the visible catalog. Today's delta
+                # reader independently rejects unconfirmed receipt locations.
+                batches = FactReadSession.replay_batches
+                legacy.setattr(FactReadSession, 'replay_batches',
+                    lambda self, context, day, after: batches(self, context, day, None))
                 record(system)
                 old_workers = ReplayWorkers(raw, derived, lambda: None)
                 old_workers.executor = pool
@@ -222,9 +251,14 @@ def test_incomplete_legacy_publication_rebuilds_without_new_raw_facts(system, mo
                 pending = pool.submit(write)
                 assert committed.wait(5)
                 cycle(old_workers)
+                mark = raw.get_watermarks()[0]
+                assert old_workers.health['failed_count'] == 0
+                assert old_workers.completed[mark['source_id'], mark['day']] == mark['commit_seq']
                 release.set()
                 last = pending.result(timeout=5)
                 cycle(old_workers)
+                assert raw.get_watermarks() == [mark]
+                assert old_workers.health['failed_count'] == 0
                 frozen = reads.read('steps.list', scope)
                 assert next(row for row in frozen['data']['items'] if row['step_id'] == last.step_id)['parse_state'] == 'pending'
             watermarks = raw.get_watermarks()
