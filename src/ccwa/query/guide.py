@@ -5,12 +5,13 @@ from ccwa.core.schema import dumps
 
 USAGE = ("Usage: ccwa serve starts service; no arguments opens desktop. "
          "Help: /api/ai-guide?topic=<operation_id>; CLI help <operation_id> --json; query <operation_id> --param KEY=VALUE. "
-         "Find threads via threads.list/resolve; use thread_id across reads and threads.tree for descendants. "
+         "Get thread_id via threads.list/resolve. threads.tree shows descendants. "
+         "Q-16 filter by CCWA session_id with session or exclude_session. Use client_session_id for native IDs. "
          "HTTP values use UTF-8. Reads default recent; history uses source/since/until. Set max_bytes (Q-05: 16384). "
-         "Follow next.page/next.parts unchanged; coverage counts steps; null is unknown. "
+         "Follow frozen next.page/next.parts as given. Coverage counts steps. Null is unknown. "
          "Jobs: save next.page, poll jobs.get; on succeeded follow saved link. failed/cancelled/interrupted are terminal. "
          "Q-03: sessions.list fields=counts. "
-         "Q-06: sessions.turns tool_call_ids; tools.get occurrences=all includes history. "
+         "Q-06 use tool_call_ids from sessions.turns. occurrences=all repeats history. "
          "Q-10: threads.tree or sessions.timeline fields=relations. Writes require UUID Idempotency-Key; UI operations omitted.")
 
 

@@ -73,30 +73,36 @@ def register_analysis(registry, handler):
         "totals": object_schema(counts()), "dimensions": {"type": "array", "items": {"enum": list(DIMENSIONS)}},
         "denominators": object_schema({key: COUNT for key in USAGE}), "missing_counts": OBJ})
     rows = [
-        ("search.list", ("Q-11", "Q-16"), "TOOL-07", {"q": {"type": "string", "minLength": 1, "maxLength": 1024},
+        ("search.list", "Find text with q and check index coverage.",
+            ("Q-11", "Q-16"), "TOOL-07", {"q": {"type": "string", "minLength": 1, "maxLength": 1024},
             "match": {"enum": ["literal", "fts"]}, "zone": {"type": "array", "items": TEXT, "minItems": 1}},
             object_schema({"items": {"type": "array", "items": search_hit()}, "index_coverage": OBJ | {
                 "description": "indexed_parts counts indexed text occurrences in the frozen scope and zones, independent of matching candidates; excluded_parts reports non-searchable parts"}})),
-        ("stats.get", ("Q-03", "Q-07"), "TOOL-07", {"group_by": {"type": "array", "items": {"enum": list(DIMENSIONS)},
+        ("stats.get", "Count steps and tokens. For tools use tools.list.",
+            ("Q-03", "Q-07"), "TOOL-07", {"group_by": {"type": "array", "items": {"enum": list(DIMENSIONS)},
             "minItems": 1, "maxItems": 3, "uniqueItems": True}}, stats),
-        ("errors.list", ("Q-13",), "TOOL-05", {}, listing(error_group())),
-        ("unknowns.list", ("Q-14",), "TOOL-04", {"category": {"enum": list(CATEGORIES)}},
+        ("errors.list", "Group failed requests and inspect counts.",
+            ("Q-13",), "TOOL-05", {}, listing(error_group())),
+        ("unknowns.list", "Group unknown protocol fields and events.",
+            ("Q-14",), "TOOL-04", {"category": {"enum": list(CATEGORIES)}},
             object_schema({"items": {"type": "array", "items": unknown_group()}, "correlations_link": NULLTEXT})),
-        ("compare.get", ("Q-09", "Q-12"), "TOOL-03", {"a": TEXT, "b": TEXT,
+        ("compare.get", "Compare steps a and b by part, default system.",
+            ("Q-09", "Q-12"), "TOOL-03", {"a": TEXT, "b": TEXT,
             "part": TEXT | {"description": "system (default), tools, system_and_tools, "
                 "system_and_definitions (two steps, self-contained tool JSON without duplicate description/schema), "
                 "parameters, request, response, or a returned part_id"},
             "normalize": BOOL}, compare_result()),
-        ("instructions.list", ("Q-09",), "TOOL-09", {}, object_schema({"items": {"type":"array", "items":object_schema({
+        ("instructions.list", "List detected instruction groups and their counts.",
+            ("Q-09",), "TOOL-09", {}, object_schema({"items": {"type":"array", "items":object_schema({
             **{key:TEXT for key in ("group_id", "kind", "label", "content_hash", "preview", "read_link", "details_link")},
             **{key:COUNT for key in ("unicode_chars", "utf8_bytes", "occurrences", "step_count")}, "preview_truncated":BOOL})},
             "rules_version":TEXT, "limitations":TEXTS, "exhaustive": {"const":False}})),
-        ("tools.result", ("Q-06",), "TOOL-01", {"occurrence_id": TEXT, "offset_chars": COUNT,
+        ("tools.result", "Read a tool result by occurrence_id.",
+            ("Q-06",), "TOOL-01", {"occurrence_id": TEXT, "offset_chars": COUNT,
             "length_chars": {"type": "integer", "minimum": 1, "maximum": 1048576}}, result_part())]
     details = object_schema({"series": TEXT, "items": OBJECTS})
-    for operation, questions, feature, extras, result in rows:
-        registry.register(OperationSpec(operation, "GET", ROUTES[operation],
-            "Read frozen "+operation.replace(".", " ")+"; follow the job or page continuation until complete.",
+    for operation, summary, questions, feature, extras, result in rows:
+        registry.register(OperationSpec(operation, "GET", ROUTES[operation], summary,
             (feature, "APP-04"), questions, parameters(extra=extras),
             page_schema({"oneOf": [result, details, object_schema({"job": job_schema()})]}), byte_budget=BYTE_BUDGETS[operation]),
             lambda arguments, op=operation: handler(op, arguments))

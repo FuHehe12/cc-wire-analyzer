@@ -52,7 +52,7 @@ def register_threads(registry, handler):
         ("threads.list", ("Q-03", "Q-17"), extras, directory,
          "Find threads by title, tags, native session or launch."),
         ("threads.resolve", ("Q-03", "Q-10"), selectors, resolution,
-         "Resolve step, launch or native identity to thread candidates."),
+         "Find thread candidates by step, launch or native ID."),
         ("threads.get", ("Q-04", "Q-10"), {}, {"oneOf": [
             object_schema({"thread": summary, "annotation": annotation_schema(), "identity_resolution": {"type": "object"}}),
             object_schema({"thread": {"type": "null"}, "annotation": annotation_schema(),
