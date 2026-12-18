@@ -2,9 +2,9 @@
 """Local ingestion order and source/day locations, independent of source clocks."""
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from threading import Lock
+from threading import Lock, local
 from uuid import uuid4
 
 from ccwa.core.errors import AppError
@@ -42,6 +42,7 @@ class Catalog:
         # Serialize derived root switches and disposal without locking out
         # the independent raw writer while a large search index is removed.
         self.generation_lock = Lock()
+        self._receipts = local()
 
     def start(self, source_id=None) -> str:
         exists = self.path.exists()
@@ -60,9 +61,26 @@ class Catalog:
         self.source_id = source
         return source
 
+    @contextmanager
+    def receipt_batch(self):
+        """Reuse one connection on the writer thread, never one transaction."""
+        if hasattr(self._receipts, "writer"):
+            yield
+            return
+        with opened(self.path) as connection:
+            self._receipts.writer = connection
+            try:
+                yield
+            finally:
+                del self._receipts.writer
+
+    def _receipt_db(self, *, readonly=False):
+        writer = getattr(self._receipts, "writer", None)
+        return nullcontext(writer) if writer is not None else opened(self.path, readonly=readonly)
+
     @property
     def revision(self) -> int:
-        with opened(self.path, readonly=True) as connection:
+        with self._receipt_db(readonly=True) as connection:
             return connection.execute("SELECT revision FROM meta WHERE id=1").fetchone()[0]
 
     @staticmethod
@@ -71,7 +89,7 @@ class Catalog:
         return connection.execute("SELECT revision FROM meta WHERE id=1").fetchone()[0]
 
     def reserve(self, key: ExchangeKey, day: str) -> int:
-        with opened(self.path) as connection, transaction(connection):
+        with self._receipt_db() as connection, transaction(connection):
             day_row = connection.execute("SELECT storage_class,state FROM days WHERE source_id=? AND day=?",
                                          (str(key.source_id), day)).fetchone()
             if day_row and tuple(day_row) != ("local", "ready"):
@@ -100,7 +118,7 @@ class Catalog:
             return "writable" if row is None or tuple(row) == ("local", "ready") else "busy"
 
     def confirm(self, key: ExchangeKey) -> int:
-        with opened(self.path) as connection, transaction(connection):
+        with self._receipt_db() as connection, transaction(connection):
             row = connection.execute("SELECT * FROM ingest_receipts WHERE source_id=? AND exchange_id=? ORDER BY ingest_seq DESC LIMIT 1",
                                      (str(key.source_id), str(key.exchange_id))).fetchone()
             if row is None or row["state"] == "aborted":

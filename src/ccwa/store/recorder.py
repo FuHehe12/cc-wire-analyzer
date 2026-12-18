@@ -320,30 +320,8 @@ class CaptureStore:
 
     def _write_day(self, day, messages):
         try:
-            usable = []
-            for kind, handle, data, _ in messages:
-                if handle.failed:
-                    self._recovery.remember([(kind, handle, data, 0)], handle.abandoned)
-                    continue
-                if kind == "begin":
-                    # reserve publishes a ready day; its empty fact database
-                    # must already exist for readers racing the first commit.
-                    self._open_day(day)
-                    data["ingest_seq"] = self.catalog.reserve(handle.key, day)
-                    self._fault("after_reserve", handle)
-                usable.append((kind, handle, data))
-            if not usable:
-                return
-            raw = self._open_day(day)
-            self._fault("before_raw_commit", usable)
-            raw.commit(usable)
-            self._fault("after_raw_commit", usable)
-            for kind, handle, _ in usable:
-                if kind == "begin":
-                    self.catalog.confirm(handle.key)
-            self.catalog_revision = self.catalog.revision
-            if not self._recovery.pending:
-                self._last_error = None
+            with self.catalog.receipt_batch():
+                self._commit_day(day, messages)
         except Exception as error:
             with self._condition:
                 self._failure(error)
@@ -351,6 +329,32 @@ class CaptureStore:
                     handle.failed = True
                     handle.abandoned = self._last_error
                 self._recovery.remember(messages, self._last_error)
+
+    def _commit_day(self, day, messages):
+        usable = []
+        for kind, handle, data, _ in messages:
+            if handle.failed:
+                self._recovery.remember([(kind, handle, data, 0)], handle.abandoned)
+                continue
+            if kind == "begin":
+                # reserve publishes a ready day; its empty fact database
+                # must already exist for readers racing the first commit.
+                self._open_day(day)
+                data["ingest_seq"] = self.catalog.reserve(handle.key, day)
+                self._fault("after_reserve", handle)
+            usable.append((kind, handle, data))
+        if not usable:
+            return
+        raw = self._open_day(day)
+        self._fault("before_raw_commit", usable)
+        raw.commit(usable)
+        self._fault("after_raw_commit", usable)
+        for kind, handle, _ in usable:
+            if kind == "begin":
+                self.catalog.confirm(handle.key)
+        self.catalog_revision = self.catalog.revision
+        if not self._recovery.pending:
+            self._last_error = None
 
     def _open_day(self, day):
         if day not in self._days:
