@@ -16,7 +16,10 @@ def scope(step):
 
 
 def prepare(work, reader):
+    has_tool_parts = False
     for ordinal, step in enumerate(work.steps()):
+        if not has_tool_parts and any(p.kind in ("tool_call", "tool_result") for p in step.parsed.parts):
+            has_tool_parts = True
         work.put("order", step.step_id, ordinal)
         header = StepHeader(step.step_id, step.source_id, step.client, step.client_version,
             step.identity_scope, step.started)
@@ -44,6 +47,7 @@ def prepare(work, reader):
             full = request+response
             work.link("prefix", scope(step)+(step.parsed.protocol, len(full), fingerprint(full)),
                 (step.step_id, f"{index:020d}"), (step.step_id, index), ordinal)
+    return has_tool_parts
 
 
 def predecessors(work, step, reader, budget=ContextBudget(), *, adjacent=None):

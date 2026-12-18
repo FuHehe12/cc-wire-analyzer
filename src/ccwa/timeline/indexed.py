@@ -9,12 +9,13 @@ from ccwa.timeline.types import Relation, Evidence, ObjectRef, identity
 
 
 def rebuild(work, reader):
-    work.phase("prepare", lambda: indexed_context.prepare(work, reader))
+    has_tool_parts = work.phase("prepare", lambda: indexed_context.prepare(work, reader))
     work.phase("contexts", lambda: indexed_context.contexts(work, reader))
     work.phase("relations", lambda: indexed_context.check_relations(work))
     work.phase("candidates", lambda: indexed_context.candidates(work))
     work.phase("ancestry", lambda: indexed_turns.index_ancestry(work))
-    work.phase("pair", lambda: indexed_tools.pair(work, reader))
+    # Older checkpoints lack the hint. Only a confirmed absence can avoid this scan.
+    work.phase("pair", lambda: None if has_tool_parts is False else indexed_tools.pair(work, reader))
     work.phase("turns", lambda: indexed_turns.build(work, reader))
     work.phase("triggers", lambda: indexed_tools.triggers(work, reader))
     work.phase("threads", lambda: threads_indexed.rebuild(work, work.linked("headers", "")))

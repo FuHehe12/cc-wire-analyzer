@@ -280,6 +280,29 @@ def test_large_history_has_bounded_python_working_set(tmp_path):
     assert large < 24*1024*1024, large
 
 
+def test_no_tool_parts_need_no_second_history_scan_for_pairing(tmp_path, monkeypatch):
+    from ccwa.timeline import indexed_tools
+
+    def unnecessary(*args):
+        pytest.fail("Tool pairing scanned a history with no tool calls or results")
+
+    monkeypatch.setattr(indexed_tools, "pair", unnecessary)
+    compare(tmp_path, [make_step(i, headers=cc_headers()) for i in range(1, 9)])
+
+
+def test_prepare_checkpoint_without_tool_hint_still_pairs(tmp_path, monkeypatch):
+    original = indexed_context.prepare
+
+    def earlier(work, reader):
+        original(work, reader)
+        return None
+
+    monkeypatch.setattr(indexed_context, "prepare", earlier)
+    options = {"client": "claude", "version": "2.1.280", "headers": cc_headers("s", "actor")}
+    compare(tmp_path, [make_step(1, response=tool_response(), **options),
+                       make_step(2, messages=tool_history("hello"), **options)])
+
+
 def test_pair_uses_one_ordered_pass_and_no_per_step_history_spill(tmp_path, monkeypatch):
     from ccwa.timeline import indexed_tools
     options = {"client": "claude", "version": "2.1.280", "headers": cc_headers("s", "actor")}
