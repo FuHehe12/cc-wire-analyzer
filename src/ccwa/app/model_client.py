@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+import hashlib
 import json
 
 from ccwa.analysis.model_text import request, response
@@ -31,6 +32,10 @@ class ModelClient:
         import httpx
         address, headers, body = request(profile, system, user)
         await check_target(parse_line({"upstream_url": address}), self.listeners())
+        if address.startswith("https://opencode.ai/zen/go/"):
+            # Route each analysis job consistently without sending its local ID.
+            headers["User-Agent"] = "CCWA/0.5"
+            headers["x-opencode-session"] = hashlib.sha256(("ccwa-go:" + context.job_id).encode()).hexdigest()
         async def perform():
             async with httpx.AsyncClient(verify=self.tls, trust_env=False, follow_redirects=False, transport=self.transport,
                     timeout=httpx.Timeout(connect=10, read=120, write=60, pool=5)) as client:

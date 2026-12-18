@@ -204,6 +204,34 @@ def test_model_http_retries_and_headers_without_real_network():
     assert retry_delay("999") == 30 and retry_delay("-1") == 0
 
 
+def test_go_model_requests_identify_ccwa_and_share_only_one_jobs_session(monkeypatch):
+    calls = []
+
+    async def handle(req):
+        calls.append(req)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]})
+
+    async def offline_target(line, listeners):
+        pass
+
+    monkeypatch.setattr("ccwa.app.model_client.check_target", offline_target)
+    client = ModelClient(True, lambda: (), transport=httpx.MockTransport(handle))
+    base = "https://opencode.ai/zen/go/v1"
+    first, second = str(uuid4()), str(uuid4())
+    for origin, job in [(base, first), (base, first), (base, second), ("https://opencode.ai.example.invalid/zen/go/v1", first),
+                        ("https://opencode.ai/zen/v1", first), ("http://opencode.ai/zen/go/v1", first)]:
+        profile = {"protocol": "chat", "model": "synthetic", "base_url": origin}
+        context = SimpleNamespace(job_id=job, is_cancelled=lambda: False, is_interrupted=lambda: False)
+        result = asyncio.run(client.send(profile, "system", "data", context, lambda: None))
+        assert result["text"] == "ok"
+    headers = [req.headers for req in calls]
+    assert all(h["user-agent"].lower().startswith("ccwa/") for h in headers[:3])
+    sessions = [h["x-opencode-session"] for h in headers[:3]]
+    assert sessions[0] == sessions[1] != sessions[2]
+    assert all(value and value not in (first, second) for value in sessions)
+    assert all("x-opencode-session" not in h for h in headers[3:])
+
+
 def test_model_http_cancel_interrupts_blocked_read():
     cancelled = [False]
     async def handle(req):
