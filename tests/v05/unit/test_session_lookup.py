@@ -33,12 +33,17 @@ def test_prepared_directory_returns_persisted_first_page_while_later_pages_build
     jobs = JobManager(system[1])
     reads = ReadService(system[0], system[2], system[1], jobs=jobs)
     gate = threading.Event()
-    original = reads.timeline.page
-    def page(*args):
+    completed = []
+    original = reads.timeline.page_slice
+
+    def page_slice(*args, job_link=None):
         if args[6] > 0:
             assert gate.wait(10)
-        return original(*args)
-    monkeypatch.setattr(reads.timeline, "page", page)
+        value, end = original(*args, job_link=job_link)
+        completed.append((args[6], end, bool(job_link)))
+        return value, end
+
+    monkeypatch.setattr(reads.timeline, "page_slice", page_slice)
     monkeypatch.setattr(reads.timeline.jobs, "should_defer", lambda context: True)
     jobs.start()
     try:
@@ -47,6 +52,7 @@ def test_prepared_directory_returns_persisted_first_page_while_later_pages_build
         assert len(result["data"].get("items", [])) == 1
         assert result["next"]["page"]
         assert not jobs.wait_idle(.01)
+        assert completed == [(0, 1, True)]
     finally:
         gate.set()
         jobs.close()
