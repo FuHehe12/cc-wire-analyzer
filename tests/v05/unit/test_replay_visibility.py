@@ -1,4 +1,4 @@
-# feature_ids: REC-04, PRO-01, NFR-04
+# feature_ids: REC-04, PRO-01, PRO-03, SEQ-04, NFR-04
 """Raw commit precedes catalog visibility."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -280,3 +280,61 @@ def test_incomplete_legacy_publication_rebuilds_without_new_raw_facts(system, mo
     finally:
         release.set()
         raw.fault_hook = None
+
+
+def test_go_dialect_upgrade_corrects_timing_without_rewriting_frozen_rows(system, monkeypatch):
+    from dataclasses import replace
+    import time
+    from ccwa.protocol import service as protocol
+    from ccwa.query import workers as replay
+    from test_timeline_store import read
+
+    raw, _, derived, *_ = system
+    start = time.monotonic_ns() - 100_000_000
+    handle = raw.begin({"line_id": "line", "method": "POST", "path": "/v1/chat/completions",
+        "upstream_safe": "https://opencode.ai/zen/go/v1", "started_mono_ns": start,
+        "headers": (("content-type", "application/json"),)})
+    request = b'{"model":"fixture","stream":true,"messages":[{"role":"user","content":"test"}]}'
+    assert raw.offer(handle, "request", request, start + 1_000_000)
+    assert raw.event(handle, "request_body_end", mono_ns=start + 2_000_000)
+    sent = start + 3_000_000
+    assert raw.event(handle, "upstream_send_end", mono_ns=sent)
+    assert raw.event(handle, "response_headers", {"status_code": 200}, mono_ns=sent + 4_000_000,
+                     headers=(("content-type", "text/event-stream"),))
+    for ms, frame in [
+        (7, b'data: {"choices":[{"index":0,"delta":{"reasoning":"one"}}]}\n\n'),
+        (11, b'data: {"choices":[{"index":0,"delta":{"reasoning":"two"}}]}\n\n'),
+        (19, b'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'),
+    ]:
+        assert raw.offer(handle, "response", frame, sent + ms * 1_000_000)
+    raw.finish(handle, status_code=200)
+    assert raw.flush()
+    marks = raw.get_watermarks()
+    params = {"fields": "timing"}
+
+    # The earlier Go profile recognized only the long field. No raw commit,
+    # parser version, or timeline rule changes between the two publications.
+    with monkeypatch.context() as legacy:
+        resolve = protocol.resolve
+        legacy.setattr(protocol, "resolve", lambda s: replace(resolve(s), reasoning_fields=("reasoning_content",)))
+        legacy.setattr(protocol, "DIALECT_VERSION", "2026-12-18.1")
+        legacy.setattr(replay, "VERSIONS", replay.VERSIONS | {"dialect": protocol.DIALECT_VERSION})
+        publish(system)
+        old = read(system, "steps.list", params)
+        assert old["data"]["rows"][0][3:6] == [19, None, 0]
+
+    workers = ReplayWorkers(raw, derived, lambda: None)
+
+    async def cycle():
+        await workers._cycle(asyncio.get_running_loop())
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        workers.executor = pool
+        asyncio.run(cycle())
+    assert workers.health["failed_count"] == 0
+    assert raw.get_watermarks() == marks
+    row, = read(system, "steps.list", params)["data"]["rows"]
+    assert row[0] == handle.step_id
+    assert row[3:6] == [7, 4, 0]
+    retained = read(system, "steps.list", params | {"snapshot_id": old["snapshot_id"]})
+    assert retained["data"] == old["data"]
