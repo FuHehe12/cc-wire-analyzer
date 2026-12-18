@@ -3,7 +3,7 @@
 from bisect import bisect_left
 from difflib import SequenceMatcher
 
-ALGORITHM = "section_line_aligned_v7"
+ALGORITHM = "section_line_aligned_v8"
 MAX_MATCHES_PER_LINE = 8
 RESYNC_BYTES = 2097152
 RESYNC_LINES = 32768

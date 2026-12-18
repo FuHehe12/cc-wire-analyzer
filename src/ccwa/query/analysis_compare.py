@@ -21,18 +21,45 @@ from ccwa.store.search import SearchIndex
 DEFINITIONS = "system_and_definitions"
 
 
-def complete_definitions(parsed):
-    """Every selected tool must have its original, self-contained JSON object."""
+def definition_parts(parsed):
+    """Select each top-level JSON object once. Check the full flattened tool list."""
     tools = parsed["request"]["tools"]
-    parts = (p for p in parsed["parts"] if p["kind"] == "tool_definition")
-    for index, (tool, part) in enumerate(zip_longest(tools, parts)):
-        if not tool or not part or tool.get("namespace") is not None:
-            return False
-        value = part["payload"]
-        if (value.get("definition_index") != index or tool["source_ref"] not in part["source_refs"]
-                or not (value.get("content") or {}).get("read_ref")):
-            return False
-    return True
+    selected, groups, index = set(), {}, 0
+    for part in parsed["parts"]:
+        if part["kind"] != "tool_definition":
+            continue
+        value, origins = part["payload"], part["source_refs"]
+        if not origins or not (value.get("content") or {}).get("read_ref"):
+            return None
+        path = origins[0].get("json_pointer") or ""
+        if "namespace_size" in value:
+            if not path or path in groups or not value.get("name"):
+                return None
+            groups[path] = (value["name"], value["namespace_size"], 0)
+            selected.add(part["part_id"])
+            continue
+        if value.get("namespace_description"):
+            if path.removesuffix("/description") not in groups:
+                return None
+            continue
+        if (index >= len(tools) or value.get("definition_index") != index
+                or tools[index]["source_ref"] not in origins):
+            return None
+        tool = tools[index]
+        index += 1
+        if tool.get("namespace") is None:
+            selected.add(part["part_id"])
+            continue
+        parent, _, ordinal = path.rpartition("/tools/")
+        if parent not in groups:
+            return None
+        name, size, seen = groups[parent]
+        if name != tool["namespace"] or ordinal != str(seen):
+            return None
+        groups[parent] = (name, size, seen + 1)
+    if index != len(tools) or any(size != seen for _, size, seen in groups.values()):
+        return None
+    return selected
 
 
 def selected_parts(service, reference, part, context):
@@ -55,7 +82,8 @@ def selected_parts(service, reference, part, context):
         if (parsed_state["state"] in {"unsupported", "malformed"} or (incomplete and not uploaded)
                 or (request_only and not parsed["request"]["containers"]) or missing_tools):
             raise AppError("source_unavailable", details={"reason": "comparison_requires_complete_input"})
-        if part == DEFINITIONS and not complete_definitions(parsed):
+        definitions = definition_parts(parsed) if part == DEFINITIONS else None
+        if part == DEFINITIONS and definitions is None:
             raise AppError("source_unavailable", details={"reason": "comparison_requires_whole_definitions"})
         indexed = {(item["ref"]["part_id"], item["ref"]["field"]): item for item in part_index(parsed)}
         day = DayRef(record["source_id"], record["day"])
@@ -67,7 +95,7 @@ def selected_parts(service, reference, part, context):
         for descriptor in parts:
             # The original definition includes the description and schema.
             # Do not also compare their extracted copies in this selection.
-            if part == DEFINITIONS and descriptor["group"] == "tools" and descriptor["kind"] != "tool_definition":
+            if part == DEFINITIONS and descriptor["group"] == "tools" and descriptor["part_id"] not in definitions:
                 continue
             selected = descriptor["part_id"] == part or (
                 part in {"system_and_tools", DEFINITIONS} and descriptor["group"] in {"instructions", "tools"}) or (

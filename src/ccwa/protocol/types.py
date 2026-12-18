@@ -11,7 +11,7 @@ from uuid import UUID
 
 from ccwa.core.ids import ExchangeKey
 
-PARSER_VERSION = "0.5.4"
+PARSER_VERSION = "0.5.5"
 
 
 def freeze(value: Any) -> Any:

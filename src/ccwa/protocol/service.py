@@ -122,7 +122,11 @@ def parse_exchange(exchange: ExchangeInput, *, limits: ParserLimits | None = Non
     parser = parser_type(b) if parser_type else None
     try:
         if request_doc and parser:
-            request = parse_request(b, request_doc, selection.protocol)
+            try:
+                request = parse_request(b, request_doc, selection.protocol)
+            except ParseStop as exc:
+                reasons.append("request:" + str(exc))
+                raise
         if is_stream:
             import itertools
             for event in itertools.chain(pending, frames):

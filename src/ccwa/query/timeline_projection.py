@@ -84,8 +84,10 @@ def changes(step, predecessor, reader):
     def comparable(name):
         return not support[name] and not base[name]
     def tool_spec(parsed):
-        return [(t.name, t.namespace, read_text(t.description_ref, reader), read_text(t.schema_ref, reader))
-                for t in parsed.request.tools]
+        # The original JSON also covers namespace metadata and flags such as strict.
+        originals = [p.payload["content"].content_hash for p in parsed.parts if p.kind == "tool_definition"]
+        return originals, [(t.name, t.namespace, read_text(t.description_ref, reader), read_text(t.schema_ref, reader))
+                           for t in parsed.request.tools]
     compared = False
     if comparable("system"):
         systems = [[text for text, _ in system_texts(s.parsed, reader)] for s in (predecessor, step)]

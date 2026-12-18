@@ -21,9 +21,13 @@ def _parse_tools(b, doc, values, path_root, tools, detail, *, responses=False, n
             if namespace is not None or not isinstance(name, str) or not name:
                 b.unknown_value(doc, path, tool, reason="invalid_tool_definition")
                 continue
+            children = tool.get("tools")
+            if isinstance(children, list):
+                detail(path, "tool_definition", tool, name=name, namespace_size=len(children))
             if "description" in tool:
-                detail(pointer(path, "description"), "tool_definition", tool["description"], name=name)
-            _parse_tools(b, doc, tool.get("tools"), pointer(path, "tools"), tools, detail,
+                detail(pointer(path, "description"), "tool_definition", tool["description"],
+                       name=name, namespace_description=True)
+            _parse_tools(b, doc, children, pointer(path, "tools"), tools, detail,
                          responses=True, namespace=name)
             continue
         detail(path, "tool_definition", tool, definition_index=len(tools))
