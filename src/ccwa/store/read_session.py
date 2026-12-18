@@ -97,6 +97,29 @@ class FactReadSession:
         return self._day(ref).record(key.exchange_id, watermark, include_arrivals=arrivals) | {
             "step_id": encode_step_id(key), "source_id": str(key.source_id), "day": ref.day.isoformat(), "ingest_seq": ingest}
 
+    def replay_batches(self, context, day, after, *, limit=32):
+        """Use the published day watermark only after replay_catalog_ready."""
+        if after is None:
+            before = None
+            while batch := self.list_records_at(context, limit=limit, before_ingest_seq=before):
+                yield batch
+                before = batch[-1]["ingest_seq"]
+            return
+        from itertools import batched
+        through = context["commit_seq"][0]["commit_seq"]
+        for ids in batched(self._day(day).changed_exchange_ids(after, through), limit):
+            rows = []
+            for eid in ids:
+                location = self.catalog.execute("""SELECT r.ingest_seq FROM exchange_locations e
+                    JOIN ingest_receipts r ON e.ingest_seq=r.ingest_seq
+                    WHERE e.source_id=? AND e.exchange_id=? AND e.day=?
+                    AND r.state='ready' AND r.ready_catalog_revision<=?""",
+                    (str(day.source_id), eid, day.day.isoformat(), context["catalog_revision"])).fetchone()
+                if not location:
+                    raise AppError("revision_conflict", details={"reason": "unconfirmed_exchange"})
+                rows.append(self._record(ExchangeKey(day.source_id, eid), day, location[0], through))
+            yield rows
+
     def list_records_at(self, context, *, limit=100, before_ingest_seq=None):
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise AppError("bad_parameter", details={"field": "limit"})
@@ -131,12 +154,15 @@ class FactReadSession:
             before_ingest_seq = candidates[-1]["ingest_seq"]
         return result
 
-    def iter_wire(self, step_id, direction, as_of_commit_seq=None):
+    def iter_wire(self, step_id, direction, as_of_commit_seq=None, *, _record=None):
         key = decode_step_id(step_id) if isinstance(step_id, str) else step_id
         ref, _ = self._location(key)
         day = self._day(ref)
         seq = day.watermark if as_of_commit_seq is None else as_of_commit_seq
-        record = day.record(key.exchange_id, seq)
+        if _record and _record.get("step_id") == encode_step_id(key) and _record.get("as_of_commit_seq") == seq:
+            record = _record
+        else:
+            record = day.record(key.exchange_id, seq)
         if record["body"][direction]["fidelity"] == "reconstructed":
             length = record["body"][direction]["available_end"]
             for start in range(0, length, 65536):

@@ -197,12 +197,14 @@ class ReplayWorkers:
             created.append(day.to_dict() | {"generation_ref": {"generation_id": generation}})
             root = None
         vector = {(v["source_id"], v["day"]): v for v in root["raw_watermarks"]} if root else {}
-        vector[watermark["source_id"], watermark["day"]] = watermark
+        key = watermark["source_id"], watermark["day"]
+        after = vector.get(key, {}).get("commit_seq")
+        vector[key] = watermark
         vector = sorted(vector.values(), key=lambda v: (v["source_id"], v["day"]))
         published = root
-        before = None
+        batches = facts.replay_batches(context, day, after)
         while self.check_work():
-            records = facts.list_records_at(context, limit=32, before_ingest_seq=before)
+            records = next(batches, None)
             if not records:
                 # Run-end commits can advance the watermark without changing a row.
                 if root is None or root["raw_watermarks"] != vector:
@@ -230,7 +232,6 @@ class ReplayWorkers:
             if entities:
                 root = self.derived.publish_revision(day, generation, entities=entities, raw_watermarks=vector, activate=False)
                 self.search.publish_many(day, root, ((entity["id"], search_occurrences(entity["data"]["normalized"])) for entity in entities))
-            before = records[-1]["ingest_seq"]
         return False
 
     def validate_rebuild(self, record):
@@ -340,7 +341,7 @@ class ReplayWorkers:
         if sink is None:
             with self.derived.content_batch(day, generation) as batch, FactReadSession(self.raw) as reader:
                 return self.parse_record(record, day, generation, watermark, sink=ContentSink(batch), facts=reader)
-        streams = {direction: facts.iter_wire(record["step_id"], direction, watermark)
+        streams = {direction: facts.iter_wire(record["step_id"], direction, watermark, _record=record)
                    for direction in ("request", "response")}
         def chunks(direction):
             try:

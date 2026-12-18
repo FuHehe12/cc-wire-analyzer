@@ -291,6 +291,18 @@ class RawDay:
             self.commit([("interrupt", CaptureHandle(ExchangeKey(source_id, row[0]), ""), {}) for row in ids])
         return len(ids)
 
+    def changed_exchange_ids(self, after, through):
+        """Changed owners of append-only facts, including earlier unfinished uploads.
+
+        New chunks are visible through body_ranges. Run-level facts cannot
+        change a step on their own. Recovery writes lifecycle_events or gaps.
+        """
+        tables = ("exchanges", "headers", "lifecycle_events", "body_ranges", "arrivals", "gaps", "legacy_records")
+        query = " UNION ".join(f"SELECT exchange_id FROM {table} WHERE commit_seq>:low AND commit_seq<=:high"
+                               for table in tables)
+        for row in self.connection.execute(query, {"low": after, "high": through}):
+            yield row[0]
+
     def exchange_changes(self, after, through):
         """Normal run-end facts do not change any exchange projection."""
         for table in FACT_TABLES:

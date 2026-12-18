@@ -154,3 +154,53 @@ def test_many_closed_intervals_force_compaction_and_old_snapshot_still_works(sys
     assert store.get_generation(day)["generation_id"] != generation
     assert read(system, params={"snapshot_id": frozen["snapshot_id"]})["data"] == frozen["data"]
     assert read(system)["data"] == frozen["data"]
+
+
+def test_incremental_protocol_reads_changed_exchanges_including_late_response(system, monkeypatch):
+    from ccwa.store.raw import RawDay
+
+    raw, _, store, _, publisher = system
+    pending = raw.begin({"line_id": "line", "method": "POST", "path": "/v1/messages",
+        "upstream_safe": "https://synthetic.invalid", "headers": [("content-type", "application/json")],
+        "started_utc_us": 1780185500000000})
+    raw.offer(pending, "request", b'{"model":"synthetic","messages":[{"role":"user","content":"in flight"}]}')
+    raw.event(pending, "request_body_end")
+    raw.event(pending, "upstream_send_end")
+    assert raw.flush()
+    for i in range(3):
+        add(system, i+1)
+    day = DayRef(raw.source_id, pending.day)
+    publish(system)
+    old = store.get_generation(day)
+    assert store.read_entity(day, "protocol", pending.step_id, old)["normalized"]["coverage"]["state"] != "complete"
+    raw.event(pending, "response_headers", {"status_code": 200}, headers=(("content-type", "application/json"),))
+    raw.offer(pending, "response", b'{"type":"message","content":[{"type":"text","text":"late response"}],')
+    assert raw.flush()
+    addition = add(system, 4)
+    mark = raw.get_watermarks([day])[0]
+    raw.offer(pending, "response", b'"role":"assistant","stop_reason":"end_turn"}')
+    raw.finish(pending, status_code=200)
+    assert raw.flush()
+    original = RawDay.record
+    visited = []
+    def observe(self, eid, *args, **kwargs):
+        visited.append(str(eid))
+        return original(self, eid, *args, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(RawDay, "record", observe)
+        staged = ReplayWorkers(raw, store, lambda: None).replay_day(mark)
+    assert sorted(visited) == sorted(str(h.key.exchange_id) for h in (pending, addition))
+    assert publisher.refresh([staged])["steps"] == 5
+    partial = store.get_generation(day)
+    assert store.read_entity(day, "protocol", pending.step_id, partial)["normalized"]["coverage"]["state"] != "complete"
+    visited.clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(RawDay, "record", observe)
+        staged = replay(system, day)
+    assert visited == [str(pending.key.exchange_id)]
+    publisher.refresh([staged])
+    new = store.get_generation(day)
+    assert store.read_entity(day, "protocol", pending.step_id, new)["normalized"]["coverage"]["state"] == "complete"
+    assert store.read_entity(day, "protocol", pending.step_id, partial)["normalized"]["coverage"]["state"] != "complete"
+    assert list(SearchIndex(store).candidates(day, new, ["late response"], step_id=pending.step_id))
+    assert not list(SearchIndex(store).candidates(day, old, ["late response"], step_id=pending.step_id))
