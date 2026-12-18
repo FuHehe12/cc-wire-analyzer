@@ -74,6 +74,8 @@ class TimelineQueries:
                 # A committed page is immutable even while later pages build.
                 result = saved["value"]
                 result["next"]["page"] = self.link(operation, context, scope, page, extras, path, job_id, number+1) if saved["more"] else None
+                if len(canonical(result)) > page.max_bytes:
+                    raise AppError("input_too_large", details={"field": "max_bytes", "reason": "job_page_budget"})
                 return result
         if job["state"] == "succeeded":
             raise AppError("not_found", details={"reason": "query_page_missing"})
@@ -112,9 +114,12 @@ class TimelineQueries:
         offset, number = 0, 0
         job.checkpoint("project", 0, unit="items")
         while True:
-            value = self.service.page(args["operation"], context, scope, page, args["extras"], args["path"], offset, items, project, stats)
+            # A signed job cursor includes the job id and page number. Size the
+            # actual outgoing link before committing the slice and its boundary.
+            link = self.link(args["operation"], context, scope, page, args["extras"], args["path"], job.job_id, number+1)
+            value, next_offset = self.service.page_slice(args["operation"], context, scope, page, args["extras"],
+                args["path"], offset, items, project, stats, job_link=link)
             more = value["next"]["page"] is not None
-            next_offset = self.service.cursors.decode(value["next"]["page"].split("cursor=", 1)[1], args["operation"])["p"]["offset"] if more else len(items)
             # The read adapter supplies a new boot-local cursor when loading.
             value["next"]["page"] = None
             job.save_part(number*2+1, hashlib.sha256(canonical({"snapshot": context["snapshot_id"], "page": number})).hexdigest(),

@@ -4,6 +4,7 @@ import pytest
 
 from ccwa.core.errors import AppError
 from ccwa.core.schema import validate_json, json_value
+from ccwa.query.cursors import canonical
 from ccwa.query.jobs import JobManager
 from ccwa.query.reads import ReadService
 from ccwa.query.registry import Registry
@@ -108,3 +109,52 @@ def test_summary_and_timing_dispatch_share_signer_and_membership(system):
     second = reads.read("steps.list", {"cursor": token(first)})
     assert first["data"]["rows"][0][0] != second["data"]["rows"][0][0]
     assert second["data"]["fields"] == "timing"
+
+
+def test_change_table_counts_the_actual_job_link_and_keeps_every_step(system):
+    ids = [record(system, stamp=1780185600000000+n).step_id for n in range(37)]
+    publish(system)
+    args = {"client_session_id": "s", "fields": "changes", "limit": 16, "max_bytes": 4096}
+    ordinary = system[3].read("steps.list", args)
+    assert len(ordinary["data"]["rows"]) == 16 and ordinary["next"]["page"]
+    # Enough for the direct cursor, not for a cursor containing the job id.
+    budget = len(canonical(ordinary)) + 12
+    manager, reads = assemble(system)
+    try:
+        page = reads.read("steps.list", args | {"max_bytes": budget})
+        assert page["data"]["job"] and len(canonical(page)) <= budget
+        assert manager.wait_idle(20)
+        seen, sizes = [], []
+        while page["next"]["page"]:
+            assert len(sizes) < len(ids)
+            page = reads.read("steps.list", {"cursor": token(page)})
+            assert len(canonical(page)) <= budget
+            table = page["data"]
+            sizes.append(len(table["rows"]))
+            seen.extend(table["dictionaries"]["step_ids"][row[0]] for row in table["rows"])
+            assert page["coverage"]["selected"] == len(ids)
+        assert sizes[0] < 16 and seen == ids[::-1]
+    finally:
+        manager.close()
+
+
+def test_single_item_that_only_fits_with_direct_cursor_fails_explicitly(system):
+    for n in range(2):
+        record(system, session="budget-"+str(n), stamp=1780185600000000+n,
+               request={"model": "m", "messages": [{"role": "user", "content": "x"*256}]})
+    publish(system)
+    args = {"since": "2026-01-01T00:00:00Z", "until": "2027-01-01T00:00:00Z", "limit": 1}
+    ordinary = system[3].read("sessions.list", args)
+    assert ordinary["next"]["page"]
+    budget = len(canonical(ordinary)) + 12
+    manager, reads = assemble(system)
+    try:
+        pending = reads.read("sessions.list", args | {"max_bytes": budget})
+        jid = pending["data"]["job"]["job_id"]
+        assert len(canonical(pending)) <= budget and manager.wait_idle(20)
+        assert manager.get(jid)["state"] == "failed"
+        with pytest.raises(AppError) as exc:
+            reads.read("sessions.list", {"cursor": token(pending)})
+        assert exc.value.code == "input_too_large"
+    finally:
+        manager.close()

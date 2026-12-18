@@ -313,7 +313,11 @@ class TimelineService:
         return items, project
 
     def page(self, operation, context, scope, page, extras, path, offset, items, project, stats):
-        args = operation, context, scope, page, extras, path, offset, items, project, stats
+        value, _ = self.page_slice(operation, context, scope, page, extras, path, offset, items, project, stats)
+        return value
+
+    def page_slice(self, operation, context, scope, page, extras, path, offset, items, project, stats, *, job_link=None):
+        args = operation, context, scope, page, extras, path, offset, items, project, stats, job_link
         if operation == "tools.get":
             # Trial page sizes revisit the same inputs. Release readers before
             # persisting the page or waiting for another job checkpoint.
@@ -321,15 +325,15 @@ class TimelineService:
                 return self._page(*args)
         return self._page(*args)
 
-    def _page(self, operation, context, scope, page, extras, path, offset, items, project, stats):
+    def _page(self, operation, context, scope, page, extras, path, offset, items, project, stats, job_link):
         take = min(page.limit, len(items)-offset)
         if take < 0:
             raise AppError("cursor_mismatch")
         low, high, accepted = (1 if take else 0), take, None
         while True:
             end = offset+take
-            link = None
-            if end < len(items):
+            link = job_link if end < len(items) else None
+            if end < len(items) and link is None:
                 budget = {key: getattr(page, key) for key in ("limit", "max_bytes", "view", "format")}
                 cursor = self.cursors.encode(operation, context["snapshot_id"], {"offset": end, "options": extras},
                     params={"scope": scope.to_dict(), "options": extras, "path": path},
@@ -347,7 +351,7 @@ class TimelineService:
             else:
                 output = ReadService.envelope(project(items[offset:end]), context, stats, link)
             if len(canonical(output)) <= page.max_bytes:
-                accepted, low = output, take+1
+                accepted, low = (output, end), take+1
             else:
                 high = take-1
             if low > high:
