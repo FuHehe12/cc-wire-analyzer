@@ -274,6 +274,99 @@ def test_system_and_tools_compare_answers_both_sections_without_user_history(sys
         assert all(ref.startswith(("/system", "/tools")) for ref in refs)
 
 
+def test_system_and_definitions_compares_whole_tools_once_without_reusing_expanded_results(system, analysis):
+    import json
+
+    tools = [{"type": "function", "function": {"name": f"Read_{i:02}", "description": "item " * 146,
+              "parameters": {"type": "object", "properties": {"file": {"type": "string"}}}}} for i in range(23)]
+    a = record(system, request=request("first private question", system="code", tools=tools))
+    b = record(system, request=request("second private question", system="summary", tools=[]))
+    publish(system)
+    full = completed(analysis, "compare.get", {"a": a.step_id, "b": b.step_id, "part": "system_and_tools"})
+    assert full["data"]["sections"] == {"a": 70, "b": 1} and full["next"]["page"]
+    for left, right, side in ((a, b, "a"), (b, a, "b")):
+        args = {"a": left.step_id, "b": right.step_id, "part": "system_and_definitions",
+                "max_bytes": 31000, "snapshot_id": full["snapshot_id"]}
+        result = checked(analysis, "compare.get", args)
+        assert result["next"]["page"] is None and len(canonical(result)) <= 31000
+        data = result["data"]
+        assert data["part"] == args["part"] and data["sections"][side] == 24
+        assert all("private question" not in str(c) for c in data["changes"])
+        raw = [c[side+"_text"] for c in data["changes"] if c["operation"] != "replace"]
+        assert [json.loads(s) for s in raw] == tools
+        assert "".join(c[side+"_text"] for c in data["changes"] if c["operation"] == "replace") == "code"
+        link = data["section_links"][side]
+        sections = checked(analysis, "compare.get", {"cursor": cursor(link)})["data"]["items"]
+        definitions = [s for s in sections if s["kind"] == "tool_definition"]
+        assert [s["source_refs"][0]["json_pointer"] for s in definitions] == [f"/tools/{i}" for i in range(23)]
+        assert all(s["read_link"] and s["length"] == len(v) for s, v in zip(definitions, raw))
+
+
+def test_system_and_definitions_preserves_repeated_definitions_and_exact_offsets_across_pages(system, analysis):
+    import json
+
+    tool = {"name": "Echo", "description": "同一段😀" * 240, "input_schema": {"type": "object"}}
+    empty = record(system, request=request())
+    repeated = record(system, request=request(tools=[tool, tool]))
+    publish(system)
+    args = {"a": empty.step_id, "b": repeated.step_id, "part": "system_and_definitions", "max_bytes": 6000}
+    result = completed(analysis, "compare.get", args)
+    all_pages = list(pages(analysis, "compare.get", result))
+    assert len(all_pages) > 1 and all(len(canonical(p)) <= 6000 for p in all_pages)
+    actual = ""
+    for p in all_pages:
+        assert p["data"]["sections"] == {"a": 0, "b": 2}
+        for c in p["data"]["changes"]:
+            assert c["b_start"] == len(actual) and c["operation"] == "insert"
+            actual += c["b_text"]
+            assert c["b_end"] == len(actual)
+    assert actual == json.dumps(tool) * 2
+    with pytest.raises(AppError) as bad:
+        analysis.read("compare.get", {"cursor": cursor(result["next"]["page"]), "part": "system_and_tools"})
+    assert bad.value.code == "cursor_mismatch"
+
+
+def test_system_and_definitions_never_pairs_missing_system_text_with_tool_json(system, analysis):
+    import json
+
+    tool = {"name": "Read", "description": "read one item", "input_schema": {}}
+    a = record(system, request=request(system="title"))
+    b = record(system, request=request(tools=[tool]))
+    c = record(system, request=request(tools=[tool | {"namespace": "file"}]))
+    publish(system)
+    args = {"a": a.step_id, "b": b.step_id, "part": "system_and_definitions"}
+    data = completed(analysis, "compare.get", args)["data"]
+    assert [(v["operation"], v["a_text"], v["b_text"]) for v in data["changes"]] == [
+        ("delete", "title", ""), ("insert", "", json.dumps(tool))]
+    with pytest.raises(AppError) as bad:
+        analysis.read("compare.get", RANGE | args | {"b": c.step_id})
+    assert bad.value.code == "source_unavailable"
+    with pytest.raises(AppError) as bad:
+        analysis.read("compare.get", RANGE | args | {"b": "snapshot:00000000-0000-4000-8000-000000000001"})
+    assert bad.value.code == "bad_parameter" and bad.value.details["reason"] == "requires_recorded_steps"
+
+
+def test_system_and_definitions_requires_complete_definition_evidence(system, analysis, monkeypatch):
+    tool = {"name": "Read", "description": "one", "input_schema": {}}
+    valid = record(system, request=request(tools=[tool]))
+    missing = record(system, request=request(tools={"not": "a list"}))
+    publish(system)
+    args = RANGE | {"a": valid.step_id, "b": missing.step_id, "part": "system_and_definitions"}
+    with pytest.raises(AppError) as bad:
+        analysis.read("compare.get", args)
+    assert bad.value.code == "source_unavailable"
+    original = analysis.reads.project
+
+    def without_raw_definition(*params):
+        row, predicate, parsed, root = original(*params)
+        return row, predicate, parsed | {"parts": [p for p in parsed["parts"] if p["kind"] != "tool_definition"]}, root
+
+    monkeypatch.setattr(analysis.reads, "project", without_raw_definition)
+    with pytest.raises(AppError) as bad:
+        analysis.read("compare.get", args | {"b": valid.step_id})
+    assert bad.value.code == "source_unavailable"
+
+
 def test_tool_result_long_text_is_occurrence_scoped_and_complete(system, analysis):
     answer = {"id": "r", "type": "message", "role": "assistant", "model": "synthetic", "content": [
         {"type": "tool_use", "id": "call", "name": "Read", "input": {"file_path": "synthetic.txt"}}], "stop_reason": "tool_use"}

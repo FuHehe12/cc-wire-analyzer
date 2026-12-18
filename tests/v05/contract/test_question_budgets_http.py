@@ -8,7 +8,7 @@ from test_query_http import eventually
 from support import upstream
 
 
-def capture_pair(server, fake_upstream, requests, *, first_answer=None, monkeypatch=None):
+def capture_pair(server, fake_upstream, requests, *, first_answer=None, monkeypatch=None, chat=False):
     token = server.exchange()["ui_token"]
     selected = line(server, fake_upstream.url, token)
     assert start(server, [selected["line_id"]], token).status_code == 200
@@ -17,8 +17,10 @@ def capture_pair(server, fake_upstream, requests, *, first_answer=None, monkeypa
         for index, request in enumerate(requests):
             if first_answer is not None:
                 monkeypatch.setattr(upstream, "complete_body", lambda protocol, index=index: first_answer if index == 0 else original(protocol))
-            response = client.post(selected["proxy_url"] + "/v1/messages", json=request,
-                headers={"User-Agent": "claude-cli/2.1.280", "X-Claude-Code-Session-Id": "budget-session"})
+            path = "/v1/chat/completions" if chat else "/v1/messages"
+            headers = {"User-Agent": "dsh"} if chat else {
+                "User-Agent": "claude-cli/2.1.280", "X-Claude-Code-Session-Id": "budget-session"}
+            response = client.post(selected["proxy_url"] + path, json=request, headers=headers)
             assert response.status_code == 200
     page = eventually(server, "/api/steps?limit=5", lambda value: len(value["data"]["items"]) == 2 and
         all(row.get("membership") == "computed" for row in value["data"]["items"]), timeout=180)
@@ -45,6 +47,28 @@ def test_q06_48000_char_tool_result_one_http_call(server, fake_upstream, monkeyp
     assert content["is_last"] and content["text"] == text
     assert len(response.content) < len(text.encode())+16000
     print({"question": "Q-06", "calls": 1, "chars": len(text), "bytes": len(response.content), "seconds": round(time.monotonic()-stamp, 3)})
+
+
+def test_q09_q12_system_and_definitions_with_23_tools_fits_both_budgets(server, fake_upstream):
+    def task(system, tools):
+        return {"model": "synthetic", "max_tokens": 20, "tools": tools, "messages": [
+            {"role": "system", "content": system}, {"role": "user", "content": "hello"}]}
+
+    tools = [{"type": "function", "function": {"name": f"Read_{i}", "description": "sample " * 106,
+              "parameters": {"type": "object", "properties": {"unit": {"type": "string"}}}}} for i in range(23)]
+    a, b = capture_pair(server, fake_upstream, [task("title", []), task("main", tools)], chat=True)
+    assert a["protocol"] == b["protocol"] == "chat" and a["parse_state"] == b["parse_state"] == "complete"
+    changes = server.request("GET", "/api/steps?fields=changes&max_bytes=32768")
+    assert changes.status_code == 200 and not changes.json()["next"]["page"]
+    remaining = 32768 - len(changes.content)
+    response = server.request("GET", "/api/compare", params={"a": a["step_id"], "b": b["step_id"],
+        "part": "system_and_definitions", "max_bytes": remaining})
+    assert response.status_code == 200 and len(response.content) <= remaining
+    result = response.json()
+    assert not result["next"]["page"] and result["coverage"]["complete"]
+    rows = result["data"]["changes"]
+    assert [json.loads(r["b_text"]) for r in rows if r["operation"] == "insert"] == tools
+    assert [(r["a_text"], r["b_text"]) for r in rows if r["operation"] == "replace"] == [("title", "main")]
 
 
 def test_q12_five_mib_prompt_insertion_and_tools_one_http_call(server, fake_upstream):

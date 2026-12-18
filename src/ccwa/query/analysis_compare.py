@@ -18,6 +18,23 @@ from ccwa.query.analysis_scan import Checkpoint
 from ccwa.store.search import SearchIndex
 
 
+DEFINITIONS = "system_and_definitions"
+
+
+def complete_definitions(parsed):
+    """Every selected tool must have its original, self-contained JSON object."""
+    tools = parsed["request"]["tools"]
+    parts = (p for p in parsed["parts"] if p["kind"] == "tool_definition")
+    for index, (tool, part) in enumerate(zip_longest(tools, parts)):
+        if not tool or not part or tool.get("namespace") is not None:
+            return False
+        value = part["payload"]
+        if (value.get("definition_index") != index or tool["source_ref"] not in part["source_refs"]
+                or not (value.get("content") or {}).get("read_ref")):
+            return False
+    return True
+
+
 def selected_parts(service, reference, part, context):
     if reference.startswith("st_"):
         record = service.raw.project_at(decode_step_id(reference), context)
@@ -27,23 +44,33 @@ def selected_parts(service, reference, part, context):
         if parsed is None:
             raise AppError("capability_unavailable", details={"state": "building"})
         parsed_state = parsed["coverage"]
-        request_only = part in {"request", "system_and_tools", "system", "tools", "parameters"}
+        request_only = part in {"request", "system_and_tools", DEFINITIONS, "system", "tools", "parameters"}
         uploaded = (request_only and record["capture_state"] == "partial" and record["transport_end"] != "normal"
                     and record["body"]["request"]["capture_state"] == "complete"
                     and not set(parsed_state["reasons"]) - {"stream_open", "protocol_terminal_missing"})
         incomplete = parsed_state["reasons"] or record["capture_state"] != "complete"
-        missing_tools = part in {"tools", "system_and_tools"} and any(
+        missing_tools = part in {"tools", "system_and_tools", DEFINITIONS} and any(
             entry["source_ref"]["direction"] == "request" and entry["reason_code"] in TOOL_EVIDENCE_LOST
             for entry in parsed["unknowns"])
         if (parsed_state["state"] in {"unsupported", "malformed"} or (incomplete and not uploaded)
                 or (request_only and not parsed["request"]["containers"]) or missing_tools):
             raise AppError("source_unavailable", details={"reason": "comparison_requires_complete_input"})
+        if part == DEFINITIONS and not complete_definitions(parsed):
+            raise AppError("source_unavailable", details={"reason": "comparison_requires_whole_definitions"})
         indexed = {(item["ref"]["part_id"], item["ref"]["field"]): item for item in part_index(parsed)}
         day = DayRef(record["source_id"], record["day"])
         found = False
-        for descriptor in descriptors(reference, parsed, context["snapshot_id"]):
+        parts = descriptors(reference, parsed, context["snapshot_id"])
+        if part == DEFINITIONS:
+            # Chat system messages may follow the definitions in parser order.
+            parts.sort(key=lambda d: d["group"] == "tools")
+        for descriptor in parts:
+            # The original definition includes the description and schema.
+            # Do not also compare their extracted copies in this selection.
+            if part == DEFINITIONS and descriptor["group"] == "tools" and descriptor["kind"] != "tool_definition":
+                continue
             selected = descriptor["part_id"] == part or (
-                part == "system_and_tools" and descriptor["group"] in {"instructions", "tools"}) or (
+                part in {"system_and_tools", DEFINITIONS} and descriptor["group"] in {"instructions", "tools"}) or (
                 part in {"request", "response"} and descriptor["direction"] == part) or (
                 {"system": "instructions", "tools": "tools", "parameters": "parameters"}.get(part) == descriptor["group"])
             if not selected:
@@ -60,6 +87,8 @@ def selected_parts(service, reference, part, context):
         if not found:
             yield None, (), coverage([row])
     else:
+        if part == DEFINITIONS:
+            raise AppError("bad_parameter", details={"field": "part", "reason": "requires_recorded_steps"})
         if service.snapshots is None:
             raise AppError("capability_unavailable", details={"required_capabilities": ["snapshots"]})
         snapshot_id = reference.removeprefix("snapshot:")
@@ -115,7 +144,7 @@ def materialize(service, run, context, state, side, reference, part, check, writ
                 count += 1
         if count == 0:
             # An empty known system/tools section is comparable; a missing named part is not.
-            if part not in {"system", "tools", "parameters", "system_and_tools"}:
+            if part not in {"system", "tools", "parameters", "system_and_tools", DEFINITIONS}:
                 raise AppError("not_found", details={"field": "part"})
         state.setdefault("inputs", {})[side] = {"length": offset, "section_count": count, "shape": shape.hexdigest(), "digest": digest.hexdigest()}
         batch.save(state)
@@ -176,7 +205,8 @@ def _comparison(service, job, run, context, writer):
             batch.clear('items')
             limits = set()
             if not state['raw_equal']:
-                for number, change in enumerate(section_changes(writer, state, check, limits)):
+                changes = section_changes(writer, state, check, limits, separate=options["part"] == DEFINITIONS)
+                for number, change in enumerate(changes):
                     batch.put('items', f'change/{number:020}', {'kind':'change', **change})
             for side in ('a','b'):
                 for offset in range(0,state['inputs'][side]['length'],65536):
@@ -201,7 +231,21 @@ def _comparison(service, job, run, context, writer):
     job.checkpoint("compare", state["coverage"]["scanned"], unit="steps")
 
 
-def section_changes(reader, state, check, limits):
+def comparison_gaps(left, right, check, limits, separate):
+    if not separate:
+        yield from section_gaps(left, right, check, limits)
+        return
+    # Do not align a missing system instruction against the first tool.
+    def boundary(keys):
+        return next((i for i, key in enumerate(keys) if key[0] == "tool_definition"), len(keys))
+
+    a, b = boundary(left), boundary(right)
+    yield from section_gaps(left[:a], right[:b], check, limits)
+    for i, j, k, stop in section_gaps(left[a:], right[b:], check, limits):
+        yield i+a, j+a, k+b, stop+b
+
+
+def section_changes(reader, state, check, limits, *, separate=False):
     keys, bounds = {}, {}
     for side in ("a", "b"):
         keys[side], bounds[side] = [], []
@@ -211,7 +255,7 @@ def section_changes(reader, state, check, limits):
             keys[side].append((row["kind"], row["field"], row["role"], row["digest"]))
             bounds[side].append(row["start_char"])
         bounds[side].append(state["inputs"][side]["length"])
-    for i, j, k, stop in section_gaps(keys["a"], keys["b"], check, limits):
+    for i, j, k, stop in comparison_gaps(keys["a"], keys["b"], check, limits, separate):
         for first, second in zip_longest(range(i, j), range(k, stop)):
             check()
             readers, starts = {}, {}

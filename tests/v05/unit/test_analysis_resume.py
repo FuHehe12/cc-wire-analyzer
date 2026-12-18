@@ -213,6 +213,9 @@ def test_cancelled_response_does_not_hide_proven_request_or_claim_complete_captu
     page = completed(analysis, "compare.get", args | {"part": "system_and_tools"})
     assert not page["data"]["raw_equal"] and page["data"]["changes"]
     assert not page["coverage"]["complete"] and page["coverage"]["partial"] == 1
+    definitions = completed(analysis, "compare.get", args | {"part": "system_and_definitions"})
+    assert not definitions["data"]["raw_equal"] and definitions["data"]["changes"]
+    assert definitions["coverage"] == page["coverage"]
     for part in ("response", "all"):
         with pytest.raises(AppError) as error:
             analysis.read("compare.get", RANGE | args | {"part": part})
@@ -224,6 +227,9 @@ def test_cancelled_response_does_not_hide_proven_request_or_claim_complete_captu
 def test_cancelled_incomplete_or_unconfirmed_upload_is_unavailable(system, analysis, missing, end):
     handle = interrupted_response(system[0], end=end, skip=missing, extra_bytes=int(missing == "bytes"))
     publish(system)
+    with pytest.raises(AppError) as denied:
+        analysis.read("compare.get", RANGE | {"a": handle.step_id, "b": handle.step_id, "part": "system_and_definitions"})
+    assert denied.value.code == "source_unavailable"
     assert system[0].get_exchange(handle.step_id)["body"]["request"]["capture_state"] == "partial"
     with pytest.raises(AppError) as error:
         analysis.read("compare.get", RANGE | {"a": handle.step_id, "b": handle.step_id, "part": "system_and_tools"})

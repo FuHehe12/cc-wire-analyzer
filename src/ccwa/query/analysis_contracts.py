@@ -83,7 +83,9 @@ def register_analysis(registry, handler):
         ("unknowns.list", ("Q-14",), "TOOL-04", {"category": {"enum": list(CATEGORIES)}},
             object_schema({"items": {"type": "array", "items": unknown_group()}, "correlations_link": NULLTEXT})),
         ("compare.get", ("Q-09", "Q-12"), "TOOL-03", {"a": TEXT, "b": TEXT,
-            "part": TEXT | {"description": "system (default), tools, system_and_tools, parameters, request, response, or a returned part_id"},
+            "part": TEXT | {"description": "system (default), tools, system_and_tools, "
+                "system_and_definitions (two steps, self-contained tool JSON without duplicate description/schema), "
+                "parameters, request, response, or a returned part_id"},
             "normalize": BOOL}, compare_result()),
         ("instructions.list", ("Q-09",), "TOOL-09", {}, object_schema({"items": {"type":"array", "items":object_schema({
             **{key:TEXT for key in ("group_id", "kind", "label", "content_hash", "preview", "read_link", "details_link")},
