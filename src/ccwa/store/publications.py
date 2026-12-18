@@ -60,7 +60,7 @@ def _stage_members(connection, keys, members):
     return digest.hexdigest(), clients, threads
 
 
-def _publish_members(connection, keys, refs, revision, staged):
+def _publish_members(connection, keys, refs, revision, staged, continuing):
     from ccwa.store.thread_index import close_members
     digest, clients, threads = staged
     # Fact locations can change while the private table is being filled.
@@ -68,17 +68,34 @@ def _publish_members(connection, keys, refs, revision, staged):
           SELECT 1 FROM exchange_locations e WHERE e.source_id=s.source
           AND e.exchange_id=s.exchange AND e.day=s.day) LIMIT 1""").fetchone():
         raise AppError("source_unavailable", details={"reason": "member_fact_missing"})
-    close_members(connection, keys, revision)
+    close_members(connection, keys.keys() - continuing, revision)
     for source, day in keys:
-        connection.execute("""UPDATE session_members SET valid_to_catalog_revision=?
-            WHERE source_id=? AND day=? AND valid_to_catalog_revision IS NULL""", (revision, source, day))
+        connection.execute("""UPDATE session_members AS m SET valid_to_catalog_revision=?
+            WHERE m.source_id=? AND m.day=? AND m.valid_to_catalog_revision IS NULL AND NOT EXISTS(
+              SELECT 1 FROM staged_members s JOIN client_session_members c
+                ON c.source_id=m.source_id AND c.exchange_id=m.exchange_id AND c.revision=m.valid_from_catalog_revision
+              WHERE s.source=m.source_id AND s.exchange=m.exchange_id AND s.session_id=m.session_id
+                AND s.day=m.day AND s.generation=m.generation_id AND s.started=m.started_utc_us
+                AND s.client IS c.client_session_id AND m.membership_state='computed')""", (revision, source, day))
+        if (source, day) not in continuing:
+            continue
+        connection.execute("""UPDATE thread_members AS t SET valid_to_catalog_revision=?
+            WHERE t.source_id=? AND t.day=? AND t.valid_to_catalog_revision IS NULL AND NOT EXISTS(
+              SELECT 1 FROM staged_members s WHERE s.source=t.source_id AND s.exchange=t.exchange_id
+                AND s.thread=t.thread_id AND s.day=t.day AND s.ancestors=t.ancestors_json)""", (revision, source, day))
     connection.execute("""INSERT INTO session_members
         SELECT session_id,source,exchange,?,NULL,day,generation,cache_revision,started,'computed'
-        FROM staged_members WHERE session_id IS NOT NULL""", (revision,))
+        FROM staged_members s WHERE s.session_id IS NOT NULL AND NOT EXISTS(
+            SELECT 1 FROM session_members m WHERE m.source_id=s.source AND m.exchange_id=s.exchange
+              AND m.valid_to_catalog_revision IS NULL)""", (revision,))
     connection.execute("""INSERT INTO client_session_members
-        SELECT source,exchange,?,client FROM staged_members WHERE session_id IS NOT NULL""", (revision,))
+        SELECT s.source,s.exchange,?,s.client FROM staged_members s JOIN session_members m
+          ON s.source=m.source_id AND s.exchange=m.exchange_id
+          AND m.valid_from_catalog_revision=? WHERE s.session_id IS NOT NULL""", (revision, revision))
     connection.execute("""INSERT INTO thread_members
-        SELECT thread,source,exchange,?,NULL,day,ancestors FROM staged_members WHERE thread IS NOT NULL""", (revision,))
+        SELECT thread,source,exchange,?,NULL,day,ancestors FROM staged_members s WHERE thread IS NOT NULL
+          AND NOT EXISTS(SELECT 1 FROM thread_members t WHERE t.source_id=s.source AND t.exchange_id=s.exchange
+              AND t.valid_to_catalog_revision IS NULL)""", (revision,))
     if clients:
         connection.execute("INSERT INTO client_session_publications VALUES(?)", (revision,))
     if threads:
@@ -98,19 +115,22 @@ def publish_roots(store, refs, members):
     with opened(store.catalog.path) as connection:
         staged = _stage_members(connection, keys, members) if members is not None else None
         with transaction(connection):
+            continuing = set()
             for key, ref in keys.items():
                 row = connection.execute("SELECT generation_ref_json FROM generation_roots WHERE source_id=? AND day=?", key).fetchone()
                 if row:
                     previous = json.loads(row[0])
-                    if previous["generation_id"] == ref["generation_id"] and previous["cache_revision"] > ref["cache_revision"]:
-                        raise AppError("revision_conflict", details={"reason": "stale_generation_root"})
+                    if previous["generation_id"] == ref["generation_id"]:
+                        if previous["cache_revision"] > ref["cache_revision"]:
+                            raise AppError("revision_conflict", details={"reason": "stale_generation_root"})
+                        continuing.add(key)
             revision = store.catalog.bump(connection)
             for key, ref in keys.items():
                 connection.execute("INSERT OR REPLACE INTO generation_roots VALUES(?,?,?,?)", (*key, canonical(ref), revision))
             from ccwa.store.cache_policy import published
             published(connection, keys, store.clock_us(), timeline=members is not None)
             if staged is not None:
-                _publish_members(connection, keys, refs, revision, staged)
+                _publish_members(connection, keys, refs, revision, staged, continuing)
     return revision
 
 
@@ -120,6 +140,10 @@ def list_members(store, session_id, snapshot_id, after_exchange, limit):
     if context["member_predicate"].get("session_id") not in (None, session_id):
         raise AppError("cursor_mismatch")
     days = {(row["source_id"], row["day"]) for row in context["resolved_days"]}
+    # The interval stores the first revision with this membership. A frozen
+    # query reads the revision it leased, including later unchanged appends.
+    leased = {(r["source_id"], r["day"], r["generation_ref"]["generation_id"]): r["generation_ref"]["cache_revision"]
+              for r in context["cache_generation"]}
     with opened(store.catalog.path, readonly=True) as connection:
         rows = connection.execute("""SELECT * FROM session_members WHERE session_id=? AND valid_from_catalog_revision<=?
           AND (valid_to_catalog_revision IS NULL OR valid_to_catalog_revision>?) AND source_id||':'||exchange_id>?
@@ -127,7 +151,10 @@ def list_members(store, session_id, snapshot_id, after_exchange, limit):
         result = []
         for row in rows:
             if (row["source_id"], row["day"]) in days:
-                result.append({key: row[key] for key in row.keys() if not key.startswith("valid_")})
+                member = {key: row[key] for key in row.keys() if not key.startswith("valid_")}
+                key = row["source_id"], row["day"], row["generation_id"]
+                member["cache_revision"] = leased.get(key, row["cache_revision"])
+                result.append(member)
                 if len(result) >= limit:
                     break
     return result

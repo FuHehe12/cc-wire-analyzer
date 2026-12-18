@@ -8,7 +8,16 @@ from ccwa.core.ids import DayRef
 from ccwa.query.workers import ReplayWorkers
 from ccwa.store.db import opened, transaction
 from ccwa.store.derived import DerivedStore
-from test_timeline_store import system, record, publish, read
+from test_timeline_store import system, record, read
+
+
+def publish(system):
+    # Exercise full replacement on every pass, so pruning still has to deal
+    # with all historical intervals even when ordinary appends reuse them.
+    raw, _, store, _, publisher = system
+    worker = ReplayWorkers(raw, store, lambda: None)
+    staged = [worker.replay_day(mark, force=True) for mark in raw.get_watermarks()]
+    return publisher.refresh(staged)
 
 
 def counts(store):
