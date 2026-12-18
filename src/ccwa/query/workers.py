@@ -2,6 +2,7 @@
 """Two bounded replay workers; raw capture never waits for derived work."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import hashlib
 import threading
 import json
@@ -110,7 +111,8 @@ class ReplayWorkers:
                     return
                 batch = pending[offset:offset+2]
                 self.health["active"] = len(batch)
-                results = await asyncio.gather(*(loop.run_in_executor(self.executor, self.replay_day, item)
+                replay = partial(self.replay_day, follow=True)
+                results = await asyncio.gather(*(loop.run_in_executor(self.executor, replay, item)
                                                  for item in batch), return_exceptions=True)
                 for result in results:
                     if isinstance(result, BaseException):
@@ -125,8 +127,10 @@ class ReplayWorkers:
                 self.changed()
             if staged and not failed and not self.stop.is_set():
                 await loop.run_in_executor(self.executor, self.publish_available, staged)
-                for item in pending:
-                    self.completed[item["source_id"], item["day"]] = item["commit_seq"]
+                for item in staged:
+                    key = item["source_id"], item["day"]
+                    self.completed[key] = next(v["commit_seq"] for v in item["generation_ref"]["raw_watermarks"]
+                                               if (v["source_id"], v["day"]) == key)
                 self.changed()
             present = {(item["source_id"], item["day"]) for item in watermarks}
             self.completed = {key: value for key, value in self.completed.items() if key in present}
@@ -170,22 +174,41 @@ class ReplayWorkers:
             else:
                 self.derived.publish_roots(batch)
 
-    def replay_day(self, watermark, *, force=False):
+    def replay_day(self, watermark, *, force=False, follow=False):
         """Return a completed PRIVATE root; only TimelinePublisher activates it."""
         created = []
         result = None
         try:
             with self.derived.read_session(), FactReadSession(self.raw) as facts:
-                result = self._replay_day(watermark, force, created, facts)
+                staged = self._replay_day(watermark, force, created, facts)
+                if staged and follow and not force and self.check_work():
+                    staged = self._include_arrivals(staged, watermark, facts)
+                result = staged
             return result
         finally:
             if not result:
                 self.discard(created)
 
+    def _day_context(self, day, watermark):
+        return {"catalog_revision": self.raw.catalog.revision, "resolved_days": [day.to_dict()],
+                "commit_seq": [watermark]}
+
+    def _include_arrivals(self, staged, watermark, facts):
+        # Only background replay can extend its private revision. Freeze once
+        # more before the timeline pass, never chase a moving writer.
+        day = DayRef(watermark["source_id"], watermark["day"])
+        seq = facts.watermark(day)
+        if seq <= watermark["commit_seq"]:
+            return staged
+        context = self._day_context(day, watermark | {"commit_seq": seq})
+        if not facts.replay_catalog_ready(context):
+            return staged
+        root = staged["generation_ref"]
+        return self._append_day(day, context, root["generation_id"], root, facts)
+
     def _replay_day(self, watermark, force, created, facts):
         day = DayRef(watermark["source_id"], watermark["day"])
-        context = {"catalog_revision": self.raw.catalog.revision, "resolved_days": [day.to_dict()],
-                   "commit_seq": [watermark]}
+        context = self._day_context(day, watermark)
         # Raw commit precedes catalog confirmation. Retry this ordinary writer
         # gap without publishing or marking its watermark complete; no parser
         # failure has occurred.
@@ -201,6 +224,10 @@ class ReplayWorkers:
             generation = self.derived.create_generation(day, VERSIONS, ("protocol", "search"))
             created.append(day.to_dict() | {"generation_ref": {"generation_id": generation}})
             root = None
+        return self._append_day(day, context, generation, root, facts)
+
+    def _append_day(self, day, context, generation, root, facts):
+        watermark = context["commit_seq"][0]
         vector = {(v["source_id"], v["day"]): v for v in root["raw_watermarks"]} if root else {}
         key = watermark["source_id"], watermark["day"]
         after = vector.get(key, {}).get("commit_seq")

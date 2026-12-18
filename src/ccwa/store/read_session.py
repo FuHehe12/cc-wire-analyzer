@@ -68,6 +68,9 @@ class FactReadSession:
         ref, ingest = self._location(key)
         return self._record(key, ref, ingest, as_of_commit_seq, include_arrivals)
 
+    def watermark(self, day):
+        return self._day(day).watermark
+
     def exchange_changes(self, day, after, through):
         return self._day(day).exchange_changes(after, through)
 
