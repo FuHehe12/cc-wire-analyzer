@@ -15,9 +15,9 @@ def parameters(*, extra=None):
     # Null is an internal normalized value, never a query-string value.
     for name in ("since", "until", "session", "exclude_session", "client_session_id", "thread_id", "launch_id", "line_id", "tool"):
         props[name] = TEXT
-    props["session"] = TEXT | {"description": "Include this CCWA session_id from sessions.list."}
-    props["exclude_session"] = TEXT | {"description": "Exclude this CCWA session_id from the same query."}
-    props["client_session_id"] = TEXT | {"description": "Match the native session identifier reported by the client."}
+    props["session"] = TEXT | {"description": "Include a CCWA session_id from sessions.list (e.g. session=session_...)."}
+    props["exclude_session"] = TEXT | {"description": "Exclude a CCWA session_id (e.g. exclude_session=session_...)."}
+    props["client_session_id"] = TEXT | {"description": "Match a native ID reported by the client. A CCWA session_id goes in session."}
     props["thread_id"] = TEXT | {"description": "Stable CCWA conversation thread. All analysis operations use this same scope."}
     props["include_descendants"] = {"type": "boolean", "description": "Include evidenced descendant threads; requires thread_id. Default false. Missing relationships remain unknown."}
     props["star"] = {"type": "boolean"}
@@ -78,7 +78,7 @@ def register_reads(registry, handler):
         "special": special_schema(),
         "pending": {"type": "boolean"}, "raw_links": object_schema({"request": TEXT, "response": TEXT})})
     rows = [
-        ("steps.list", "/api/steps", "List steps. Use fields=timing or fields=changes.", ("Q-02", "Q-08", "Q-09"),
+        ("steps.list", "/api/steps", "Use session=session_...&fields=timing or fields=changes.", ("Q-02", "Q-08", "Q-09"),
          {"fields": {"enum": ["summary", "timing", "changes"]}}, {"oneOf": [
              object_schema({"items": {"type": "array", "items": summary_schema()}}),
              timing_schema(), changes_table_schema(), object_schema({"job": job_schema()})]}),

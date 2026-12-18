@@ -77,6 +77,23 @@ def test_guide_separates_session_identifiers_and_tool_aggregates():
     assert "tool" not in registry.help("stats.get")["operations"][0]["params_schema"]["properties"]["group_by"]["items"]["enum"]
 
 
+def test_step_and_tool_filters_show_the_product_session_parameter_in_both_help_levels():
+    registry = entry._registry()
+    data = registry.help()
+    rows = {row["operation_id"]: row for row in data["operations"]}
+    assert "exclude_session=session_..." in data["usage"]
+    for name in ("steps.list", "tools.list"):
+        assert "session=session_..." in rows[name]["summary"]
+        topic, = registry.help(name)["operations"]
+        props = topic["params_schema"]["properties"]
+        assert "session=session_..." in props["session"]["description"]
+        assert "session_id" in props["client_session_id"]["description"]
+        # A client can choose the same prefix. The parameter determines the namespace.
+        value = "session_" + "2" * 24
+        for parameter in ("session", "exclude_session", "client_session_id"):
+            assert registry.validate_params(name, {parameter: value})[parameter] == value
+
+
 def test_metadata_failure_falls_back_to_registered_routes(monkeypatch):
     registry = entry._registry()
     def broken():

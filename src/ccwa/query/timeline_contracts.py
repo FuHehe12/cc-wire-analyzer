@@ -91,7 +91,7 @@ def register_timeline(registry, handler):
             {"turn_id": {"type": "string", "minLength": 1, "maxLength": 512},
              "fields": {"enum": ["graph", "relations"], "description": "Q-10: relations returns evidenced triggers, reported parents and unresolved subjects. Unresolved trigger subjects include missing_relations: trigger and, when absent, parent_executor for executors or parent_session for sessions. Shared session membership does not establish an executor parent. unresolved_requests groups requests with missing executor identity; step_count is not an agent count, agent_count stays null, step_refs may be truncated. Use its session_id with graph pagination to locate all requests. Default graph is paginated."}},
             {"oneOf": [graph, relations]}, 50),
-        ("tools.list", "List calls or use group_by=tool for totals by name.",
+        ("tools.list", "Use session=session_...&group_by=tool for call totals.",
             "/api/tool-calls", ("Q-06", "Q-07", "Q-16"), {"group_by": {"enum": ["tool", "none"],
                 "description": "List calls in reverse ingestion order by default. Set group_by=tool to aggregate names within the selected scope."}},
             listing({"oneOf": [call_schema(), aggregate_schema()]}), 50),
