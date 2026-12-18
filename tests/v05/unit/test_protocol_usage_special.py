@@ -199,3 +199,84 @@ def test_client_headers_are_reported_not_derived_identity():
     assert out.client_signals[0]["reported"] is True
     assert any(u.reason_code == "unknown_beta_feature" for u in out.unknowns)
     assert "session_id" not in out.to_dict()
+
+def test_glm_full_chat_request_id_is_an_echo_not_a_second_identity():
+    response = complete_body("chat")
+    response["request_id"] = response["id"]
+    out = parse_exchange(exchange("chat", response=response, upstream="https://open.bigmodel.cn"))
+    assert out.coverage.state == "complete" and not out.unknowns
+    assert tuple(out.response.response_ids) == (response["id"],)
+    assert not out.client_signals
+
+
+@pytest.mark.parametrize("host,rid,ident", [
+    ("open.bigmodel.cn.invalid", "answer", "answer"),
+    ("opencode.ai", "answer", "answer"),
+    ("open.bigmodel.cn", "another", "answer"),
+    ("open.bigmodel.cn", " ", " "),
+    ("open.bigmodel.cn", {"new": 1}, {"new": 1}),
+    ("open.bigmodel.cn", "a\nb", "a\nb"),
+])
+def test_unconfirmed_chat_request_id_still_reported(host, rid, ident):
+    response = complete_body("chat") | {"id": ident, "request_id": rid}
+    out = parse_exchange(exchange("chat", response=response, upstream="https://" + host))
+    assert any(u.protocol_path == "/request_id" for u in out.unknowns)
+    assert tuple(out.response.response_ids) == ((ident,) if isinstance(ident, str) else ())
+
+
+def test_go_full_chat_null_stop_reason_keeps_finish_location_and_thought():
+    response = complete_body("chat")
+    choice = response["choices"][0]
+    choice["stop_reason"] = None
+    choice["message"]["reasoning"] = "thought"
+    out = parse_exchange(exchange("chat", response=response, upstream="https://opencode.ai/zen/go/v1"))
+    assert out.coverage.state == "complete" and not out.unknowns
+    assert [read(out, p.payload["content"]) for p in response_parts(out, "reasoning")] == ["thought"]
+    end = out.response.termination
+    assert end.terminal_event_seen and end.raw_reason == "stop"
+    assert end.event_ref.json_pointer == "/choices/0/finish_reason"
+
+
+def test_go_short_reasoning_at_token_limit_uses_length_not_stop():
+    response = complete_body("chat")
+    choice = response["choices"][0]
+    choice.update(finish_reason="length", stop_reason=None)
+    choice["message"].update(content="", reasoning="partial thought")
+    out = parse_exchange(exchange("chat", response=response, upstream="https://opencode.ai/zen/go/v1"))
+    assert out.coverage.state == "complete" and not out.unknowns
+    assert [read(out, p.payload["content"]) for p in response_parts(out, "reasoning")] == ["partial thought"]
+    end = out.response.termination
+    assert end.terminal_event_seen and end.raw_reason == "length"
+    assert end.event_ref.json_pointer == "/choices/0/finish_reason"
+
+
+@pytest.mark.parametrize("finish,reasoning", [("tool_calls", "thought"), ("length", 47), ([], "thought")])
+def test_go_unknown_stop_shape_stays_visible(finish, reasoning):
+    response = complete_body("chat")
+    choice = response["choices"][0]
+    choice.update(finish_reason=finish, stop_reason=None)
+    choice["message"]["reasoning"] = reasoning
+    out = parse_exchange(exchange("chat", response=response, upstream="https://opencode.ai/zen/go/v1"))
+    assert any(u.protocol_path == "/choices/0/stop_reason" for u in out.unknowns)
+
+
+@pytest.mark.parametrize("host,stop,finish", [
+    ("opencode.ai.invalid", None, "stop"),
+    ("open.bigmodel.cn", None, "stop"),
+    ("opencode.ai", "stop", "stop"),
+    ("opencode.ai", None, None),
+    ("opencode.ai", None, "length"),
+])
+def test_other_stop_fields_stay_unknown(host, stop, finish):
+    response = complete_body("chat")
+    response["choices"][0].update(stop_reason=stop, finish_reason=finish)
+    out = parse_exchange(exchange("chat", response=response, upstream="https://" + host))
+    assert any(u.protocol_path == "/choices/0/stop_reason" for u in out.unknowns)
+
+
+def test_full_chat_metadata_does_not_hide_future_stream_fields():
+    choice = {"index": 0, "finish_reason": "stop", "delta": {"content": "ok"}}
+    glm = chat([{"id": "reply", "request_id": "reply", "choices": [choice]}], "https://open.bigmodel.cn")
+    go = chat([{"choices": [choice | {"stop_reason": None}]}], "https://opencode.ai/zen/go/v1")
+    assert any(u.protocol_path == "/request_id" for u in glm.unknowns)
+    assert any(u.protocol_path == "/choices/0/stop_reason" for u in go.unknowns)

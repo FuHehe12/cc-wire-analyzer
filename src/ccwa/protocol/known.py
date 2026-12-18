@@ -4,7 +4,7 @@
 Only this module declares protocol vocabulary. Arbitrary tool names, schemas,
 and user payloads are not protocol vocabulary and are never recursively scanned.
 """
-KNOWN_SET_VERSION = "2026-12-18.4"
+KNOWN_SET_VERSION = "2026-12-18.5"
 
 REQUEST_FIELDS = {
     "messages": frozenset("model messages system tools tool_choice max_tokens stream metadata stop_sequences temperature top_p top_k thinking output_config service_tier container context_management cache_control betas".split()),
@@ -66,10 +66,23 @@ BUILTIN_TOOLS = frozenset("Bash Read Write Edit MultiEdit Glob Grep LS Task Agen
 SECURITY_HINTS = ("security monitor", "you are a security")
 
 
-def fields_for(context, profile):
+def fields_for(context, profile, *, full_chat=None):
     result = FIELDS.get(context, frozenset())
     if context == "message":
         result = result | frozenset(profile.reasoning_fields)
+    if full_chat is None:
+        return result
+    # These non-streaming fields echo existing facts. Neither is evidence
+    # for a new identity or a different termination reason.
+    if context == "chat_response" and profile.provider == "zhipu":
+        echo = full_chat.get("request_id")
+        if isinstance(echo, str) and echo.strip() and echo.isprintable() and echo == full_chat.get("id"):
+            result = result | {"request_id"}
+    if context == "choice" and profile.provider == "opencode":
+        message = full_chat.get("message")
+        if (full_chat.get("finish_reason") in ("stop", "length") and full_chat.get("stop_reason") is None
+                and isinstance(message, dict) and isinstance(message.get("reasoning"), str)):
+            result = result | {"stop_reason"}
     return result
 
 

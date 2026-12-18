@@ -102,10 +102,10 @@ class Builder:
         self.last_ref = ref
         return entry
 
-    def inspect(self, doc, value, path, context):
+    def inspect(self, doc, value, path, context, *, full_chat=False):
         if not isinstance(value, dict):
             return
-        allowed = fields_for(context, self.profile)
+        allowed = fields_for(context, self.profile, full_chat=value if full_chat else None)
         for key, item in value.items():
             if key not in allowed:
                 self.unknown_value(doc, pointer(path, key), item)

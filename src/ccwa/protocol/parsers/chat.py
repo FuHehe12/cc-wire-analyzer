@@ -22,7 +22,7 @@ class ChatParser:
 
     def _envelope(self, doc, streaming):
         b, value = self.b, doc.value
-        b.inspect(doc, value, "", "chat_response")
+        b.inspect(doc, value, "", "chat_response", full_chat=not streaming)
         if value.get("error") is not None:
             b.error(doc, value["error"])
         if isinstance(value.get("id"), str) and value["id"] not in b.response_ids:
@@ -37,7 +37,7 @@ class ChatParser:
             if not isinstance(choice, dict) or type(choice.get("index")) is not int or choice["index"] < 0:
                 b.unknown_value(doc, path, choice, reason="missing_choice_index")
                 continue
-            b.inspect(doc, choice, path, "choice")
+            b.inspect(doc, choice, path, "choice", full_chat=not streaming)
             index = choice["index"]
             stable = f"/choices/{index}/message"
             source_name = "delta" if streaming else "message"
