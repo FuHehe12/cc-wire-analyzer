@@ -178,6 +178,13 @@ const rows = {
   read_block: ['读取正文', 'Read content', '本文を読む'],
   earlier_context: ['历史消息、系统提示与其他字段', 'History, instructions and other fields', '履歴・指示・その他の項目'],
   returned_thinking: ['模型返回的思考文本或摘要', 'Thinking text or summary returned by the model', 'モデルが返した思考テキスト・要約'],
+  split_horizontal: ['左右分屏', 'Side-by-side', '左右分割'],
+  split_vertical: ['上下分屏', 'Top-bottom', '上下分割'],
+  clear_all_filters: ['清空筛选', 'Clear all', 'すべてクリア'],
+  quick_connect: ['接入与启动', 'Connect', '接続・起動'],
+  start_recording: ['开始录制', 'Start recording', '記録を開始'],
+  copy_short: ['复制', 'Copy', 'コピー'],
+  drag_resize: ['拖动调整比例', 'Drag to resize', 'ドラッグしてサイズ変更'],
 };
 export function ui(key, language = 'zh', params = {}) {
   const index = {zh: 0, en: 1, ja: 2}[language];

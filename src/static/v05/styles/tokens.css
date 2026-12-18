@@ -1,15 +1,59 @@
-/* feature_ids: APP-02. Selected B surfaces. */
+/* feature_ids: APP-02. Modern frameless desktop surfaces and semantic tokens. */
 @font-face { font-family: Inter; src: url('../../fonts/Inter.ttf') format('truetype'); font-display: swap; }
 @font-face { font-family: 'JetBrains Mono'; src: url('../../fonts/JetBrainsMono.ttf') format('truetype'); font-display: swap; }
 @font-face { font-family: 'Noto Sans SC'; src: url('../../fonts/NotoSansSC.ttf') format('truetype'); font-display: swap; }
 :root {
-  --list-track: .42fr; --reader-track: .58fr; --directory-width: 208px; color-scheme: light; --font-ui: Inter, 'Noto Sans SC', sans-serif; --font-code: 'JetBrains Mono', 'Noto Sans SC', monospace; --font-size: 13px; --body-size: 16px; --row-height: 36px; --canvas: #dfe6ed; --surface: #fdfefe; --surface-soft: #f0f4f7; --surface-head: #e9eff3; --ink: #253748; --muted: #536476; --line: #c3cfd8; --line-soft: #dde5eb; --accent: #006c64; --accent-text: #ffffff; --selected: #dff1ec; --hover: #eaf0f4; --warning: #8c4a06; --warning-bg: #fff0d7; --danger: #ae353b; --danger-bg: #fff0ef; --good: #246b57; --edge-light: #ffffff; --edge-dark: #8fa2b1; --paper-well: #dce5ee; --shadow-table: 0 3px 8px #263e551c; --shadow-frame: 0 15px 32px #263e5526, 0 3px 6px #263e5533; --shadow-button: 0 1px 1px #263d542e, inset 0 1px 0 #ffffff; --shadow-paper: 0 10px 22px #34526c26, 0 2px 3px #29456126; --focus: #176cbd; }
-:root[data-theme='dark'] { color-scheme: dark; --canvas: #15212c; --surface: #223340; --surface-soft: #293d4d; --surface-head: #304858; --ink: #e1ebf2; --muted: #b2c4d2; --line: #536d7e; --line-soft: #3c5364; --accent: #8ce1cf; --accent-text: #15392f; --selected: #254d4c; --hover: #31495a; --warning: #ffd58d; --warning-bg: #51432c; --danger: #ffb5b3; --danger-bg: #51383f; --good: #a4e0c4; --edge-light: #678292; --edge-dark: #12212c; --paper-well: #172b3b; --shadow-table: 0 3px 8px #00000044; --shadow-frame: 0 15px 32px #00000055, 0 3px 6px #00000066; --shadow-button: 0 1px 2px #00000055, inset 0 1px 0 #6b879455; --shadow-paper: 0 12px 24px #00000044, 0 2px 3px #00000066; --focus: #8fcaff; }
+  --list-track: .42fr; --reader-track: .58fr; --directory-width: 220px; color-scheme: light;
+  --font-ui: Inter, 'Noto Sans SC', sans-serif; --font-code: 'JetBrains Mono', 'Noto Sans SC', monospace;
+  --font-size: 13px; --body-size: 15px; --row-height: 36px;
+  --canvas: #f4f6f9; --surface: #ffffff; --surface-soft: #f7f9fb; --surface-head: #eef2f6;
+  --ink: #111827; --muted: #4b5563; --line: #d4dce6; --line-soft: #e6ecf2;
+  --accent: #0f766e; --accent-text: #ffffff; --accent-soft: #e6f4f2;
+  --selected: #e3f3f0; --hover: #edf2f7;
+  --warning: #92400e; --warning-bg: #fef3c7;
+  --danger: #b91c1c; --danger-bg: #fee2e2;
+  --good: #15803d; --good-bg: #dcfce7;
+  --role-user: #1d4ed8; --role-user-bg: #eff6ff;
+  --role-assistant: #0f766e; --role-assistant-bg: #f0fdfa;
+  --role-reasoning: #6d28d9; --role-reasoning-bg: #f5f3ff;
+  --role-tool: #b45309; --role-tool-bg: #fffbeb;
+  --edge-light: #ffffff; --edge-dark: #c5d0dc; --paper-well: #f2f5f9;
+  --backdrop: #0f172a73;
+  --shadow-table: 0 1px 2px #0f172a0a;
+  --shadow-frame: none;
+  --shadow-button: 0 1px 2px #0f172a0f;
+  --shadow-paper: 0 6px 20px #0f172a12, 0 1px 3px #0f172a0a;
+  --shadow-modal: 0 20px 48px #0f172a2e, 0 4px 12px #0f172a14;
+  --focus: #0284c7;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #0d1117; --surface: #151b23; --surface-soft: #1a222c; --surface-head: #202a36;
+  --ink: #edf2f7; --muted: #9fb0c3; --line: #2e3b4a; --line-soft: #222c38;
+  --accent: #5eead4; --accent-text: #042f2e; --accent-soft: #133536;
+  --selected: #163738; --hover: #212c39;
+  --warning: #fcd34d; --warning-bg: #3b2c12;
+  --danger: #fca5a5; --danger-bg: #3f1d24;
+  --good: #6ee7b7; --good-bg: #123426;
+  --role-user: #93c5fd; --role-user-bg: #172540;
+  --role-assistant: #5eead4; --role-assistant-bg: #112d2c;
+  --role-reasoning: #c4b5fd; --role-reasoning-bg: #261b3d;
+  --role-tool: #fcd34d; --role-tool-bg: #342512;
+  --edge-light: #354556; --edge-dark: #090d12; --paper-well: #10161e;
+  --backdrop: #020617a8;
+  --shadow-table: 0 1px 2px #00000033;
+  --shadow-frame: none;
+  --shadow-button: 0 1px 2px #00000038;
+  --shadow-paper: 0 8px 24px #00000044, 0 1px 3px #00000033;
+  --shadow-modal: 0 24px 56px #00000066, 0 4px 14px #00000044;
+  --focus: #38bdf8;
+}
 
 /* Shared dimensions stay constant across themes. */
 :root {
   --size-neg-60: -60px;
   --size-neg-3: -3px;
+  --size-neg-2: -2px;
   --size-neg-1: -1px;
   --size-1: 1px;
   --size-2: 2px;
@@ -30,15 +74,20 @@
   --size-17: 17px;
   --size-18: 18px;
   --size-20: 20px;
+  --size-22: 22px;
   --size-24: 24px;
   --size-25: 25px;
+  --size-26: 26px;
   --size-27: 27px;
   --size-28: 28px;
   --size-30: 30px;
   --size-31: 31px;
+  --size-34: 34px;
+  --size-36: 36px;
   --size-37: 37px;
   --size-40: 40px;
   --size-41: 41px;
+  --size-44: 44px;
   --size-45: 45px;
   --size-48: 48px;
   --size-56: 56px;
@@ -59,6 +108,10 @@
   --size-240: 240px;
   --size-280: 280px;
   --size-300: 300px;
+  --size-360: 360px;
+  --size-420: 420px;
+  --size-460: 460px;
   --size-680: 680px;
   --size-780: 780px;
+  --size-960: 960px;
 }
