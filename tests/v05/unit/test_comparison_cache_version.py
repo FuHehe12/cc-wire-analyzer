@@ -12,8 +12,9 @@ from test_analysis_queries import analysis, checked, cursor, pages, request as s
 from test_timeline_store import system, record, publish
 
 
-@pytest.fixture(params=[None, "section_line_aligned_v3", "section_line_aligned_v4", "section_line_aligned_v5"],
-                ids=["unversioned", "old_version", "v4", "v5"])
+@pytest.fixture(params=[None, "section_line_aligned_v3", "section_line_aligned_v4", "section_line_aligned_v5",
+                        "section_line_aligned_v6"],
+                ids=["unversioned", "old_version", "v4", "v5", "v6"])
 def legacy_run(system, analysis, request):
     a, b = "A" + "x" * 1000, "B" + "z" * 9000 + "A" + "x" * 511 + "y" + "x" * 1000
     first = record(system, request=synthetic_request(system=a))

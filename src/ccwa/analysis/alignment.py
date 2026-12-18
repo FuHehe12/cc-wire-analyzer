@@ -3,7 +3,7 @@
 from bisect import bisect_left
 from difflib import SequenceMatcher
 
-ALGORITHM = "section_line_aligned_v6"
+ALGORITHM = "section_line_aligned_v7"
 MAX_MATCHES_PER_LINE = 8
 RESYNC_BYTES = 2097152
 RESYNC_LINES = 32768
@@ -117,6 +117,38 @@ def increasing_matches(candidates):
     return reversed(matches)
 
 
+def locate(a, b, a0, a1, b0, b1):
+    """Probe the shorter side for large shifts so the sample avoids the deleted block."""
+    shift = (b1-b0)-(a1-a0)
+    if shift < -LONG_LINE:
+        right, left = locate(b, a, b0, b1, a0, a1)
+        return left, right
+    if min(a1-a0, b1-b0) < ANCHOR:
+        return None, None
+    anchor = min(a0+(a1-a0)//2, a1-ANCHOR)
+    needle = a.peek(anchor, ANCHOR)
+    if shift > LONG_LINE:
+        # Prefer either aligned end to the first distant hit in periodic text.
+        nearby = []
+        for target in (b0+(anchor-a0), b1-(a1-anchor)):
+            start = max(b0, target-SCAN//2)
+            text = b.peek(start, min(b1-start, SCAN+ANCHOR))
+            offset = target-start
+            for hit in (text.rfind(needle, 0, offset+ANCHOR), text.find(needle, offset)):
+                if hit >= 0:
+                    nearby.append((abs(offset-hit), start+hit))
+        if nearby:
+            return anchor, min(nearby)[1]
+    position = b0
+    while position+ANCHOR <= b1:
+        size = min(SCAN+ANCHOR, b1-position)
+        hit = b.peek(position, size).find(needle)
+        if hit >= 0:
+            return anchor, position+hit
+        position += SCAN
+    return None, None
+
+
 def inline_aligned(a, b, a0, a1, b0, b1, limits, depth=0):
     """Divide a huge-line region by relocating a midpoint anchor substring.
 
@@ -138,25 +170,18 @@ def inline_aligned(a, b, a0, a1, b0, b1, limits, depth=0):
             limits.add("depth")
         yield from fragments(a, b, a0, a1, b0, b1)
         return
-    anchor = a0 + (a1-a0)//2
-    # A recursive region may end before the underlying text. Borrowing its
-    # suffix makes the next region start beyond a1.
-    needle = a.peek(anchor, min(ANCHOR, a1-anchor))
-    position, found = b0, None
-    while position < b1 and len(needle) == ANCHOR:
-        size = min(SCAN+ANCHOR, b1-position)
-        if size < ANCHOR:
-            break
-        hit = b.peek(position, size).find(needle)
-        if hit >= 0 and hit+ANCHOR <= size:
-            found = position+hit
-            break
-        position += SCAN
-    if found is None:
+    anchor, found = locate(a, b, a0, a1, b0, b1)
+    if anchor is None:
         yield from fragments(a, b, a0, a1, b0, b1)
         return
-    yield from inline_aligned(a, b, a0, anchor, b0, found, limits, depth+1)
-    yield from inline_aligned(a, b, anchor+ANCHOR, a1, found+ANCHOR, b1, limits, depth+1)
+    before = (a0, anchor, b0, found)
+    after = (anchor+ANCHOR, a1, found+ANCHOR, b1)
+    if abs((a1-a0)-(b1-b0)) > LONG_LINE:
+        # Extend the relocated run before looking for anchors in the remaining gaps.
+        before = trimmed(a, b, *before)
+        after = trimmed(a, b, *after)
+    yield from inline_aligned(a, b, *before, limits, depth+1)
+    yield from inline_aligned(a, b, *after, limits, depth+1)
 
 
 def aligned(a, b, *, limits=None):

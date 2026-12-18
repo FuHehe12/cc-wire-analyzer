@@ -59,6 +59,18 @@ def test_sparse_matching_lines_do_not_hide_a_longer_contiguous_run(reverse):
     assert sum(len(c["a_text"])+len(c["b_text"]) for c in result["changes"]) == len(removed)+6
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("line", ["重复结构|"*6+"\n", "{i:06d}"+"t"*29], ids=["periodic", "single-line"])
+def test_sparse_matches_around_repeated_or_unsplit_history(reverse, line):
+    kept = "".join(line.format(i=i) for i in range(2300))
+    removed = "".join(line.format(i=i) if i % 62 == 0 and i < 16*62
+        else f"delete-{i:06d} " + "y"*35 + "\n" for i in range(2120))
+    pair = removed + kept + "old!", kept + "replace!"
+    result = assert_exact(*(pair[::-1] if reverse else pair))
+    assert result["alignment_limits"] == []
+    assert sum(len(c["a_text"])+len(c["b_text"]) for c in result["changes"]) == len(removed)+10
+
+
 def test_random_multiline_and_long_json_reconstruction():
     import json
     rng = random.Random(261212)
