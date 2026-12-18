@@ -13,6 +13,7 @@ from ccwa.query.cursors import canonical
 from ccwa.query.filtering import matches, coverage
 from ccwa.query.projections import descriptors, part_index
 from ccwa.query.reads import restored_scope
+from ccwa.query.timeline_projection import TOOL_EVIDENCE_LOST
 from ccwa.query.analysis_scan import Checkpoint
 from ccwa.store.search import SearchIndex
 
@@ -25,7 +26,17 @@ def selected_parts(service, reference, part, context):
             raise AppError("not_found")
         if parsed is None:
             raise AppError("capability_unavailable", details={"state": "building"})
-        if parsed["coverage"]["state"] in {"unsupported", "malformed"} or parsed["coverage"]["reasons"] or record["capture_state"] == "partial":
+        parsed_state = parsed["coverage"]
+        request_only = part in {"request", "system_and_tools", "system", "tools", "parameters"}
+        uploaded = (request_only and record["transport_end"] == "cancelled"
+                    and record["body"]["request"]["capture_state"] == "complete"
+                    and not set(parsed_state["reasons"]) - {"stream_open", "protocol_terminal_missing"})
+        incomplete = parsed_state["reasons"] or record["capture_state"] != "complete"
+        missing_tools = part in {"tools", "system_and_tools"} and any(
+            entry["source_ref"]["direction"] == "request" and entry["reason_code"] in TOOL_EVIDENCE_LOST
+            for entry in parsed["unknowns"])
+        if (parsed_state["state"] in {"unsupported", "malformed"} or (incomplete and not uploaded)
+                or (request_only and not parsed["request"]["containers"]) or missing_tools):
             raise AppError("source_unavailable", details={"reason": "comparison_requires_complete_input"})
         indexed = {(item["ref"]["part_id"], item["ref"]["field"]): item for item in part_index(parsed)}
         day = DayRef(record["source_id"], record["day"])
@@ -104,7 +115,7 @@ def materialize(service, run, context, state, side, reference, part, check, writ
                 count += 1
         if count == 0:
             # An empty known system/tools section is comparable; a missing named part is not.
-            if part not in {"system", "tools", "parameters"}:
+            if part not in {"system", "tools", "parameters", "system_and_tools"}:
                 raise AppError("not_found", details={"field": "part"})
         state.setdefault("inputs", {})[side] = {"length": offset, "section_count": count, "shape": shape.hexdigest(), "digest": digest.hexdigest()}
         batch.save(state)

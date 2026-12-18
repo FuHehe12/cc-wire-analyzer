@@ -209,7 +209,15 @@ class RawDay:
             observed = terminal["payload"].get("observed", {}).get(direction) if terminal else length
             state = "recording"
             if terminal:
-                state = "complete" if terminal["kind"] == "exchange_end" and terminal["payload"].get("transport_end") == "normal" and not gaps and observed == length else "partial"
+                end = terminal["payload"].get("transport_end")
+                finished = end == "normal"
+                if direction == "request" and end == "cancelled":
+                    # A client may close during the response after a complete
+                    # upload. Neither response nor exchange is promoted here.
+                    finished = {"request_body_end", "upstream_send_end", "response_headers"} <= {
+                        event["kind"] for event in events}
+                complete = terminal["kind"] == "exchange_end" and finished and not gaps and observed == length
+                state = "complete" if complete else "partial"
             elif direction == "request" and any(e["kind"] == "request_body_end" for e in events):
                 state = "complete"
             record["body"][direction] = {"available_end": length, "observed_end": observed,

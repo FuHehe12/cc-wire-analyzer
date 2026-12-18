@@ -160,6 +160,74 @@ def test_equal_concatenated_snapshot_text_does_not_hide_section_boundary_change(
     assert result["data"]["changes"] == [{"kind": "structure", "reason": "section_boundaries_differ"}]
 
 
+def test_empty_known_system_and_tools_is_not_a_missing_part(system, analysis):
+    first = record(system, request=request("first"))
+    second = record(system, request=request("second"))
+    third = record(system, request=request("third", system="added"))
+    publish(system)
+    args = {"a": first.step_id, "b": second.step_id, "part": "system_and_tools"}
+    both = completed(analysis, "compare.get", args)["data"]
+    assert both["sections"] == {"a": 0, "b": 0} and both["raw_equal"]
+    changed = completed(analysis, "compare.get", args | {"b": third.step_id})["data"]
+    assert not changed["raw_equal"] and changed["sections"] == {"a": 0, "b": 1}
+    with pytest.raises(AppError) as error:
+        analysis.read("compare.get", RANGE | args | {"part": "missing-part"})
+    assert error.value.code == "not_found"
+
+
+def test_missing_tool_evidence_cannot_compare_as_an_empty_list(system, analysis):
+    left = record(system, request=request(tools={"bad": True}))
+    right = record(system, request=request(tools=[]))
+    publish(system)
+    with pytest.raises(AppError) as error:
+        analysis.read("compare.get", RANGE | {"a": left.step_id, "b": right.step_id, "part": "system_and_tools"})
+    assert error.value.code == "source_unavailable"
+
+
+def cancelled_upload(raw, *, skip=None, extra_bytes=0):
+    handle = raw.begin({"line_id": "line", "method": "POST", "path": "/v1/messages",
+        "upstream_safe": "https://synthetic.invalid", "headers": [("content-type", "application/json")],
+        "started_utc_us": 1780185599999999})
+    data = json.dumps(request(system="changed", tools=[{"name": "Read", "input_schema": {}}])).encode()
+    raw.offer(handle, "request", data)
+    for kind in ("request_body_end", "upstream_send_end", "response_headers"):
+        if skip != kind:
+            raw.event(handle, kind, headers=(("content-type", "text/event-stream"),) if kind == "response_headers" else ())
+    raw.offer(handle, "response", b'event: message_start\ndata: {"type":"message_start","message":{"id":"r"}}\n\n')
+    raw.finish(handle, {"request_seen": len(data)+extra_bytes}, transport_end="cancelled", status_code=200)
+    assert raw.flush()
+    return handle
+
+
+def test_cancelled_response_does_not_hide_proven_request_or_claim_complete_capture(system, analysis):
+    raw = system[0]
+    left = record(system, request=request(system="original"))
+    right = cancelled_upload(raw)
+    publish(system)
+    saved = raw.get_exchange(right.step_id)
+    assert saved["transport_end"] == "cancelled" and saved["capture_state"] == "partial"
+    assert saved["body"]["response"]["capture_state"] == "partial"
+    assert saved["body"]["request"]["capture_state"] == "complete"
+    args = {"a": left.step_id, "b": right.step_id}
+    page = completed(analysis, "compare.get", args | {"part": "system_and_tools"})
+    assert not page["data"]["raw_equal"] and page["data"]["changes"]
+    assert not page["coverage"]["complete"] and page["coverage"]["partial"] == 1
+    for part in ("response", "all"):
+        with pytest.raises(AppError) as error:
+            analysis.read("compare.get", RANGE | args | {"part": part})
+        assert error.value.code == "source_unavailable"
+
+
+@pytest.mark.parametrize("missing", ["request_body_end", "upstream_send_end", "response_headers", "bytes"])
+def test_cancelled_incomplete_or_unconfirmed_upload_is_unavailable(system, analysis, missing):
+    handle = cancelled_upload(system[0], skip=missing, extra_bytes=int(missing == "bytes"))
+    publish(system)
+    assert system[0].get_exchange(handle.step_id)["body"]["request"]["capture_state"] == "partial"
+    with pytest.raises(AppError) as error:
+        analysis.read("compare.get", RANGE | {"a": handle.step_id, "b": handle.step_id, "part": "system_and_tools"})
+    assert error.value.code == "source_unavailable"
+
+
 def test_comparison_still_rejects_real_unfinished_capture(system, analysis):
     raw = system[0]
     handle = raw.begin({"line_id": "synthetic", "method": "POST", "path": "/v1/messages",
