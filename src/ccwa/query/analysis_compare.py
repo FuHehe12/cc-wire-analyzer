@@ -28,7 +28,7 @@ def selected_parts(service, reference, part, context):
             raise AppError("capability_unavailable", details={"state": "building"})
         parsed_state = parsed["coverage"]
         request_only = part in {"request", "system_and_tools", "system", "tools", "parameters"}
-        uploaded = (request_only and record["transport_end"] == "cancelled"
+        uploaded = (request_only and record["capture_state"] == "partial" and record["transport_end"] != "normal"
                     and record["body"]["request"]["capture_state"] == "complete"
                     and not set(parsed_state["reasons"]) - {"stream_open", "protocol_terminal_missing"})
         incomplete = parsed_state["reasons"] or record["capture_state"] != "complete"

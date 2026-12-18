@@ -211,9 +211,9 @@ class RawDay:
             if terminal:
                 end = terminal["payload"].get("transport_end")
                 finished = end == "normal"
-                if direction == "request" and end == "cancelled":
-                    # A client may close during the response after a complete
-                    # upload. Neither response nor exchange is promoted here.
+                if direction == "request" and end in {"cancelled", "protocol_io_error", "read_timeout"}:
+                    # A response may break after the upstream accepted the
+                    # entire upload. Keep response and exchange partial.
                     finished = {"request_body_end", "upstream_send_end", "response_headers"} <= {
                         event["kind"] for event in events}
                 complete = terminal["kind"] == "exchange_end" and finished and not gaps and observed == length

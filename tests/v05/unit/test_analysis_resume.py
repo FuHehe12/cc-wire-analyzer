@@ -184,7 +184,7 @@ def test_missing_tool_evidence_cannot_compare_as_an_empty_list(system, analysis)
     assert error.value.code == "source_unavailable"
 
 
-def cancelled_upload(raw, *, skip=None, extra_bytes=0):
+def interrupted_response(raw, *, end="cancelled", skip=None, extra_bytes=0):
     handle = raw.begin({"line_id": "line", "method": "POST", "path": "/v1/messages",
         "upstream_safe": "https://synthetic.invalid", "headers": [("content-type", "application/json")],
         "started_utc_us": 1780185599999999})
@@ -194,18 +194,19 @@ def cancelled_upload(raw, *, skip=None, extra_bytes=0):
         if skip != kind:
             raw.event(handle, kind, headers=(("content-type", "text/event-stream"),) if kind == "response_headers" else ())
     raw.offer(handle, "response", b'event: message_start\ndata: {"type":"message_start","message":{"id":"r"}}\n\n')
-    raw.finish(handle, {"request_seen": len(data)+extra_bytes}, transport_end="cancelled", status_code=200)
+    raw.finish(handle, {"request_seen": len(data)+extra_bytes}, transport_end=end, status_code=200)
     assert raw.flush()
     return handle
 
 
-def test_cancelled_response_does_not_hide_proven_request_or_claim_complete_capture(system, analysis):
+@pytest.mark.parametrize("end", ["cancelled", "protocol_io_error", "read_timeout"])
+def test_cancelled_response_does_not_hide_proven_request_or_claim_complete_capture(system, analysis, end):
     raw = system[0]
     left = record(system, request=request(system="original"))
-    right = cancelled_upload(raw)
+    right = interrupted_response(raw, end=end)
     publish(system)
     saved = raw.get_exchange(right.step_id)
-    assert saved["transport_end"] == "cancelled" and saved["capture_state"] == "partial"
+    assert saved["transport_end"] == end and saved["capture_state"] == "partial"
     assert saved["body"]["response"]["capture_state"] == "partial"
     assert saved["body"]["request"]["capture_state"] == "complete"
     args = {"a": left.step_id, "b": right.step_id}
@@ -219,8 +220,19 @@ def test_cancelled_response_does_not_hide_proven_request_or_claim_complete_captu
 
 
 @pytest.mark.parametrize("missing", ["request_body_end", "upstream_send_end", "response_headers", "bytes"])
-def test_cancelled_incomplete_or_unconfirmed_upload_is_unavailable(system, analysis, missing):
-    handle = cancelled_upload(system[0], skip=missing, extra_bytes=int(missing == "bytes"))
+@pytest.mark.parametrize("end", ["cancelled", "protocol_io_error", "read_timeout"])
+def test_cancelled_incomplete_or_unconfirmed_upload_is_unavailable(system, analysis, missing, end):
+    handle = interrupted_response(system[0], end=end, skip=missing, extra_bytes=int(missing == "bytes"))
+    publish(system)
+    assert system[0].get_exchange(handle.step_id)["body"]["request"]["capture_state"] == "partial"
+    with pytest.raises(AppError) as error:
+        analysis.read("compare.get", RANGE | {"a": handle.step_id, "b": handle.step_id, "part": "system_and_tools"})
+    assert error.value.code == "source_unavailable"
+
+
+@pytest.mark.parametrize("end", ["connect_error", "write_timeout"])
+def test_failed_upload_never_proves_a_complete_request(system, analysis, end):
+    handle = interrupted_response(system[0], end=end)
     publish(system)
     assert system[0].get_exchange(handle.step_id)["body"]["request"]["capture_state"] == "partial"
     with pytest.raises(AppError) as error:
