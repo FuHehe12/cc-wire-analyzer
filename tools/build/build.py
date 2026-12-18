@@ -202,13 +202,13 @@ def self_test() -> int:
 
     # 2. _version.py 写入格式必须能被 version_res.read_version 与 doc_audit 的正则提取
     import tempfile
-    tmp = Path(tempfile.mkdtemp(prefix="ccwa_build_"))
-    vp = tmp / "_version.py"
-    sync_line = ('VERSION = "0.4.11-test"'
-                 '  # CI 从 tag 注入，勿手改\n')
-    vp.write_text(sync_line, encoding="utf-8")
-    m = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', vp.read_text(encoding="utf-8"), re.M)
-    check("_version.py 格式可被正则提取", bool(m) and m.group(1) == "0.4.11-test")
+    with tempfile.TemporaryDirectory(prefix="ccwa_build_") as tmp:
+        vp = Path(tmp) / "_version.py"
+        sync_line = ('VERSION = "0.4.11-test"'
+                     '  # CI 从 tag 注入，勿手改\n')
+        vp.write_text(sync_line, encoding="utf-8")
+        m = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', vp.read_text(encoding="utf-8"), re.M)
+        check("_version.py 格式可被正则提取", bool(m) and m.group(1) == "0.4.11-test")
 
     # 3. SHA256SUMS 的 glob 是 `cc-wire-analyzer-*`（不含自身），不是 `*`
     check("SHA256SUMS 文件名不在产物 glob 内",
