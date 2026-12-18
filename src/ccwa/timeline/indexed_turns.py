@@ -20,10 +20,16 @@ def build(work, reader):
             continue
         scoped = retry_scope(step, member)
         inputs = turn_inputs(step, context, reader)
-        key = request_key(step, reader)
-        digest = fingerprint(key)
+        # A successful request cannot start a retry chain. Avoid reading
+        # its complete history just to probe a scope with no candidates.
+        unfinished = step.status != "ok" or step.ended is None
+        previous = ()
+        if unfinished or work.has("retry_scopes", scoped):
+            key = request_key(step, reader)
+            digest = fingerprint(key)
+            previous = work.linked("retry_requests", scoped+(digest,))
         latest, count, common, same = None, 0, None, True
-        for prior_id in work.linked("retry_requests", scoped+(digest,)):
+        for prior_id in previous:
             prior = work.step(prior_id)
             if request_key(prior, reader) != key:
                 continue
@@ -37,7 +43,8 @@ def build(work, reader):
             if turn is None or turn != common:
                 same = False
             latest = prior_id
-        if step.status != "ok" or step.ended is None:
+        if unfinished:
+            work.put("retry_scopes", scoped, True)
             work.link("retry_requests", scoped+(digest,), sid, sid, work.get("order", sid))
         if latest and common and (count == 1 or same):
             append(work, common, step)

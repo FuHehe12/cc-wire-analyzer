@@ -115,12 +115,18 @@ class TimelinePublisher:
 
         # One frozen input vector only. The full reference, never the digest
         # alone, distinguishes different occurrences and colliding values.
-        recent = lru_cache(maxsize=1024)(fetch)
+        @lru_cache(maxsize=1024)
+        def recent(content):
+            data = fetch(content)
+            if len(data) != content.utf8_bytes:
+                raise MissingContent(content.read_ref)
+            return data
 
         def reader(content):
             self.check()
             try:
-                if content.unicode_chars is not None and content.unicode_chars <= 512:
+                # Same 2 MiB maximum, including common ASCII snippets.
+                if content.unicode_chars is not None and 0 <= content.unicode_chars <= content.utf8_bytes <= 2048:
                     return recent(content)
                 return fetch(content)
             except AppError as error:

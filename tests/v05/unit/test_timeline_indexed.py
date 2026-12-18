@@ -83,6 +83,23 @@ def test_indexed_matches_pure_rules_for_cumulative_and_copied_histories(tmp_path
     compare(tmp_path, [first, duplicate, next_step])
 
 
+def test_successful_scopes_skip_reloading_request_text_for_nonexistent_retries(tmp_path, monkeypatch):
+    from ccwa.timeline import indexed_turns
+    steps = cumulative_steps(8)
+    failed = replace(make_step(91, headers=cc_headers("retry"), client="claude", version="2.1.280"),
+                     status="network_error", ended=None)
+    retry = make_step(92, headers=cc_headers("retry"), client="claude", version="2.1.280")
+    other = make_step(93, headers=cc_headers("independent"), client="claude", version="2.1.280")
+    original = indexed_turns.request_key
+    seen = []
+    def checked(step, reader):
+        seen.append(step.step_id)
+        return original(step, reader)
+    monkeypatch.setattr(indexed_turns, "request_key", checked)
+    compare(tmp_path, [*steps, failed, retry, other])
+    assert set(seen) == {failed.step_id, retry.step_id}
+
+
 def test_indexed_preserves_tool_pairing_and_retry(tmp_path):
     response = reply("unused") | {"content":[{"type":"tool_use","id":"call","name":"Read","input":{"path":"synthetic"}}], "stop_reason":"tool_use"}
     first = make_step(1, response=response, headers=cc_headers(actor="a"), client="claude", version="2.1.280")

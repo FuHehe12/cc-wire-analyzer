@@ -43,6 +43,9 @@ def test_timeline_value_cache_is_bounded_local_and_still_checks_for_cancellation
     read = publisher._reader(work, {day: "first"})
     assert read(item("a")) == read(item("a")) == b"a"
     assert read(item("b")) == b"b" and len(reads) == 2
+    for _ in range(2):
+        assert len(read(item("medium", 1536))) == 1536
+    assert reads.count(("medium", "first")) == 1
     for i in range(1024):
         read(item(f"x{i}"))
     read(item("a"))
