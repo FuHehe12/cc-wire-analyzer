@@ -81,7 +81,8 @@ class TimelinePublisher:
             capabilities[day] = sorted(set(info["capabilities"]) | {"timeline"})
         if not roots:
             return {"roots": [], "steps": 0, "publication": None}
-        identity = {"work_format": 2, "rule_version": RULE_VERSION, "roots": [day.to_dict() | {"generation_ref": root} for day, root in roots.items()]}
+        # Positional DTO fields are private to this checkpoint format.
+        identity = {"work_format": 3, "rule_version": RULE_VERSION, "roots": [day.to_dict() | {"generation_ref": root} for day, root in roots.items()]}
         with timeline_spool(self.derived, encode, decode, self.check, identity) as work:
             count = work.phase("stage", lambda: stage(self, work, roots, facts))
             def reader(content):

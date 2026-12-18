@@ -18,17 +18,23 @@ def refs(value):
 
 
 def status(record, normalized):
+    parsed = normalized or {}
+    coverage = parsed.get("coverage", {})
+    return response_status(record, parsed.get("response", {}).get("errors"), coverage.get("state"), coverage.get("reasons", ()))
+
+
+def response_status(record, errors, state, reasons):
     if not record.get("transport_end"):
         return "pending"
     if record["transport_end"] == "cancelled":
         return "cancelled"
     if record["transport_end"] != "normal":
         return "network_error"
-    if (record.get("status_code") or 0) >= 400 or (normalized and normalized["response"]["errors"]):
+    if (record.get("status_code") or 0) >= 400 or errors:
         return "upstream_error"
-    if normalized and "protocol_terminal_missing" in normalized["coverage"].get("reasons", ()):
+    if "protocol_terminal_missing" in reasons:
         return "interrupted"
-    return "ok" if normalized and normalized["coverage"]["state"] == "complete" else "unknown"
+    return "ok" if state == "complete" else "unknown"
 
 
 def summary(record, normalized, annotation, membership=None):

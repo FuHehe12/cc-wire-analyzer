@@ -6,7 +6,7 @@ from ccwa.core.client_identity import wire_client
 from ccwa.protocol.types import ContentRef, to_dict
 from ccwa.timeline.content import parameters, system_texts, read_text, parts_in
 from ccwa.timeline.types import Step, TimePoint, identity
-from ccwa.query.projections import status
+from ccwa.query.projections import response_status
 
 
 def step_from_record(record, parsed):
@@ -34,7 +34,8 @@ def step_from_record(record, parsed):
         point("request_body_end", "request_finished_ns"), point("upstream_send_end", "upstream_send_end_ns"),
         point("response_headers", "response_headers_ns"), point("response_first_byte", "response_first_byte_ns"),
         point("exchange_end", "response_finished_ns"), arrivals, record["started_utc_us"],
-        status(record, parsed.to_dict()), record["capture_state"], request_state)
+        response_status(record, parsed.response.errors, parsed.coverage.state, parsed.coverage.reasons),
+        record["capture_state"], request_state)
 
 
 REQUEST_UNSUPPORTED = frozenset({"unsupported", "malformed"})

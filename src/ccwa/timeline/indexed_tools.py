@@ -139,7 +139,10 @@ def pair(work, reader):
             if state == "paired":
                 duplicate = duplicate_of(work, ids[0], result, reader, small_read, order, position)
                 updated = replace(updated, duplicate_of=duplicate)
-                work.link("paired_results", ids[0], (sid, f"{position:020d}", result.occurrence_id), updated, order)
+                # The step index below owns the full occurrence. The call index only
+                # needs ordered evidence IDs and the distinct-result count.
+                work.link("paired_results", ids[0], (sid, f"{position:020d}", result.occurrence_id),
+                    (result.occurrence_id, result.part_id, duplicate is None), order)
             work.link("results", sid, result.occurrence_id, updated, position)
         for part in history:
             possible = False
@@ -159,9 +162,10 @@ def pair(work, reader):
 def completed_call(work, cid):
     call = work.get("calls", cid)
     matches = tuple(work.linked("paired_results", cid))
-    evidence = tuple(Evidence("unique_scoped_call_id", compared_refs=(ObjectRef("call", cid), ObjectRef("part", r.part_id)), explanation_key="tool.pairing") for r in matches)
-    return replace(call, state="paired" if matches else "pending", result_occurrences=tuple(r.occurrence_id for r in matches),
-        pairing_evidence=evidence, reasons=("multiple_distinct_results",) if sum(r.duplicate_of is None for r in matches) > 1 else ())
+    evidence = tuple(Evidence("unique_scoped_call_id", compared_refs=(ObjectRef("call", cid), ObjectRef("part", part)),
+        explanation_key="tool.pairing") for _, part, _ in matches)
+    return replace(call, state="paired" if matches else "pending", result_occurrences=tuple(oid for oid, _, _ in matches),
+        pairing_evidence=evidence, reasons=("multiple_distinct_results",) if sum(unique for _, _, unique in matches) > 1 else ())
 
 
 def triggers(work, reader):

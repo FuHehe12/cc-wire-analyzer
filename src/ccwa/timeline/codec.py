@@ -1,7 +1,7 @@
 # feature_ids: SEQ-01, REC-04
 """Explicit allowlisted DTO codec for private timeline work records."""
 from collections.abc import Mapping
-from dataclasses import fields, is_dataclass
+from dataclasses import fields
 from uuid import UUID
 import base64
 
@@ -21,9 +21,15 @@ TYPES = {cls.__name__: cls for cls in (
     timeline.Timing, timeline.ToolCall, timeline.ResultOccurrence)}
 
 
+COLUMNS = {cls: tuple(f.name for f in fields(cls)) for cls in TYPES.values()}
+
+
 def encode(value):
-    if is_dataclass(value):
-        return {"$dto": type(value).__name__, "fields": {f.name: encode(getattr(value, f.name)) for f in fields(value)}}
+    cls = type(value)
+    if value is None or cls in (str, bool, int, float):
+        return value
+    if cls in COLUMNS:
+        return {"$dto": cls.__name__, "fields": [encode(getattr(value, name)) for name in COLUMNS[cls]]}
     if isinstance(value, UUID):
         return {"$uuid": str(value)}
     if isinstance(value, bytes):
@@ -32,24 +38,34 @@ def encode(value):
         return {"$map": [[encode(k), encode(v)] for k, v in value.items()]}
     if isinstance(value, (list, tuple)):
         return {"$tuple": [encode(item) for item in value]}
-    return value
+    raise ValueError("unknown timeline work value")
 
 
-def decode(value):
+def decode(value, uuids=None):
     if not isinstance(value, dict):
         return value
+    if "$dto" in value:
+        cls = TYPES.get(value["$dto"])
+        if cls is None:
+            raise ValueError("unknown timeline work DTO")
+        items = value["fields"]
+        if not isinstance(items, list) or len(items) != len(COLUMNS[cls]):
+            raise ValueError("invalid timeline work fields")
+        if cls is timeline.Step:
+            # Origins repeat the two exchange UUIDs. Share them within this step only.
+            uuids = {}
+        return cls(*[decode(v, uuids) if isinstance(v, dict) else v for v in items])
     if "$uuid" in value:
-        return UUID(value["$uuid"])
+        raw = value["$uuid"]
+        if uuids is None:
+            return UUID(raw)
+        if raw not in uuids:
+            uuids[raw] = UUID(raw)
+        return uuids[raw]
     if "$bytes" in value:
         return base64.b64decode(value["$bytes"], validate=True)
     if "$map" in value:
-        return {decode(k): decode(v) for k, v in value["$map"]}
+        return {decode(k, uuids): decode(v, uuids) for k, v in value["$map"]}
     if "$tuple" in value:
-        return tuple(decode(item) for item in value["$tuple"])
-    if "$dto" in value:
-        name = value["$dto"]
-        cls = TYPES.get(name)
-        if cls is None:
-            raise ValueError("unknown timeline work DTO")
-        return cls(**{k: decode(v) for k, v in value["fields"].items()})
+        return tuple(decode(item, uuids) for item in value["$tuple"])
     raise ValueError("unknown timeline work value")

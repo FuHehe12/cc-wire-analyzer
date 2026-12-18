@@ -23,13 +23,16 @@ from test_timeline import make_step, reply, cc_headers
     ("opencode","opencode/latest/2.0.15/cli","2.0.15","You are a title generator. You output ONLY a thread title. Nothing else."),
     ("dsh","deepseek-harness/0.1.5-rc.2 (+https://github.com/deepseek-ai/deepseek-harness)","0.1.5-rc.2","Create a concise title for an AI coding-assistant session from the supplied human messages."),
 ])
-def test_recorded_client_version_and_explicit_title_shape(run, client, agent, version, title):
+def test_recorded_client_version_and_explicit_title_shape(run, client, agent, version, title, monkeypatch):
     from ccwa.query.timeline_projection import step_from_record
     step = make_step(300,protocol='chat',client=client,headers=[('User-Agent',agent)],messages=[{'role':'system','content':title},{'role':'user','content':'fixture task'}])
     record = {'run_id':'run','events':[],'client_hint':client,'source_id':step.source_id,'line_id':'line',
         'upstream_safe':'https://synthetic.invalid','request_target_safe':step.path,'day':step.day,
         'started_mono_ns':0,'started_utc_us':1,'capture_state':'complete','transport_end':'normal','status_code':200}
-    restored = step_from_record(record,step.parsed)
+    with monkeypatch.context() as patch:
+        patch.setattr(type(step.parsed), "to_dict", lambda *_: pytest.fail("expanded protocol to read status"))
+        restored = step_from_record(record,step.parsed)
+    assert restored.status == "ok"
     assert restored.client_version == version
     item = run([restored])[0]
     assert item['classification']['kind'] == 'title' and item['turn'] is None

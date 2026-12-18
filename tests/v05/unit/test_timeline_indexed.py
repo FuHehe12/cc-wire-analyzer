@@ -19,6 +19,21 @@ from test_timeline_references import response_step
 import json
 
 
+def test_compact_work_fields_reject_spoofed_and_incomplete_dtos(tmp_path):
+    step = make_step(1, headers=cc_headers())
+    raw = encode(step)
+    assert isinstance(raw["fields"], list)
+    assert decode(json.loads(json.dumps(raw))) == step
+    with pytest.raises(ValueError):
+        decode(raw | {"fields": raw["fields"][:-1]})
+    with pytest.raises(ValueError):
+        decode(raw | {"$dto": "NotAStoredType"})
+    value = {"$dto": "Step", "$uuid": "plain text", "$bytes": "synthetic", "fields": ("a",)}
+    with TimelineSpool(tmp_path, encode, decode) as work:
+        work.put("synthetic", "marker", value)
+        assert work.get("synthetic", "marker") == value
+
+
 def compare(tmp_path, steps):
     reader = reader_for(steps)
     expected = reference(steps)
@@ -206,6 +221,12 @@ def test_pair_uses_one_ordered_pass_and_no_per_step_history_spill(tmp_path, monk
             patch.setattr(work, "steps", scan)
             original(work, reader)
         assert len(scans) == 1
+        calls = list(work.linked("step_calls", steps[0].step_id))
+        assert len(calls) == 1
+        matches = list(work.linked("paired_results", calls[0]))
+        assert len(matches) == 6
+        assert all(len(match) == 3 and isinstance(match[2], bool) for match in matches)
+        assert sum(unique for _, _, unique in matches) == 3
         for step in steps:
             assert not work.count("history", step.step_id)
             assert not work.count("step_results", step.step_id)
