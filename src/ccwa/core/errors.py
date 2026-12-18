@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 import re
 from types import MappingProxyType
 from typing import Any, Mapping
@@ -88,7 +89,6 @@ ACTION_LABELS: Mapping[str, tuple[str, str, str]] = MappingProxyType({
 
 def _json_copy(value: Any) -> Any:
     """Accept JSON values only, without ever invoking user objects or __dict__."""
-    import math
     if type(value) is str:
         # Python's per-scalar loop dominated persisted query pages at scale.
         # The C regex engine makes the same check without allocating UTF-8.
@@ -101,8 +101,15 @@ def _json_copy(value: Any) -> Any:
         return value
     if isinstance(value, (list, tuple)):
         return [_json_copy(item) for item in value]
-    if isinstance(value, Mapping) and all(type(k) is str for k in value):
-        return {_json_copy(key): _json_copy(item) for key, item in value.items()}
+    if type(value) is dict or isinstance(value, Mapping):
+        result = {}
+        for key, item in value.items():
+            if type(key) is not str:
+                raise TypeError("Expected a finite JSON value")
+            if not key.isascii():
+                _json_copy(key)
+            result[key] = _json_copy(item)
+        return result
     raise TypeError("Expected a finite JSON value")
 
 

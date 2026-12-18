@@ -33,18 +33,23 @@ class SearchIndex:
     def publish_many(self, day, generation_ref, rows):
         self.initialize(day)
         with opened(self.derived._path(day)) as connection, transaction(connection):
+            # Only remember confirmed documents within this transaction. Every
+            # occurrence still gets its own version, including repeated turns.
+            indexed = OrderedDict()
             for step_id, occurrences in rows:
-                self._publish(connection, generation_ref, step_id, occurrences)
+                self._publish(connection, generation_ref, step_id, occurrences, indexed)
 
     @staticmethod
-    def _publish(connection, generation_ref, step_id, occurrences):
+    def _publish(connection, generation_ref, step_id, occurrences, indexed):
         generation, revision = generation_ref["generation_id"], generation_ref["cache_revision"]
         connection.execute("UPDATE search_occurrences SET valid_to_revision=? WHERE generation_id=? AND step_id=? AND valid_to_revision IS NULL",
                            (revision, generation, step_id))
         for item in occurrences:
             ref, zone = item["ref"], item["zone"]
-            present = connection.execute("SELECT 1 FROM search_documents WHERE generation_id=? AND content_hash=? LIMIT 1",
-                                         (generation, ref["content_hash"])).fetchone()
+            digest = ref["content_hash"]
+            present = digest in indexed or connection.execute(
+                "SELECT 1 FROM search_documents WHERE generation_id=? AND content_hash=? LIMIT 1",
+                (generation, digest)).fetchone()
             if not present:
                 tail, position, number = "", 0, 0
                 for row in connection.execute("SELECT data FROM content_chunks WHERE generation_id=? AND read_ref=? ORDER BY chunk_no", (generation, ref["read_ref"])):
@@ -56,6 +61,11 @@ class SearchIndex:
                             (generation, ref["content_hash"], number, combined.casefold(), position-len(tail), len(tail)))
                         connection.execute("INSERT INTO search_fts(rowid,text) VALUES(?,?)", (cursor.lastrowid, combined.casefold()))
                         tail, position, number = combined[-2:], position+len(piece), number+1
+                present = number > 0
+            if present and digest not in indexed:
+                indexed[digest] = True
+                if len(indexed) > 1024:
+                    indexed.popitem(last=False)
             connection.execute("INSERT INTO search_occurrences VALUES(?,?,?,?,?,?,?,?,NULL)",
                 (generation, step_id, ref["part_id"], ref["field"], ref["read_ref"], ref["content_hash"], zone, revision))
 

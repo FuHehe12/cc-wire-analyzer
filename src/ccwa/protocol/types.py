@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, fields, is_dataclass
 from collections.abc import Iterable, Mapping
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Any, Callable, Protocol
 from uuid import UUID
@@ -21,10 +22,18 @@ def freeze(value: Any) -> Any:
     return value
 
 
+@lru_cache(maxsize=128)
+def _field_names(cls):
+    return tuple(f.name for f in fields(cls))
+
+
 def to_dict(value: Any) -> Any:
     """Explicit, JSON-compatible DTO projection (also works with MappingProxy)."""
+    if value is None or type(value) in (str, int, bool, float):
+        return value
     if is_dataclass(value):
-        return {f.name: to_dict(getattr(value, f.name)) for f in fields(value)}
+        names = _field_names(value if isinstance(value, type) else type(value))
+        return {name: to_dict(getattr(value, name)) for name in names}
     if isinstance(value, Mapping):
         return {k: to_dict(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
