@@ -178,11 +178,15 @@ class DerivedStore:
         return (row is not None and row[0] == root["cache_revision"]
                 and "timeline" not in json.loads(row[2]) and not json.loads(row[1])["timeline"]["enabled"])
 
-    def extend_protocol(self, day, root, version, watermarks, batches, *, replace=False):
+    def extend_protocol(self, day, root, version, watermarks, batches, *, replace=False, expected_active=None):
         """Stage a complete timeline, preserving every older published revision."""
         self.validate_ref(day, root)
         active = self.get_generation(day)
-        if not version or (active and active["generation_id"]) != (root["generation_id"] if replace else None):
+        if replace:
+            valid = active is not None and active["generation_id"] == root["generation_id"]
+        else:
+            valid = active == expected_active and (not active or active["generation_id"] != root["generation_id"])
+        if not version or not valid:
             raise AppError("revision_conflict")
         prepared = (self._encode_batch(batch) for batch in batches)
         return self._publish(day, root["generation_id"], prepared, watermarks, root["cache_revision"],

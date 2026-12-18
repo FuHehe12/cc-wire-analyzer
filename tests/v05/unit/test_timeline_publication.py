@@ -55,6 +55,10 @@ def test_management_rebuild_uses_common_job_and_atomic_timeline_root(system):
         assert finished["state"] == "succeeded", finished
         after = system[2].get_generation(DayRef(system[0].source_id, handle.day))
         assert after["generation_id"] != before["generation_id"]
+        part = next(p for p in system[1].list_job_parts(pending["job_id"]) if p["part_no"] == 1)
+        staged = json.loads(part["result_ref_json"])["root"]["generation_ref"]
+        assert after["generation_id"] == staged["generation_id"]
+        assert after["cache_revision"] == staged["cache_revision"] + 1
         assert finished["result_ref"]["steps"] == 1
         assert read(system)["data"]["items"][0]["step_count"] == 1
         assert not workers.publication_lock.locked()
@@ -190,6 +194,63 @@ def test_partial_private_timeline_cannot_publish_and_retries_same_input(system, 
     assert store.get_generation(day) is None and store.can_extend_protocol(day, root)
     publisher.refresh([staged])
     assert store.get_generation(day)["cache_revision"] == root["cache_revision"]+1
+
+
+def test_private_rebuild_reuses_search_and_protects_both_prior_revisions(system, monkeypatch):
+    from ccwa.store.search import SearchIndex
+    raw, _, store, _, publisher = system
+    first = record(system)
+    day = DayRef(raw.source_id, first.day)
+    publish(system)
+    old = store.get_generation(day)
+    frozen = read(system)
+    second = record(system)
+    workers = ReplayWorkers(raw, store, lambda: None)
+    staged = workers.replay_day(raw.get_watermarks([day])[0], force=True)
+    root = staged["generation_ref"]
+    info = store.generation_info(day, root)
+    assert root["generation_id"] != old["generation_id"]
+    assert store.get_generation(day) == old
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "create_generation", lambda *a: pytest.fail("third generation"))
+        patch.setattr(publisher, "rebuild_extra", lambda *a: pytest.fail("search recopied"))
+        result = publisher.refresh([staged])
+    new = result["roots"][0]["generation_ref"]
+    assert new["generation_id"] == root["generation_id"]
+    assert new["cache_revision"] == root["cache_revision"] + 1
+    workers.discard([staged])
+    assert store.generation_info(day, root) == info
+    assert store.get_generation(day) == new
+    assert read(system, params={"snapshot_id": frozen["snapshot_id"]})["data"] == frozen["data"]
+    assert read(system)["data"]["items"][0]["step_count"] == 2
+    search = SearchIndex(store)
+    assert not list(search.candidates(day, old, ["hello"], step_id=second.step_id))
+    assert list(search.candidates(day, new, ["hello"], step_id=second.step_id))
+    with pytest.raises(AppError) as error:
+        store.read_entity(day, "timeline", second.step_id, root)
+    assert error.value.code == "not_found"
+
+
+def test_private_rebuild_preparation_rejects_a_competing_publication(system, monkeypatch):
+    raw, _, store, _, publisher = system
+    handle = record(system)
+    day = DayRef(raw.source_id, handle.day)
+    publish(system)
+    workers = ReplayWorkers(raw, store, lambda: None)
+    mark, = raw.get_watermarks([day])
+    staged = workers.replay_day(mark, force=True)
+    newer = workers.replay_day(mark, force=True)
+    original = store.extend_protocol
+    def compete(*args, **kwargs):
+        store.publish_roots([newer])
+        return original(*args, **kwargs)
+    monkeypatch.setattr(store, "extend_protocol", compete)
+    with pytest.raises(AppError) as error:
+        publisher.refresh([staged])
+    assert error.value.code == "revision_conflict"
+    assert store.get_generation(day) == newer["generation_ref"]
+    assert store.can_extend_protocol(day, staged["generation_ref"])
+    workers.discard([staged])
 
 
 def test_first_publish_failure_keeps_input_reusable_without_exposing_an_unpublished_timeline(system):

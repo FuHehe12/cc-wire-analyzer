@@ -57,7 +57,7 @@ class TimelinePublisher:
         from ccwa.timeline.codec import encode, decode
         from ccwa.timeline.indexed import rebuild
         staged = {(r["source_id"], r["day"]): r["generation_ref"] for r in staged_roots}
-        initial, revisable = set(), set()
+        initial, revisable = {}, set()
         roots, originals, versions, capabilities = {}, {}, {}, {}
         for item in self.raw.get_days():
             if item["state"] != "ready" or source_ids is not None and item["source_id"] not in source_ids:
@@ -74,10 +74,13 @@ class TimelinePublisher:
                     raise AppError("revision_conflict", details={"reason": "staged_watermark_regression"})
             roots[day], originals[day] = root, old
             info = self.derived.generation_info(day, root)
-            if (old is None and self.builtin_search and info["versions"].get("replay")
+            # A forced replay has its own private protocol and search index,
+            # even when another generation still serves the day's queries.
+            private = old is None or old["generation_id"] != root["generation_id"]
+            if (private and self.builtin_search and info["versions"].get("replay")
                     and set(info["capabilities"]) == {"protocol", "search"}
                     and self.derived.can_extend_protocol(day, root)):
-                initial.add(day)
+                initial[day] = old
             elif (staged and self.builtin_search and old and old["generation_id"] == root["generation_id"]
                     and info["versions"].get("replay") and info["versions"].get("timeline") == RULE_VERSION
                     and set(info["capabilities"]) == {"protocol", "search", "timeline"}):

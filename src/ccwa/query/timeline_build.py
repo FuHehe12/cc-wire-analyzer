@@ -92,7 +92,7 @@ def publish(publisher, work, roots, versions, capabilities, created, reader, ini
         replace = day in revisable and publisher.derived.can_revise_timeline(day, root, vector)
         if day in initial or replace:
             ref = publisher.derived.extend_protocol(day, root, versions[day]["timeline"], vector,
-                initial_batches(publisher, work, roots, day, reader), replace=replace)
+                initial_batches(publisher, work, roots, day, reader), replace=replace, expected_active=initial.get(day))
             published.append(day.to_dict() | {"generation_ref": ref})
             continue
         generation = publisher.derived.create_generation(day, versions[day], capabilities[day])
