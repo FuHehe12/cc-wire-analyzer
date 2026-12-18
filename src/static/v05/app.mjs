@@ -134,11 +134,11 @@ async function locateConversation() {
   if(!step?.session_id)return;
   if(!state.locateOrigin)state.locateOrigin={view:state.view,full:state.full,selected:state.selected,conversation:state.conversation,conversationTarget:state.conversationTarget,graph:state.graph,openTurns:state.openTurns,readers:{...state.readers},scroll:{...savedScroll,...Object.fromEntries([...root.querySelectorAll('[data-scroll]')].map(el=>[el.dataset.scroll,{top:el.scrollTop,left:el.scrollLeft}]))}};
   state.full=false;state.view='sessions';render();
-  const result=await locateStep(step,{current:()=>state,openSession,loadGraph});
+  const result=await locateStep(step,{current:()=>state,openSession:(id,source,append=false)=>openSession(id,source,append,null,{autoGraph:false}),loadGraph});
   if(result.state==='interrupted')return;if(result.state!=='located')announce(ui(result.state==='step_unknown'?'locate_step_unknown':'locate_turn_unknown',state.language));
   render();const turn=[...root.querySelectorAll('[data-turn]')].find(node=>node.dataset.turn===step.turn_id);turn?.scrollIntoView({block:'nearest'});const node=[...root.querySelectorAll('[data-graph-step]')].find(node=>node.dataset.graphStep===step.step_id);node?.focus({preventScroll:true});
 }
-async function openSession(id,source,append=false,resume=null) {
+async function openSession(id,source,append=false,resume=null,{autoGraph=true}={}) {
   if(!available('sessions.get'))return;
   if(!append&&!resume){channels.graph.cancel();state.graph=null;state.conversation=null;state.openTurns=[];resetScroll.add('conversation');resetScroll.add('graph');}
   state.conversationTarget=id;state.conversationStatus='loading';scheduleRender();
@@ -147,6 +147,7 @@ async function openSession(id,source,append=false,resume=null) {
   await channels.conversation.settle(ticket,signal=>readPrepared({api,contracts:state.contracts,operation:'sessions.get',options,origin:location.origin,signal,watchJob,onPreparing:()=>{state.conversationStatus='preparing';scheduleRender();}}),page=>{
     if(append){const combined=appendSessionPage(state.conversation,page);withinBudget({conversation:combined});state.conversation=combined;}
     else {withinBudget({conversation:page});state.conversation=page;state.openTurns=page.data.turns.slice(0,1).map(turn=>turn.turn_id);}state.conversationStatus='ready';scheduleRender();
+    if(!append&&autoGraph&&state.contracts?.has('sessions.timeline')&&channels.conversation.matches(ticket))loadGraph(null).catch(fail);
   },error=>{state.conversationStatus='error';fail(error);});
 }
 async function loadGraph(turnId=null,append=false,resume=null) {

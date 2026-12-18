@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {clampSplitFraction, installSplitResize} from '../../../src/static/v05/render/split-resize.mjs';
+import {edgePath} from '../../../src/static/v05/render/graph-layout.mjs';
+import {renderTimeline} from '../../../src/static/v05/views/timeline.mjs';
 import {toggleFacetValue, clearAllFilters, activeFilterEntries, removeFilterEntry} from '../../../src/static/v05/core/filter-chips.mjs';
 import {renderContinuous} from '../../../src/static/v05/views/continuous.mjs';
 import {inlineId} from '../../../src/static/v05/services/inline-reader.mjs';
@@ -143,4 +145,33 @@ test('workspace renders split orientation toggle, active filter chips and analys
   }, key => ui(key, 'zh'));
   assert.ok(toolsHtml.includes('analysis-layout has-drawer'));
   assert.ok(toolsHtml.includes('class="analysis-drawer"'));
+});
+
+test('DAG timeline routes straight same-lane edges, curved cross-lane dispatch edges and renders arrow markers', () => {
+  const a = {x: 16, y: 66, width: 236, height: 78};
+  const b = {x: 16, y: 168, width: 236, height: 78};
+  const c = {x: 288, y: 168, width: 236, height: 78};
+  assert.match(edgePath(a, b, {sameLaneDirect: true}), /^M134,144 L134,168$/);
+  assert.match(edgePath(a, b, {sameLaneDirect: false}), /^M252,105 C/);
+  assert.match(edgePath(a, c), /^M252,/);
+
+  const page = envelope({
+    lanes: [
+      {lane_id: 'main', identity_state: 'reported', label_ref: 'main-session'},
+      {lane_id: 'child', identity_state: 'reported', label_ref: 'subagent-explore'},
+    ],
+    nodes: [
+      {step_id: 'st_1', lane_id: 'main', turn_id: 't1', ingest_seq: 1, kind: 'main', status: 'ok', input_preview: '主任务入口'},
+      {step_id: 'st_2', lane_id: 'child', turn_id: 't1', ingest_seq: 2, kind: 'subagent', status: 'ok', input_preview: '子代理读取文件'},
+    ],
+    edges: [
+      {relation_id: 'r1', from_ref: {id: 'st_1'}, to_ref: {id: 'st_2'}, type: 'trigger', state: 'accepted', confidence: 'reported', evidence: []},
+    ],
+    coverage: {total_steps: 2},
+  });
+  const html = renderTimeline({language: 'zh', conversation: {data: {session: {source_id: 's'}}}, graph: {status: 'ready', pages: [page], turnId: null}}, key => ui(key, 'zh'));
+  assert.ok(html.includes('marker-end="url(#arrow-accepted)"'));
+  assert.ok(html.includes('lane-column lane-subagent'));
+  assert.ok(html.includes('node-subagent'));
+  assert.ok(html.includes('relation  dispatch'));
 });
