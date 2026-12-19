@@ -7,6 +7,23 @@ from ccwa.query.workers import ReplayWorkers
 from test_timeline_store import system, record, read
 
 
+def test_peak_working_set_samples_without_starting_a_process(monkeypatch):
+    import os
+    import subprocess
+    import sys
+    from support.benchmark import working_set_peak
+
+    def unexpected_launch(*args, **kwargs):
+        raise AssertionError("Memory sampling must not depend on starting a shell")
+
+    monkeypatch.setattr(subprocess, "Popen", unexpected_launch)
+    first = working_set_peak(os.getpid())
+    if sys.platform in {"win32", "linux"}:
+        assert working_set_peak(os.getpid()) >= first > 0
+    else:
+        assert first is None
+
+
 def test_535_records_and_300_step_conversation_measure_full_first_rebuild(system, tmp_path, monkeypatch):
     from ccwa.store.timeline_spool import TimelineSpool
     import ccwa.query.timeline_build as build

@@ -168,14 +168,42 @@ def compare_reads(fixture):
         server.cleanup()
 
 
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    class _ProcessMemoryCounters(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
+
+    _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    _kernel.OpenProcess.restype = wintypes.HANDLE
+    _kernel.K32GetProcessMemoryInfo.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ProcessMemoryCounters), wintypes.DWORD)
+    _kernel.K32GetProcessMemoryInfo.restype = wintypes.BOOL
+    _kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _kernel.CloseHandle.restype = wintypes.BOOL
+
+
 def working_set_peak(pid):
     """Only inspect the test server's handshake-verified process."""
     if sys.platform == "win32":
-        import subprocess
-        command = Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
-        return int(subprocess.check_output([str(command), "-NoProfile", "-NonInteractive", "-Command",
-            f"[System.Diagnostics.Process]::GetProcessById({int(pid)}).PeakWorkingSet64"],
-            timeout=10, creationflags=subprocess.CREATE_NO_WINDOW))
+        # Sampling a long run must not wait for a shell to start.
+        process = _kernel.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not process:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            counters = _ProcessMemoryCounters(cb=ctypes.sizeof(_ProcessMemoryCounters))
+            if not _kernel.K32GetProcessMemoryInfo(process, ctypes.byref(counters), counters.cb):
+                raise ctypes.WinError(ctypes.get_last_error())
+            return counters.PeakWorkingSetSize
+        finally:
+            _kernel.CloseHandle(process)
     if sys.platform == "linux":
         for line in Path(f"/proc/{int(pid)}/status").read_text().splitlines():
             if line.startswith("VmHWM:"):
