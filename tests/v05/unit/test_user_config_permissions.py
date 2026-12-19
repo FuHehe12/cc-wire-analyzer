@@ -74,3 +74,66 @@ def test_private_metadata_permanent_share_conflict_keeps_old_bytes(tmp_path):
             write_json(path, {"phase":"starting_gui"}, sid)
     assert path.read_bytes() == original
     assert not list(tmp_path.glob(".ccwa-*.tmp"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows NTFS DACL semantics")
+def test_private_file_strips_preexisting_explicit_aces_and_user_config_preserves_custom_dacl(tmp_path):
+    import ctypes
+    from ctypes import wintypes
+    from ccwa.app.files import private_file
+
+    sid = current_user_sid()
+    assert sid and sid.startswith("S-1-")
+
+    # Simulate a file that already carries explicit OW/SY/BA ACEs (as seen on Windows Server 2025).
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.LocalFree.argtypes = [wintypes.HLOCAL]
+    k32.LocalFree.restype = wintypes.HLOCAL
+    adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(wintypes.LPVOID), ctypes.POINTER(wintypes.ULONG),
+    ]
+    adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
+    adv.GetSecurityDescriptorDacl.argtypes = [
+        wintypes.LPVOID, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(wintypes.LPVOID), ctypes.POINTER(wintypes.BOOL),
+    ]
+    adv.GetSecurityDescriptorDacl.restype = wintypes.BOOL
+    adv.SetNamedSecurityInfoW.argtypes = [
+        wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD,
+        wintypes.LPVOID, wintypes.LPVOID, wintypes.LPVOID, wintypes.LPVOID,
+    ]
+    adv.SetNamedSecurityInfoW.restype = wintypes.DWORD
+
+    def apply_sddl(target, sddl, protected):
+        sd = wintypes.LPVOID()
+        assert adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(sd), None)
+        try:
+            present, dacl, defaulted = wintypes.BOOL(), wintypes.LPVOID(), wintypes.BOOL()
+            assert adv.GetSecurityDescriptorDacl(sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted))
+            flags = 0x00000004 | (0x80000000 if protected else 0x20000000)
+            assert adv.SetNamedSecurityInfoW(str(target), 1, flags, None, None, dacl, None) == 0
+        finally:
+            k32.LocalFree(sd)
+
+    secret = tmp_path / "secret.json"
+    secret.write_text("{}")
+    apply_sddl(secret, "D:(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)", protected=False)
+    private_file(secret, sid)
+    sddl_secret = permissions(secret).decode("ascii")
+    assert sddl_secret.endswith(f"D:P(A;;FA;;;{sid})"), sddl_secret
+
+    # Unprotected file with custom explicit ACE + inherited ACEs stays identical after replacement.
+    custom = tmp_path / "custom.json"
+    custom.write_text('{"a":1}')
+    apply_sddl(custom, "D:(A;;FR;;;WD)", protected=False)
+    before_custom = permissions(custom)
+    write_user_config(custom, b'{"a":2}', sid)
+    assert permissions(custom) == before_custom
+
+    # Protected custom DACL stays protected and identical after replacement.
+    locked = tmp_path / "locked.json"
+    locked.write_text('{"b":1}')
+    apply_sddl(locked, f"D:P(A;;FA;;;{sid})(A;;FR;;;SY)", protected=True)
+    before_locked = permissions(locked)
+    write_user_config(locked, b'{"b":2}', sid)
+    assert permissions(locked) == before_locked

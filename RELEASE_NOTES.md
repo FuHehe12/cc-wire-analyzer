@@ -1,5 +1,5 @@
 <!--
-tag: v0.5.0-rc.2
+tag: v0.5.0-rc.3
 
 这份文件只写一个版本：最近发布的那一版，或正在准备发布的那一版。发新版时整体覆盖，不累积历史。
 GitHub Release 页的正文由 CI 从这里取（`-->` 之后到文件末尾原样发出），上面这行 tag 必须与本次
@@ -12,49 +12,49 @@ git tag 一致，不一致就发版失败。宁可让发版失败一次再重发
 
 ## 中文
 
-> **预发布说明**：本版本为 0.5 预发布更新（Pre-release），0.4 正式版（`v0.4.43`）不会通过应用内更新自动升级到此版本；如需试用请在本页手动下载。
+> **预发布说明**：本版本为 0.5 首个公开可下载预发布版（Pre-release），0.4 正式版（`v0.4.43`）不会通过应用内更新自动升级到此版本；如需试用请在本页手动下载。0.5 使用独立数据目录 `.cc-wire-analyzer-v05`，不读写 0.4 的录制数据。
 
-### 新增
+### 本次修复与改进（v0.5.0-rc.3）
 
-- **DeepSeek Harness (`dsh 0.3+`) 官方插件接入与会话/子代理透传**：
-  - 在 `tools/dsh-plugin-ccwa/` 提供零依赖只读 Cordis 插件，通过 `dsh` 官方的 `llm-pi-ai/request-headers` 与 `deepseekLlmApiExtensions.registerHeader` 扩展点透传会话、父子代理和压缩标识请求头，绝不修改提示词、工具定义或凭据；
-  - CCWA 后端同步支持解析 `x-deepseek-harness-parent-session-id` 与 `x-deepseek-harness-compact`，可直接为 `dsh` 绘制多轮对话与子代理泳道 DAG 图。
+- **原生 Win32 权限控制与 Windows Server 2025 兼容**：Windows 下私密运行时文件权限收紧与当前用户 SID 读取改用原生 `advapi32` API，不再逐次拉起 `icacls.exe` / `whoami.exe` 子进程；同时修复 Windows Server 2025 管理员环境下替换用户配置文件时重复写入显式继承 ACE 的问题。
+- **验证流水线提速**：全量自动验证支持按动态批次和隔离端口段并行运行，不删减任何测试用例。
 
-### 修复
+### 0.5 预发布主要能力一览（含 rc.1 / rc.2）
 
-- **修复 Claude Code 压缩后首轮预览为空**：上下文压缩（`/compact` 或自动压缩）导致历史断链后，首轮不再丢失输入预览，而是保留可见用户输入并如实标明预览依据。
-- **修复提醒块遮挡轮次预览与二次压缩归类**：提取轮次预览时自动跳过纯 `<system-reminder>` 附注块并剥离内联提醒前缀；上下文断开后的二次压缩请求也能准确识别为 `compact`，不混入普通轮次。
+- **全新 0.5 桌面界面**：四组顶部导航、可拖拽调整「上下 / 左右」分屏预览、连续阅读区语义着色（内置复制、JSON 格式化、翻译、AI 解读与保存快照）、胶囊筛选芯片、宽屏右侧分析抽屉，以及重绘的多泳道子代理 DAG 时序图。
+- **多客户端与 `dsh 0.3+` 插件接入**：支持 Claude Code、OpenCode、DeepSeek Harness 等客户端的 Messages / Chat / Responses 协议录制；新增零依赖只读插件 `tools/dsh-plugin-ccwa/` 透传 `dsh` 会话、父子代理与压缩请求头；默认只兼容各客户端最新版本并取消「版本未核验」事前拦截。
+- **Claude Code 压缩后预览与查询修复**：修复 `/compact` 或自动压缩断开上下文后首轮输入预览为空及 `<system-reminder>` 提醒块污染预览的问题。
 
 ---
 
 ## English
 
-> **Pre-release notice**: This is a 0.5 pre-release build. Existing 0.4 installations (`v0.4.43`) will **not** auto-upgrade to this release; download it manually from this page to try it.
+> **Pre-release notice**: This is the first downloadable 0.5 pre-release build. Existing 0.4 installations (`v0.4.43`) will **not** auto-upgrade to this release; download it manually from this page to try it. 0.5 stores data in its own `.cc-wire-analyzer-v05` directory without modifying 0.4 recordings.
 
-### Added
+### Fixes & Improvements (v0.5.0-rc.3)
 
-- **DeepSeek Harness (`dsh 0.3+`) plugin & session/subagent header passthrough**:
-  - Added a zero-dependency read-only Cordis plugin under `tools/dsh-plugin-ccwa/` using `dsh`'s official `llm-pi-ai/request-headers` waterfall and `deepseekLlmApiExtensions.registerHeader` APIs to forward session, parent-session, and compaction headers without modifying prompts, tools, or credentials;
-  - Added CCWA backend parsing for `x-deepseek-harness-parent-session-id` and `x-deepseek-harness-compact` so `dsh` traffic renders multi-turn conversations, compaction nodes, and subagent swimlane DAGs.
+- **Native Win32 DACL handling & Windows Server 2025 compatibility**: Replaced per-write `icacls.exe` / `whoami.exe` subprocesses with native Win32 security APIs (`OpenProcessToken` / `SetNamedSecurityInfoW`) to enforce a protected current-user-only DACL, and preserved exact user-config DACLs across `ReplaceFileW` without duplicating inherited ACEs on Windows Server 2025.
+- **Faster verification pipeline**: Added isolated-port dynamic batch parallelism to `verify_all.py` without dropping any test cases.
 
-### Fixed
+### 0.5 Pre-release Highlights (including rc.1 / rc.2)
 
-- **Fixed empty first-turn preview after Claude Code compaction**: Turns starting after `/compact` or auto-compaction now retain their visible user input preview and honestly report `last_visible_user_text` as the preview basis.
-- **Fixed `<system-reminder>` prefixes crowding turn previews and post-break compaction classification**: Turn previews now skip pure reminder sidecar blocks and strip inline reminder prefixes, while subsequent compaction requests after a context break continue to classify cleanly as `compact`.
+- **Redesigned 0.5 desktop UI**: Four top navigation groups, resizable vertical/horizontal split preview, semantic continuous reader (copy, JSON formatting, translate, AI explain, snapshot save), filter chips, wide-screen right analysis drawer, and multi-lane subagent DAG timeline.
+- **Multi-client & `dsh 0.3+` plugin support**: Captures Messages, Chat, and Responses traffic for Claude Code, OpenCode, and DeepSeek Harness; adds the zero-dependency read-only `tools/dsh-plugin-ccwa/` plugin for `dsh` session/parent-session/compact header passthrough; targets latest client versions directly without a pre-launch version-unverified gate.
+- **Claude Code post-compaction preview fixes**: Restores visible first-turn input previews after `/compact` context breaks and skips pure `<system-reminder>` sidecar blocks.
 
 ---
 
 ## 日本語
 
-> **プレリリースのお知らせ**：本バージョンは 0.5 のプレリリース版です。既存の 0.4（`v0.4.43`）からはアプリ内更新で自動アップグレードされません。お試しになる場合は本ページから手動でダウンロードしてください。
+> **プレリリースのお知らせ**：本バージョンはダウンロード可能な 0.5 の最初のプレリリース版です。既存の 0.4（`v0.4.43`）からはアプリ内更新で自動アップグレードされません。お試しになる場合は本ページから手動でダウンロードしてください。0.5 は独立した `.cc-wire-analyzer-v05` ディレクトリを使用します。
 
-### 追加
+### 今回の修正と改善（v0.5.0-rc.3）
 
-- **DeepSeek Harness（`dsh 0.3+`）向け公式プラグインとセッション／サブエージェント識別子の透過**：
-  - `tools/dsh-plugin-ccwa/` に依存ゼロ・読み取り専用の Cordis プラグインを追加し、`dsh` 公式の `llm-pi-ai/request-headers` および `deepseekLlmApiExtensions.registerHeader` を通じてセッション・親セッション・圧縮ヘッダーを透過（プロンプトやツール定義・認証情報は一切変更しません）；
-  - CCWA バックエンドで `x-deepseek-harness-parent-session-id` と `x-deepseek-harness-compact` の解析に対応し、`dsh` でも複数ターン・圧縮ノード・サブエージェントのスイムレーン DAG を表示できるようになりました。
+- **ネイティブ Win32 権限管理と Windows Server 2025 対応**：書き込みごとの `icacls.exe` / `whoami.exe` 子プロセス起動をネイティブ Win32 セキュリティ API（`OpenProcessToken` / `SetNamedSecurityInfoW`）に置き換え、保護された単一ユーザー DACL を確実に設定。あわせて Windows Server 2025 上の `ReplaceFileW` で継承 ACE が明示 ACE として重複する問題を修正しました。
+- **検証パイプラインの高速化**：テストケースを一切削減せず、分離ポート範囲による動的バッチ並列実行を `verify_all.py` に導入しました。
 
-### 修正
+### 0.5 プレリリース主な機能（rc.1 / rc.2 を含む）
 
-- **Claude Code の圧縮直後に最初のターンプレビューが空になる問題を修正**：`/compact` や自動圧縮による履歴断絶後も、可視ユーザー入力のプレビューを保持し、根拠として `last_visible_user_text` を明示します。
-- **`<system-reminder>` がターンプレビューを覆う問題とコンテキスト断絶後の再圧縮分類を修正**：純粋なリマインダー付記ブロックをスキップし、インラインの前置リマインダーを取り除いた上で、断絶後の再圧縮リクエストも正しく `compact` として分類します。
+- **刷新された 0.5 デスクトップ UI**：4 グループのトップナビ、上下／左右切替・ドラッグ伸縮対応プレビュー、ロール別着色の連続リーダー（コピー・JSON 整形・翻訳・AI 解説・スナップショット保存）、フィルターチップ、ワイド画面の右分析ドロワー、マルチレーン DAG 時系列図。
+- **複数クライアントおよび `dsh 0.3+` プラグイン対応**：Claude Code / OpenCode / DeepSeek Harness の Messages / Chat / Responses 通信を記録。読み取り専用・依存ゼロの `tools/dsh-plugin-ccwa/` プラグインで `dsh` のセッション／親セッション／圧縮ヘッダーを透過し、事前の「未検証バージョン」ブロックを廃止しました。
+- **Claude Code 圧縮後プレビュー修正**：`/compact` による履歴断絶後の初回ターン入力プレビュー欠落や `<system-reminder>` の割り込みを修正しました。

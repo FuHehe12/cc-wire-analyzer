@@ -3,8 +3,6 @@
 import json
 import os
 from pathlib import Path
-import re
-import subprocess
 import sys
 import tempfile
 import time
@@ -15,22 +13,19 @@ from ccwa.core.errors import AppError
 def current_user_sid() -> str | None:
     if sys.platform != "win32":
         return None
-    result = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"],
-                            capture_output=True, check=True, timeout=5,
-                            creationflags=subprocess.CREATE_NO_WINDOW)
-    match = re.search(rb"S-1-(?:\d+-)+\d+", result.stdout)
-    if not match:
-        raise AppError("storage_unavailable", message="Cannot establish private runtime permissions")
-    return match.group().decode("ascii")
+    from ccwa.app.file_permissions import win32_current_user_sid
+    try:
+        return win32_current_user_sid()
+    except OSError as error:
+        raise AppError("storage_unavailable", message=f"Cannot establish private runtime permissions: {error}") from error
 
 
 def private_file(path: Path, sid: str | None) -> None:
     if sys.platform == "win32":
         if sid is None:
             raise AppError("storage_unavailable", message="Missing current-user file identity")
-        subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"*{sid}:(F)"],
-                       capture_output=True, check=True, timeout=5,
-                       creationflags=subprocess.CREATE_NO_WINDOW)
+        from ccwa.app.file_permissions import win32_set_private_dacl
+        win32_set_private_dacl(path, sid)
     else:
         path.chmod(0o600)
 

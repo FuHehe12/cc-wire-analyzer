@@ -1,6 +1,18 @@
 # 变更历史
 
-这里记录 v0.5.0-rc.1 及更早版本的变化，最新一版见 [CHANGELOG.md](CHANGELOG.md)。一条一句，只说做了什么；想知道为什么这么定，顺着条目末尾的 issue 名去 `issues/closed/` 读（v0.4.27 及更早的条目大多没有 issue 名，那时还没有这个习惯，查 `git log` 或 `issues/closed/INDEX.md`）。本文件被整理过两次，原文都在 git 里：260913 改写前的那版取 `git show 71b1499~1:CHANGELOG-history.md`，260906 瘦身前那份最长的（含大量解释性正文）取 `git show 9b1673f:public/CHANGELOG-history.zh.md`，英文全文同一提交下的 `public/CHANGELOG-history.md`。历史路径与行为不代表当前状态。
+这里记录 v0.5.0-rc.2 及更早版本的变化，最新一版见 [CHANGELOG.md](CHANGELOG.md)。一条一句，只说做了什么；想知道为什么这么定，顺着条目末尾的 issue 名去 `issues/closed/` 读（v0.4.27 及更早的条目大多没有 issue 名，那时还没有这个习惯，查 `git log` 或 `issues/closed/INDEX.md`）。本文件被整理过两次，原文都在 git 里：260913 改写前的那版取 `git show 71b1499~1:CHANGELOG-history.md`，260906 瘦身前那份最长的（含大量解释性正文）取 `git show 9b1673f:public/CHANGELOG-history.zh.md`，英文全文同一提交下的 `public/CHANGELOG-history.md`。历史路径与行为不代表当前状态。
+
+## v0.5.0-rc.2 - 2026-12-19
+
+### 新增
+
+- 新增面向 DeepSeek Harness（`dsh 0.3+`）的轻量只读 Cordis 插件 `tools/dsh-plugin-ccwa/`，利用官方扩展钩子透传会话、子代理父会话与压缩标识头（不修改提示词与工具定义）；配合 `--patch` 即可无损路由到 CCWA 代理并支持官方账号线路本地回环配置。（issue 261219_为dsh提供CCWA官方插件接入与会话透传）
+- CCWA 协议与时序引擎新增对 `dsh` 父会话头（`x-deepseek-harness-parent-session-id`）与压缩头（`x-deepseek-harness-compact`）的解析，可直接绘制 `dsh` 的多轮会话与子代理泳道图并将压缩请求单列。（issue 261219_为dsh提供CCWA官方插件接入与会话透传）
+
+### 修复
+
+- 修复 Claude Code 触发 `/compact` 或自动压缩断开上下文后，首轮输入预览显示为空的问题：在存在明确轮次输入引用时保留该轮最后可见用户输入，并如实标明预览依据为 `last_visible_user_text`。（issue 261013_05第二轮修复独立复审）
+- 修复带文件引用或工具附注 `<system-reminder>` 的用户请求预览被提醒文案占满的问题：优先跳过纯提醒附注块并剥离内联提醒前缀，同时确保上下文断开后的二次压缩请求继续准确归类为 `compact`。（issue 261013_05第二轮修复独立复审）
 
 ## v0.5.0-rc.1 - 2026-12-19
 

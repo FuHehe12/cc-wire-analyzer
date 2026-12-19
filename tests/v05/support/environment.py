@@ -8,8 +8,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
-def reserve_port(start: int = 5150, stop: int = 65000) -> socket.socket:
+def reserve_port(start: int | None = None, stop: int | None = None) -> socket.socket:
     """Own the selected socket until the caller explicitly hands it off."""
+    if start is None:
+        start = int(os.environ.get("CCWA_TEST_PORT_START", "5150"))
+    if stop is None:
+        stop = int(os.environ.get("CCWA_TEST_PORT_STOP", "65000"))
     for port in range(start, stop):
         sock = socket.socket()
         try:
