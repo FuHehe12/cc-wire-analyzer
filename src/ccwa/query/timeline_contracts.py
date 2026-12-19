@@ -24,7 +24,7 @@ def session_schema(*, counts=False):
 def turn_schema():
     return object_schema({"turn_id": TEXT, "branch_id": TEXT, "input_refs": OBJECTS,
         "ordinal": {"type": "integer", "minimum": 1}, "input_preview": NULLTEXT,
-        "preview_basis": {"enum": ["new_input", "unavailable"]}, "preview_step_id": NULLTEXT,
+        "preview_basis": {"enum": ["new_input", "last_visible_user_text", "unavailable"]}, "preview_step_id": NULLTEXT,
         "origin": TEXT, "origin_basis": TEXT, "boundary": TEXT, "step_ids": TEXTS,
         "end_state": TEXT, "coverage": TEXTS, "tool_call_ids": TEXTS, "last_termination": NULLTEXT})
 

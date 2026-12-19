@@ -407,10 +407,12 @@ class TimelineService:
                 last = selected[ids[-1]]["termination"]
                 preview = next((e for e in members if e["timeline"].get("preview_basis") == "new_input"
                                 and e["timeline"].get("input_preview") is not None), None)
+                if preview is None and turn.get("input_refs"):
+                    preview = next((e for e in members if e["timeline"].get("input_preview") is not None), None)
                 turns[turn["turn_id"]] = turn | {"step_ids": ids,
                     "ordinal": len(turns)+1,
                     "input_preview": preview["timeline"]["input_preview"] if preview else None,
-                    "preview_basis": "new_input" if preview else "unavailable",
+                    "preview_basis": preview["timeline"].get("preview_basis", "unavailable") if preview else "unavailable",
                     "preview_step_id": preview["row"]["step_id"] if preview else None,
                     "tool_call_ids": [c["tool_call_id"] for sid in ids for c in selected[sid]["timeline"]["calls"]],
                     "last_termination": last}

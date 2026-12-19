@@ -8,6 +8,7 @@ from ccwa.query.projections import refs
 from ccwa.query.timeline_projection import step_from_record, changes
 from ccwa.timeline.content import MissingContent, user_parts
 from ccwa.timeline.indexed import projection
+from ccwa.timeline.kinds import input_text, is_sidecar
 
 BATCH_SIZE = 32
 
@@ -42,18 +43,34 @@ def detail(publisher, work, roots, step, reader):
         result["changes"] = changes(step, prior, reader)
     except MissingContent:
         result["changes"] = changes(step, None, reader)
-    inputs = user_parts(step.parsed, context["new_input_part_ids"])
-    basis = "new_input" if inputs else "last_visible_user_text"
-    if not inputs:
-        inputs = user_parts(step.parsed)[-1:]
+    raw_new = user_parts(step.parsed, context["new_input_part_ids"])
+    visible_new = [part for part in raw_new if not is_sidecar(step, part, reader)]
+    if visible_new:
+        inputs, basis = visible_new, "new_input"
+    else:
+        visible_all = [part for part in user_parts(step.parsed) if not is_sidecar(step, part, reader)]
+        if visible_all:
+            inputs, basis = visible_all[-1:], "last_visible_user_text"
+        else:
+            inputs = raw_new or user_parts(step.parsed)[-1:]
+            basis = "new_input" if raw_new else "last_visible_user_text"
     preview, input_refs = None, []
+    is_claude = step.client in {"claude", "claude_code"} and bool(step.client_version)
     for part in inputs:
         content = part.payload.get("content")
         if content and content.unicode_chars:
             input_refs.append(to_dict(content))
             day = DayRef(*work.get("locations", content.read_ref))
             if preview is None:
-                preview = publisher.derived.read_content(day, content.read_ref, roots[day], 0, min(256, content.unicode_chars))["text"]
+                head = publisher.derived.read_content(day, content.read_ref, roots[day], 0, min(256, content.unicode_chars))["text"]
+                if is_claude and ("<system-reminder>" in head or "<total_tokens>" in head):
+                    try:
+                        cleaned = input_text(step, part, reader)
+                    except MissingContent:
+                        cleaned = ""
+                    preview = cleaned[:256] if cleaned else head
+                else:
+                    preview = head
     return result | {"input_preview": preview, "preview_basis": basis if preview is not None else "unavailable", "input_refs": input_refs}
 
 

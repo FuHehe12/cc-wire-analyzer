@@ -43,8 +43,12 @@ def classify(step, signals, context, reader):
         evidence.append(Evidence("count_tokens_endpoint", explanation_key="kind.count_tokens"))
         return result("count_tokens", "count_tokens_endpoint", "reported")
     if not _is_known_claude(step):
-        # Other clients get explicit subagent metadata from their own signals;
+        # Other clients get explicit subagent/compact metadata from their own signals;
         # no Claude wording or tool-count heuristics leak across clients.
+        compacts = [s for s in signals if s.type == "compact" and s.value == "1" and s.confidence == "reported"]
+        if compacts:
+            evidence.extend(Evidence("reported_compact", (s.source_ref,)) for s in compacts)
+            return result("compact", "reported_compact", "reported")
         reported_children = [s for s in signals if s.type == "subagent"
                              and s.value == "true" and s.confidence == "reported"]
         if reported_children:
@@ -69,6 +73,10 @@ def classify(step, signals, context, reader):
     inputs = user_parts(parsed, context.new_input_part_ids if context else ())
     visible = [text for p in inputs if (text := input_text(step, p, reader))]
     new_text = "\n".join(visible)
+    compact_text = new_text
+    if not compact_text:
+        tail = user_parts(parsed)[-2:]
+        compact_text = "\n".join(text for p in tail if (text := input_text(step, p, reader)))
     new_refs = tuple(ref for p in inputs for ref in p.source_refs)
     if parsed.special and parsed.special.kind == "security":
         evidence.append(Evidence("security_projection", parsed.special.source_refs))
@@ -77,7 +85,7 @@ def classify(step, signals, context, reader):
     structured = isinstance(output, dict) and isinstance(output.get("format"), dict) and output["format"].get("type") == "json_schema"
     if not tools and (structured or any(hint in system for hint in TITLE)):
         return result("title", "cc_naming_shape" if structured else "cc_title_template")
-    if any(hint in system for hint in COMPACT) or (new_text.lower().startswith("your task is to create a detailed summary") and "summarizing conversations" in system):
+    if any(hint in system for hint in COMPACT) or (compact_text.lower().startswith("your task is to create a detailed summary") and "summarizing conversations" in system):
         evidence.append(Evidence("new_input_compact", new_refs))
         return result("compact", "cc_compact_template")
     if "true" in subagents:

@@ -199,3 +199,29 @@ def test_incremental_invalidation_transitive_and_rebuild_budget():
     assert apply_commits(["a"], {"a": ["b"], "b": ["c"], "c": ["a"]})["affected_steps"] == ("a", "b", "c")
     assert apply_commits(["a"], {"a": ["b"]}, maximum=1)["mode"] == "rebuild"
     assert apply_commits(["a"], {}, rule_version_changed=True)["reason"] == "rule_changed"
+
+
+def test_dsh_parent_session_and_compact_headers_follow_explicit_evidence():
+    parent = make_step(1, client="dsh", version="0.3.0-rc.4",
+        headers=(("x-deepseek-harness-session-id", "root"),))
+    child = make_step(2, client="dsh", version="0.3.0-rc.4",
+        headers=(("x-deepseek-harness-session-id", "child"),
+                 ("x-deepseek-harness-parent-session-id", "root")))
+    compact = make_step(3, client="dsh", version="0.3.0-rc.4",
+        headers=(("x-deepseek-harness-session-id", "root"),
+                 ("x-deepseek-harness-compact", "1")))
+    self_parent = make_step(4, client="dsh", version="0.3.0-rc.4",
+        headers=(("x-deepseek-harness-session-id", "loop"),
+                 ("x-deepseek-harness-parent-session-id", "loop")))
+    result = rebuild([parent, child, compact, self_parent])
+    assert result.classifications[child.step_id].kind == "subagent"
+    assert result.classifications[compact.step_id].kind == "compact"
+    assert compact.step_id not in {sid for turn in result.turns for sid in turn.step_ids}
+    accepted_parent = [r for r in result.relations if r.type == "parent_session" and r.state == "accepted"]
+    assert len(accepted_parent) == 1
+    assert accepted_parent[0].to_ref.id == result.memberships[child.step_id].session_id
+    loop_edges = [r for r in result.relations if r.type == "parent_session" and r.to_ref.id == result.memberships[self_parent.step_id].session_id]
+    assert all(r.state == "candidate" for r in loop_edges)
+    unversioned = rebuild([parent, replace(child, client_version=None), replace(compact, client_version=None)])
+    assert unversioned.classifications[compact.step_id].kind == "other"
+    assert all(r.state == "candidate" for r in unversioned.relations if r.type == "parent_session")

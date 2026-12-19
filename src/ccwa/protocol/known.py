@@ -62,7 +62,7 @@ RESPONSES_EVENTS = frozenset({
     "response.code_interpreter_call_code.done",
 })
 BETA_FEATURES = frozenset("prompt-caching-2024-07-31 computer-use-2024-10-22 computer-use-2025-01-24 token-counting-2024-11-01 interleaved-thinking-2025-05-14 fine-grained-tool-streaming-2025-05-14 oauth-2025-04-20 claude-code-20250219 context-1m-2025-08-07 context-management-2025-06-27 advanced-tool-use-2025-11-20 effort-2025-11-24 mid-conversation-tool-changes-2026-07-01".split())
-CLIENT_HEADERS = frozenset("user-agent x-claude-code-session-id x-claude-code-agent-id x-claude-code-parent-agent-id session-id thread-id x-codex-turn-metadata x-openai-subagent x-opencode-session x-opencode-session-id x-opencode-parent-session-id x-parent-session-id x-session-id x-opencode-project x-opencode-client x-deepseek-harness-session-id x-deepseek-harness-user-id x-deepseek-harness-compact".split())
+CLIENT_HEADERS = frozenset("user-agent x-claude-code-session-id x-claude-code-agent-id x-claude-code-parent-agent-id session-id thread-id x-codex-turn-metadata x-openai-subagent x-opencode-session x-opencode-session-id x-opencode-parent-session-id x-parent-session-id x-session-id x-opencode-project x-opencode-client x-deepseek-harness-session-id x-deepseek-harness-parent-session-id x-deepseek-harness-user-id x-deepseek-harness-compact".split())
 BUILTIN_TOOLS = frozenset("Bash Read Write Edit MultiEdit Glob Grep LS Task Agent TaskOutput TaskStop TodoWrite AskUserQuestion ExitPlanMode EnterPlanMode WebFetch WebSearch NotebookEdit Skill ToolSearch SendMessage TeamCreate TeamDelete ScheduleWakeup PowerShell Artifact Monitor".split())
 SECURITY_HINTS = ("security monitor", "you are a security")
 

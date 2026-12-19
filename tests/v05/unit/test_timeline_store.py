@@ -270,3 +270,83 @@ def test_tool_aggregate_separates_namespaces_and_keeps_history_only(system):
     assert all(g["observed_calls"] == 1 for g in groups if g["name"] == "read")
     history = next(g for g in groups if g["name"] == "history")
     assert history["observed_calls"] == 0 and history["history_only_calls"] == 1 and history["namespace"] == "server_c"
+
+
+def test_claude_334_compact_reminders_and_mid_loop_user_instruction_previews(system):
+    raw = system[0]
+    def send(stamp, request, response=None):
+        headers = [("content-type", "application/json"), ("user-agent", "claude-cli/2.1.334 (external, cli)"),
+                   ("x-claude-code-session-id", "compact-session")]
+        handle = raw.begin({"line_id": "line", "method": "POST", "path": "/v1/messages",
+            "upstream_safe": "https://synthetic.invalid", "headers": headers, "started_utc_us": stamp})
+        raw.offer(handle, "request", json.dumps(request).encode())
+        raw.event(handle, "request_body_end")
+        raw.event(handle, "upstream_send_end")
+        raw.event(handle, "response_headers", {"status_code": 200}, headers=(("content-type", "application/json"),))
+        raw.event(handle, "response_first_byte")
+        answer = response or {"id": f"resp-{stamp}", "type": "message", "role": "assistant", "model": "synthetic",
+            "content": [{"type": "text", "text": f"ok-{stamp}"}], "stop_reason": "end_turn", "usage": {"input_tokens": 3, "output_tokens": 2}}
+        raw.offer(handle, "response", json.dumps(answer).encode())
+        raw.finish(handle, status_code=200)
+        assert raw.flush()
+        return handle.step_id
+
+    tools = [{"name": "Read", "description": "Read a file", "input_schema": {"type": "object"}}]
+    call = {"type": "tool_use", "id": "call-1", "name": "Read", "input": {"path": "a.py"}}
+    base = 1780185599000000
+    # Turn 1: leading sidecar reminder block + real user text; assistant calls Read.
+    send(base + 1, {"model": "synthetic", "max_tokens": 20, "system": "You are Claude Code.", "tools": tools,
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "<system-reminder>File ref context</system-reminder>"},
+            {"type": "text", "text": "inspect a.py"},
+        ]}]}, response={"id": "r1", "type": "message", "role": "assistant", "model": "synthetic",
+        "content": [call], "stop_reason": "tool_use", "usage": {"input_tokens": 3, "output_tokens": 2}})
+    # Same turn: tool result + pure sidecar reminder should NOT start a new turn.
+    send(base + 2, {"model": "synthetic", "max_tokens": 20, "system": "You are Claude Code.", "tools": tools,
+        "messages": [
+            {"role": "user", "content": [
+                {"type": "text", "text": "<system-reminder>File ref context</system-reminder>"},
+                {"type": "text", "text": "inspect a.py"},
+            ]},
+            {"role": "assistant", "content": [call]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "call-1", "content": "file body"},
+                {"type": "text", "text": "<system-reminder>tool loop reminder</system-reminder>"},
+            ]},
+        ]})
+    # Compact step (must be classified as compact and excluded from turns).
+    compact_id = send(base + 3, {"model": "synthetic", "max_tokens": 20,
+        "system": "You are a helpful AI assistant tasked with summarizing conversations.",
+        "messages": [{"role": "user", "content": "Your task is to create a detailed summary of the conversation so far."}]})
+    # Turn 2 after compact (context_break): inline reminder + real user text.
+    send(base + 4, {"model": "synthetic", "max_tokens": 20, "system": "You are Claude Code.", "tools": tools,
+        "messages": [
+            {"role": "user", "content": "This session is being continued from a previous conversation."},
+            {"role": "assistant", "content": [{"type": "text", "text": "Understood."}]},
+            {"role": "user", "content": "<system-reminder>post-compact reminder</system-reminder>\nfix b.py now"},
+        ]}, response={"id": "r4", "type": "message", "role": "assistant", "model": "synthetic",
+        "content": [call | {"id": "call-2"}], "stop_reason": "tool_use", "usage": {"input_tokens": 3, "output_tokens": 2}})
+    # Turn 3: user appends a new instruction mid-tool-loop alongside tool_result.
+    send(base + 5, {"model": "synthetic", "max_tokens": 20, "system": "You are Claude Code.", "tools": tools,
+        "messages": [
+            {"role": "user", "content": "This session is being continued from a previous conversation."},
+            {"role": "assistant", "content": [{"type": "text", "text": "Understood."}]},
+            {"role": "user", "content": "<system-reminder>post-compact reminder</system-reminder>\nfix b.py now"},
+            {"role": "assistant", "content": [call | {"id": "call-2"}]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "call-2", "content": "b body"},
+                {"type": "text", "text": "<system-reminder>inline</system-reminder>\nalso check c.py"},
+            ]},
+        ]})
+    publish(system)
+    span = {"since": "2026-01-01T00:00:00Z", "until": "2027-01-01T00:00:00Z"}
+    session = read(system, params=span | {"client_session_id": "compact-session"})["data"]["items"][0]
+    detail = read(system, "sessions.get", params=span, path={"id": session["session_id"]})["data"]
+    turns = detail["turns"]
+    assert len(turns) == 3
+    assert [t["input_preview"] for t in turns] == ["inspect a.py", "fix b.py now", "also check c.py"]
+    assert all(not (t["input_preview"] or "").startswith("<system-reminder>") for t in turns)
+    assert compact_id not in {sid for t in turns for sid in t["step_ids"]}
+    graph = read(system, "sessions.timeline", params=span, path={"id": session["session_id"]})["data"]
+    compact_node = next(n for n in graph["nodes"] if n["step_id"] == compact_id)
+    assert compact_node["kind"] == "compact"

@@ -1,0 +1,13 @@
+{
+  "name": "ccwa-dsh-plugin",
+  "version": "0.1.0",
+  "description": "CC Wire Analyzer session and subagent header passthrough plugin for DeepSeek Harness (dsh 0.3+)",
+  "type": "module",
+  "exports": {
+    ".": "./index.mjs"
+  },
+  "license": "MIT",
+  "dsh": {
+    "plugin": true
+  }
+}
