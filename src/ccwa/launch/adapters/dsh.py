@@ -81,4 +81,4 @@ def build(config, environment, routes, argv, directory, profile_id=None):
     patches.append({"id": settings_row["id"], "config": private_settings})
     files = {"overlay.json": encoded(patches).encode("utf-8"), "settings.json": encoded(settings).encode("utf-8")}
     return Overlay(("--profile", selected, "--patch", str(directory / "overlay.json"), *extra), {}, files,
-                   ("settings_changes_are_private_to_this_launch", "provider_url_compatibility_is_version_scoped"))
+                   ("settings_changes_are_private_to_this_launch",))

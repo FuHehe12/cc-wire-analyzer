@@ -36,7 +36,7 @@ def test_recorded_client_version_and_explicit_title_shape(run, client, agent, ve
     assert restored.client_version == version
     item = run([restored])[0]
     assert item['classification']['kind'] == 'title' and item['turn'] is None
-    unknown = run([replace(restored,client_version='unverified')])[0]
+    unknown = run([replace(restored,client_version=None)])[0]
     assert unknown['classification']['kind'] == 'other'
 
 

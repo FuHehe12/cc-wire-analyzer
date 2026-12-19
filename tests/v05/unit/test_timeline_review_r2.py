@@ -133,10 +133,12 @@ def test_two_error_only_attempts_do_not_become_context_predecessors(run):
     assert not rows[2]["context"]["predecessors"]
 
 
-def test_unknown_client_version_does_not_gain_verified_injection_rules(run):
-    rows = run([replace(step, client_version="2.1.300") for step in loop(reminder=True, size=3)])
+def test_unidentified_client_does_not_gain_claude_injection_rules(run):
+    rows = run([replace(step, client="unknown", client_version=None) for step in loop(reminder=True, size=3)])
     assert all(row["classification"]["kind"] == "other" for row in rows)
     assert len(turn_ids(rows)) == 3
+    latest = run([replace(step, client_version="2.1.334") for step in loop(reminder=True, size=3)])
+    assert len(turn_ids(latest)) == 1
 
 
 @pytest.mark.parametrize("middle", [

@@ -210,3 +210,5 @@ jobs:
         with:
           files: artifacts/*
           body_path: release_notes.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
