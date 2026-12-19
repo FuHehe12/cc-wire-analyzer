@@ -1,5 +1,9 @@
 // feature_ids: SEQ-02, SEQ-03, NFR-08
 export const evidenceRows={
+  evidence_parent_session:['父子会话','Parent and child sessions','親子セッション'],
+  evidence_parent_executor:['父子执行者','Parent and child executors','親子の実行主体'],
+  evidence_trigger:['触发关系','Trigger','起動関係'],
+  evidence_context:['上下文衔接','Context continuation','コンテキストの継続'],
   legacy_reconstructed:['旧版重建','Rebuilt from legacy capture','旧版の記録から再構築'],reconstructed:['重建数据','Reconstructed capture','再構築された記録'],
   legacy_http_missing:['原始 HTTP 字节和到达时序未保存','Original HTTP bytes and arrival timing were not recorded','元の HTTP バイト列と到着タイミングは保存されていません'],
   reconstructed_no_raw:['此记录没有原始 HTTP 字节可下载；仍可阅读、复制已重建的结构化正文。','No original HTTP bytes are available to download. Reconstructed structured text can still be read and copied.','元の HTTP バイト列はダウンロードできません。再構築された構造化本文は閲覧・コピーできます。'],

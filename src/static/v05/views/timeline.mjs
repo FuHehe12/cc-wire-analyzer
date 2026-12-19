@@ -46,12 +46,20 @@ function laneTitle(lane, index, nodes) {
 // Service graph relations remain evidence, never inferred by adjacency here.
 export function graphModel(pages, turnId = null, windowStart = 0) {
   const unique = kind => [...new Map(pages.flatMap(page => page.data[kind]).map(item => [item[`${kind === 'lanes' ? 'lane' : kind === 'nodes' ? 'step' : 'relation'}_id`], item])).values()];
-  const all = unique('nodes'), candidates = all.filter(node => !turnId || node.turn_id === turnId);
+  const totals = new Map(pages.map(page => [page.graphSession, page.data.coverage.total_steps]));
+  const all = unique('nodes');
+  if (totals.size > 1) {
+    all.sort((a, b) => (a.started_at?.utc_us ?? 0) - (b.started_at?.utc_us ?? 0)
+      || (a.ingest_seq ?? 0) - (b.ingest_seq ?? 0) || a.step_id.localeCompare(b.step_id));
+  }
+  const candidates = all.filter(node => !turnId || node.turn_id === turnId);
   const start = Math.max(0, Math.min(Number.isSafeInteger(windowStart) ? windowStart : 0, Math.max(0, candidates.length - 1)));
   const nodes = candidates.slice(start, start + 80);
   const visible = new Set(nodes.map(node => node.step_id));
   const lanes = unique('lanes').filter(lane => nodes.some(node => node.lane_id === lane.lane_id));
-  const edges = unique('edges').filter(edge => visible.has(edge.from_ref.id) || visible.has(edge.to_ref.id));
+  const sessions = new Set(lanes.map(lane => lane.session_id).filter(Boolean));
+  const edges = unique('edges').filter(edge => visible.has(edge.from_ref.id) || visible.has(edge.to_ref.id)
+    || (edge.type === 'parent_session' && sessions.has(edge.from_ref.id) && sessions.has(edge.to_ref.id)));
   const colWidth = 272, pad = 16;
   const laneOrder = new Map();
   const positions = new Map(nodes.map((node, index) => {
@@ -73,7 +81,8 @@ export function graphModel(pages, turnId = null, windowStart = 0) {
     width: Math.max(300, lanes.length * colWidth + pad),
     height: Math.max(240, nodes.length * 102 + 96),
     loaded: all.length,
-    total: pages.at(-1)?.data.coverage.total_steps ?? null,
+    total: totals.size && [...totals.values()].every(Number.isSafeInteger)
+      ? [...totals.values()].reduce((a, b) => a + b, 0) : null,
   };
 }
 
@@ -85,7 +94,8 @@ export function renderTimeline(state, t) {
   const needle = (graph.search || '').trim().toLocaleLowerCase(state.language || 'zh');
   const matches = needle ? model.candidates.map((node, index) => ({node, index})).filter(({node}) => `${node.ingest_seq} ${node.step_id} ${node.input_preview || ''}`.toLocaleLowerCase(state.language || 'zh').includes(needle)) : [];
   const busy = ['loading', 'preparing'].includes(graph.status);
-  const header = `<header class="graph-header"><div class="graph-header-title"><h3>${t(graph.turnId ? 'local_graph' : 'session_graph')}</h3>${graph.pages.length ? `<span class="chip">${t('graph_count')} ${model.nodes.length} · ${t('graph_loaded')} ${model.loaded} / ${model.total ?? '—'}</span>` : ''}</div><div class="graph-header-actions">${graph.turnId ? button(t('session_graph'), 'graph', '', 'class="subtle-btn"') : ''}${button(t('close_graph'), 'graph-close', '', 'class="raised"')}</div></header>`;
+  const total = Array.isArray(graph.next) && graph.next.some(task => !task.link) ? null : model.total;
+  const header = `<header class="graph-header"><div class="graph-header-title"><h3>${t(graph.turnId ? 'local_graph' : 'session_graph')}</h3>${graph.pages.length ? `<span class="chip">${t('graph_count')} ${model.nodes.length} · ${t('graph_loaded')} ${model.loaded} / ${total ?? '—'}</span>` : ''}</div><div class="graph-header-actions">${graph.turnId ? button(t('session_graph'), 'graph', '', 'class="subtle-btn"') : ''}${button(t('close_graph'), 'graph-close', '', 'class="raised"')}</div></header>`;
   const status = busy ? `<div class="reading-status" role="status">${t(graph.status === 'preparing' ? 'preparing' : 'loading')}${button(t('cancel'), 'graph-cancel', '', 'class="raised"')}</div>` : ['error', 'cancelled'].includes(graph.status) ? `<p role="status">${t(graph.status === 'error' ? 'failed' : 'read_cancelled')}</p>` : '';
   if (!graph.pages.length) return `<section class="local-graph" aria-busy="${busy}">${header}${status}</section>`;
 

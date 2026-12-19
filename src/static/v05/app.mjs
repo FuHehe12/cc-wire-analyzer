@@ -4,7 +4,7 @@ import {shouldFollow} from './core/follow.mjs';
 import {createUiNavigation,navigationAction} from './services/ui-navigation.mjs';
 import {workspaceKey} from './render/keyboard.mjs';
 import {stopRecording} from './services/recording-stop.mjs';
-import {appendSessionPage} from './services/session-pages.mjs';
+import {appendSessionPage,sessionSnapshot,readGraphBatch} from './services/session-pages.mjs';
 import {stopService} from './services/service-stop.mjs';
 import {completeAnalysisText} from './services/analysis-copy.mjs';
 import {currentDisplay,editDisplay,restoreWorkspace} from './core/display.mjs';
@@ -142,24 +142,30 @@ async function openSession(id,source,append=false,resume=null,{autoGraph=true}={
   if(!available('sessions.get'))return;
   if(!append&&!resume){channels.graph.cancel();state.graph=null;state.conversation=null;state.openTurns=[];resetScroll.add('conversation');resetScroll.add('graph');}
   state.conversationTarget=id;state.conversationStatus='loading';scheduleRender();
-  const options=resume||(append?continuation(state.contracts,'sessions.get',state.conversation.next.page,location.origin):{path:{id},params:{...state.scope,source,limit:50,max_bytes:262144}});
+  const directory=!append&&!resume&&sessionSnapshot(state,id,source);
+  const scope=directory?{snapshot_id:directory}:{...state.scope,source};
+  const options=resume||(append?continuation(state.contracts,'sessions.get',state.conversation.next.page,location.origin):{path:{id},params:{...scope,limit:50,max_bytes:262144}});
   const ticket=channels.conversation.begin(id);
   await channels.conversation.settle(ticket,signal=>readPrepared({api,contracts:state.contracts,operation:'sessions.get',options,origin:location.origin,signal,watchJob,onPreparing:()=>{state.conversationStatus='preparing';scheduleRender();}}),page=>{
     if(append){const combined=appendSessionPage(state.conversation,page);withinBudget({conversation:combined});state.conversation=combined;}
-    else {withinBudget({conversation:page});state.conversation=page;state.openTurns=page.data.turns.slice(0,1).map(turn=>turn.turn_id);}state.conversationStatus='ready';scheduleRender();
+    else {withinBudget({conversation:page});state.conversation={...page,fromDirectory:directory===page.snapshot_id};state.openTurns=page.data.turns.slice(0,1).map(turn=>turn.turn_id);}state.conversationStatus='ready';scheduleRender();
     if(!append&&autoGraph&&state.contracts?.has('sessions.timeline')&&channels.conversation.matches(ticket))loadGraph(null).catch(fail);
   },error=>{state.conversationStatus='error';fail(error);});
 }
-async function loadGraph(turnId=null,append=false,resume=null) {
+async function loadGraph(turnId=null,append=false) {
   if(!available('sessions.timeline')||!state.conversation)return;
   const session=state.conversation.data.session,operation='sessions.timeline';
-  if(!append&&!resume){state.graph={turnId,pages:[],next:null,status:'loading'};resetScroll.add('graph');}
+  if(!append){state.graph={turnId,pages:[],next:null,status:'loading'};resetScroll.add('graph');}
   const graph=state.graph;graph.status='loading';
-  const options=resume||(append?continuation(state.contracts,operation,graph.next,location.origin):{path:{id:session.session_id},params:{snapshot_id:state.conversation.snapshot_id,limit:100,max_bytes:524288,...(turnId&&state.contracts.get(operation).spec.params_schema.properties.turn_id?{turn_id:turnId}:{})}});
+  const params={snapshot_id:state.conversation.snapshot_id,limit:100,max_bytes:524288,...(turnId&&state.contracts.get(operation).spec.params_schema.properties.turn_id?{turn_id:turnId}:{})};
   const ticket=channels.graph.begin(session.session_id);scheduleRender();
-  await channels.graph.settle(ticket,signal=>readPrepared({api,contracts:state.contracts,operation,options,origin:location.origin,signal,watchJob,onPreparing:()=>{graph.status='preparing';scheduleRender();}}),page=>{
-    if(append&&graph.pages[0].snapshot_id!==page.snapshot_id)throw new Error('Snapshot changed');
-    const pages=append?[...graph.pages,page]:[page];withinBudget({graph:pages});state.graph={...graph,pages,next:page.next.page,status:'ready'};scheduleRender();
+  await channels.graph.settle(ticket,signal=>readGraphBatch({root:session.session_id,snapshotId:params.snapshot_id,graph,
+    includeChildren:state.conversation.fromDirectory,excludeSession:state.scope.exclude_session,read:(id,link)=>{
+      const options=link?continuation(state.contracts,operation,link,location.origin):{path:{id},params};
+      if(options.path.id!==id)throw new Error('Session changed');
+      return readPrepared({api,contracts:state.contracts,operation,options,origin:location.origin,signal,watchJob,onPreparing:()=>{graph.status='preparing';scheduleRender();}});
+    }}),({pages,next})=>{
+    withinBudget({graph:pages});state.graph={...graph,pages,next,status:'ready'};scheduleRender();
   },error=>{graph.status='error';fail(error);});
 }
 async function copyPart(pane,full) {

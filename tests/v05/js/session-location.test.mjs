@@ -1,11 +1,75 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {locateStep} from '../../../src/static/v05/services/session-location.mjs';
+import {readGraphBatch,sessionSnapshot} from '../../../src/static/v05/services/session-pages.mjs';
+import {graphModel,renderTimeline} from '../../../src/static/v05/views/timeline.mjs';
 import {readPrepared} from '../../../src/static/v05/services/prepared-query.mjs';
 import {renderSessions} from '../../../src/static/v05/views/sessions.mjs';
 import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
 import {createContracts} from '../../../src/static/v05/services/contracts.mjs';
 import {guide,operation,object,envelope,deferred} from './support.mjs';
+
+function graphPage(id,number,edges=[],next=null) {
+  const page=envelope({nodes:[{step_id:'step'+number,lane_id:id,ingest_seq:number,started_at:{utc_us:number}}],
+    lanes:[{lane_id:id,session_id:id}],edges,coverage:{total_steps:2}});
+  page.next.page=next;
+  return page;
+}
+const parent={relation_id:'edge',state:'accepted',type:'parent_session',from_ref:{type:'session',id:'p'},to_ref:{type:'session',id:'c'}};
+const graphRequest={root:'p',snapshotId:'qs_sample',graph:{pages:[]},includeChildren:true};
+
+test('a session graph reads reported children on the same snapshot with independent cursors',async()=>{
+  const pages={p:graphPage('p',1,[parent,parent,{...parent,state:'conflict',to_ref:{type:'session',id:'bad'}}],'p2'),
+    c:graphPage('c',2,[parent],'c2'),p2:graphPage('p',4,[parent]),c2:graphPage('c',3)};
+  const calls=[], read=async(id,link)=>{calls.push([id,link]);return pages[link||id];};
+  let graph=await readGraphBatch({...graphRequest,read});
+  while(graph.next&&calls.length<6)graph=await readGraphBatch({...graphRequest,graph,read});
+  assert.deepEqual(calls,[['p',undefined],['c',undefined],['p','p2'],['c','c2']]);
+  const model=graphModel(graph.pages);
+  assert.equal(model.loaded,4);assert.equal(model.total,4);
+  assert.deepEqual(model.nodes.map(n=>n.ingest_seq),[1,2,3,4]);
+  assert.deepEqual(model.lanes.map(l=>l.session_id),['p','c']);
+  assert.deepEqual(model.edges,[parent]);
+  const html=renderTimeline({graph,conversation:{data:{session:{source_id:'test'}}}},key=>ui(key,'zh'));
+  assert.match(html,/data-graph-step="step2" data-lane="c"/);
+  assert.match(html,/父子会话 · 证据支持/);
+  assert.doesNotMatch(html,/data-from=/); // The relationship does not name the dispatch step.
+});
+
+test('loading related graphs is bounded, resumes nested children and ignores cycles',async()=>{
+  const links=(p,children)=>children.map(c=>({...parent,relation_id:p+c,from_ref:{type:'session',id:p},to_ref:{type:'session',id:c}}));
+  const calls=[],read=async id=>{
+    calls.push(id);
+    return graphPage(id,calls.length,links(id,id==='p'?['c','d','e','f']:id==='c'?['p','g']:[]));
+  };
+  const graph=await readGraphBatch({...graphRequest,read});
+  assert.deepEqual(calls,['p','c','d','e']);
+  const last=await readGraphBatch({...graphRequest,graph,read});
+  assert.deepEqual(calls,['p','c','d','e','f','g']);
+  assert.equal(last.next,null);
+  await assert.rejects(readGraphBatch({...graphRequest,read:async id=>{
+    if(id==='p')return read(id);
+    throw new DOMException('Stopped','AbortError');
+  }}),{name:'AbortError'});
+});
+
+test('local or filtered graphs never widen the directory and reject a changed child snapshot',async()=>{
+  const scope={since:'start',until:'end'},sessions={pages:[envelope({items:[{session_id:'p',source_id:'test'}]})]};
+  const lookup=filters=>sessionSnapshot({scope:filters,sessions,list:{pages:[]}},'p','test');
+  assert.equal(lookup(scope),'qs_sample');
+  for(const filters of [{},{...scope,session:'p'},{...scope,client_session_id:'native'}])assert.equal(lookup(filters),null);
+  const read=async id=>{assert.equal(id,'p');return graphPage(id,1,[parent]);};
+  for(const override of [{graph:{pages:[],turnId:'t'}},{includeChildren:false},{excludeSession:'c'}]){
+    assert.equal((await readGraphBatch({...graphRequest,...override,read})).pages.length,1);
+  }
+  const child=async id=>id==='p'?read(id):{...graphPage(id,2),snapshot_id:'changed'};
+  await assert.rejects(readGraphBatch({...graphRequest,read:child}),/Snapshot changed/);
+  const filtered=await readGraphBatch({...graphRequest,read:async id=>{
+    if(id==='p')return read(id);
+    throw Object.assign(new Error('outside filter'),{code:'not_found'});
+  }});
+  assert.equal(filtered.pages.length,1);assert.equal(filtered.next,null);
+});
 
 test('uncertain turns and auxiliary or unassigned records stay visible and openable',()=>{
   for(const language of ['zh','en','ja']){
