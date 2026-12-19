@@ -41,6 +41,11 @@ def turn_inputs(step, context, reader):
         # user container is only a candidate boundary; never reuse all history.
         pairs = [(box, part) for box, part in parts_in(step.parsed, "request")
                  if box.parent_id is None and box.role not in {"system", "developer"}]
+        # dsh appends session and skill reminders as separate user messages.
+        # Stop at the first real message, including any assistant/tool boundary.
+        while (step.client == "dsh" and pairs and pairs[-1][0].role == "user"
+               and pairs[-1][1].kind == "text" and is_sidecar(step, pairs[-1][1], reader)):
+            pairs.pop()
         last = pairs[-1][0] if pairs else None
         parts = [part for box, part in pairs if last and box.container_id == last.container_id
                  and box.role == "user" and part.kind == "text"]

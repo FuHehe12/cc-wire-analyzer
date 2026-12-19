@@ -4,7 +4,8 @@ import re
 
 from ccwa.core.scope import REQUEST_KINDS
 from ccwa.protocol.detect import is_message_count
-from ccwa.timeline.content import parameters, system_texts, user_parts, read_text
+from ccwa.timeline.content import parameters, parts_in, system_texts, user_parts, read_text
+from ccwa.timeline.signals import dsh as dsh_signals
 from ccwa.timeline.types import RequestClassification, Evidence, RULE_VERSION
 
 # Keep the shared public enum; this table defines the single classification order.
@@ -15,13 +16,40 @@ COMPACT = ("detailed summary of the conversation", "summary of our conversation 
 SELF_PROMPTS = ("[SUGGESTION MODE: Suggest what the user might naturally type next", "The user stepped away", "Perform a web search for the query:")
 MACHINE_NOTIFICATIONS = ("[SYSTEM NOTIFICATION", "Another Claude session sent a message:")
 CLIENT_TITLES = {
-    "opencode": "You are a title generator. You output ONLY a thread title. Nothing else.",
-    "dsh": "Create a concise title for an AI coding-assistant session from the supplied human messages.",
+    "opencode": ("You are a title generator. You output ONLY a thread title. Nothing else.",
+                 "You name conversations so the user can find them later in a list of past sessions."),
+    "dsh": ("Create a concise title for an AI coding-assistant session from the supplied human messages.",),
 }
+DSH_REMINDERS = ("<system-reminder>\nThe following information describes your current session",
+                 "<system-reminder>\nA skill is a reusable set of task-specific instructions.",
+                 "<system-reminder>\nThe available skill catalog changed.")
 
 
 def _is_known_claude(step):
     return step.client in {"claude", "claude_code"} and bool(step.client_version)
+
+
+def _summary_instruction(parsed, reader):
+    # Manual and automatic compact both keep tools. A tool result may
+    # precede the instruction, but its own nested text is never a command.
+    if parsed.protocol != "messages":
+        return None
+    parts = parts_in(parsed, "request")
+    tail = next(((box, p) for box, p in reversed(parts) if box.parent_id is None), None)
+    if not tail:
+        return None
+    box, instruction = tail
+    if box.role != "user" or instruction.kind != "text":
+        return None
+    if any(p.kind != "tool_result" and p is not instruction for b, p in parts if b is box):
+        return None
+    text = read_text(instruction.payload.get("content"), reader).strip()
+    if (text.startswith("CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n")
+            and "\n\nYour task is to create a detailed summary of the conversation so far," in text
+            and text.endswith("an <analysis> block followed by a <summary> block. "
+                              "Tool calls will be rejected and you will fail the task.")):
+        return instruction
+    return None
 
 
 def classify(step, signals, context, reader):
@@ -58,10 +86,10 @@ def classify(step, signals, context, reader):
         if parents:
             evidence.extend(Evidence("reported_parent", (s.source_ref,)) for s in parents)
             return result("subagent", "reported_parent", "reported")
-        title = CLIENT_TITLES.get(step.client) if step.client_version else None
-        if title and not parsed.request.tools:
+        titles = CLIENT_TITLES.get(step.client) if step.client_version else None
+        if titles and not parsed.request.tools:
             for text, refs in system_texts(parsed, reader):
-                if text == title or text.startswith(title+"\n"):
+                if text.partition("\n")[0] in titles:
                     evidence.append(Evidence("verified_title_declaration", refs))
                     return result("title", "verified_title_declaration")
         return result("other", "unverified_client_rules", "unresolved", "client_rules_unverified")
@@ -85,6 +113,9 @@ def classify(step, signals, context, reader):
     structured = isinstance(output, dict) and isinstance(output.get("format"), dict) and output["format"].get("type") == "json_schema"
     if not tools and (structured or any(hint in system for hint in TITLE)):
         return result("title", "cc_naming_shape" if structured else "cc_title_template")
+    if "CRITICAL: Respond with TEXT ONLY." in compact_text and (instruction := _summary_instruction(parsed, reader)):
+        evidence.append(Evidence("new_input_compact", instruction.source_refs))
+        return result("compact", "cc_compact_template")
     if any(hint in system for hint in COMPACT) or (compact_text.lower().startswith("your task is to create a detailed summary") and "summarizing conversations" in system):
         evidence.append(Evidence("new_input_compact", new_refs))
         return result("compact", "cc_compact_template")
@@ -124,6 +155,13 @@ def input_text(step, part, reader):
     Unknown versions and malformed/nested wrappers remain visible input.
     """
     text = read_text(part.payload.get("content"), reader).strip()
+    if step.client == "dsh" and step.client_version:
+        if text.startswith(DSH_REMINDERS) and _REMINDER.fullmatch(text):
+            return ""
+        if (text.startswith("Your final answer is delivered automatically if your parent is still online. ")
+                and text.endswith("the completion notice omits your final answer; include the result and relevant evidence in that message.")
+                and any(s.type == "parent_session" and s.confidence == "reported" for s in dsh_signals(step, reader))):
+            return ""
     if _is_known_claude(step):
         text = _REMINDER.sub("", text).strip()
         if re.fullmatch(r"<total_tokens>(?:(?!</?total_tokens>)[\s\S])*</total_tokens>", text):
@@ -143,8 +181,18 @@ def origin(step, new_parts, reader, signals=()):
     known_other = step.client in {"opencode", "dsh"} and bool(step.client_version)
     if not known_claude and not known_other:
         return "unknown", "client_rules_unverified"
+    if step.client == "dsh" and len(new_parts) >= 2 and len({p.container_id for p in new_parts}) == 1:
+        notice, label = (input_text(step, p, reader) for p in new_parts[:2])
+        if (re.fullmatch(r"Background subagent .+ finished and will do no further work unless you send it more\.", notice)
+                and label in {"Its closing message:", "It left no closing message.",
+                              "It sent you a message just before finishing, so its closing message is omitted."}):
+            return "machine", "verified_client_injection"
     if known_claude:
         texts = [text for p in new_parts if (text := input_text(step, p, reader))]
+        if (len(texts) == 1 and texts[0].startswith("This session is being continued from a previous conversation "
+                                                   "that ran out of context. The summary below covers the earlier portion of the conversation.")
+                and texts[0].endswith("Pick up the last task as if the break never happened.")):
+            return "machine", "verified_client_injection"
         if any(re.search(r"</?(?:system-reminder|total_tokens)>", text) for text in texts):
             # Keep ambiguous text visible without claiming who authored it.
             # Recognizing a malformed/literal tag is not a verified injection rule.

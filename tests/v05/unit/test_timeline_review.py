@@ -21,6 +21,7 @@ from test_timeline import make_step, reply, cc_headers
 
 @pytest.mark.parametrize("client,agent,version,title", [
     ("opencode","opencode/latest/2.0.15/cli","2.0.15","You are a title generator. You output ONLY a thread title. Nothing else."),
+    ("opencode","opencode/latest/2.6.1/cli","2.6.1","You name conversations so the user can find them later in a list of past sessions.\n\nUse a short title."),
     ("dsh","deepseek-harness/0.1.5-rc.2 (+https://github.com/deepseek-ai/deepseek-harness)","0.1.5-rc.2","Create a concise title for an AI coding-assistant session from the supplied human messages."),
 ])
 def test_recorded_client_version_and_explicit_title_shape(run, client, agent, version, title, monkeypatch):
@@ -119,6 +120,69 @@ def test_mixed_machine_and_human_blocks_remain_human(run, prefix):
     assert len(turn_ids(rows)) == 1 and all(row["turn"] for row in rows)
     assert rows[0]["turn"]["origin"] == "human"
     assert rows[0]["classification"]["kind"] != "self_prompt"
+
+
+def test_claude_compact_instruction_must_end_the_current_message(run):
+    summary = ("CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n"
+               "Your task is to create a detailed summary of the conversation so far, paying close attention to the user's explicit requests.\n"
+               "Respond with plain text only — an <analysis> block followed by a <summary> block. "
+               "Tool calls will be rejected and you will fail the task.")
+    tool = {"type": "tool_result", "tool_use_id": "read", "content": "fixture"}
+    text = {"type": "text", "text": summary}
+    for current in (summary, [tool, text]):
+        row = run([make_step(31, client="claude_code", version="2.1.334", tools=[{"name": "Read", "input_schema": {}}],
+                             messages=[{"role": "user", "content": current}])])[0]
+        assert row["turn"] is None and row["classification"]["kind"] == "compact"
+        assert row["classification"]["evidence"][-1]["source_refs"]
+    for current in (summary.splitlines()[0], [text, {"type": "text", "text": "Explain this."}],
+                    [{"type": "text", "text": "Explain this."}, text], [tool | {"content": summary}]):
+        row = run([make_step(32, client="claude_code", version="2.1.334", messages=[
+            {"role": "user", "content": summary}, {"role": "assistant", "content": "history"},
+            {"role": "user", "content": current}])])[0]
+        assert row["classification"]["kind"] != "compact"
+    assert run([make_step(33, client="claude_code", messages=[{"role": "user", "content": summary}])])[0]["classification"]["kind"] == "other"
+
+
+def test_claude_auto_resume_only_when_no_fresh_instruction(run):
+    resume = ("This session is being continued from a previous conversation that ran out of context. "
+              "The summary below covers the earlier portion of the conversation.\n\n"
+              "<system-reminder>Read</system-reminder>\nContinue reading. "
+              "Pick up the last task as if the break never happened.")
+    for blocks, expected in (([resume], "machine"), ([resume, "Read this file."], "human"), ([resume[:130]], "human")):
+        step = loop(initial=[{"type": "text", "text": text} for text in blocks], size=1)[0]
+        assert run([step])[0]["turn"]["origin"] == expected
+
+
+def test_dsh_notices_and_separate_session_reminders(run):
+    def dsh(messages, version="0.3.0-rc.4"):
+        return make_step(35, protocol="chat", client="dsh", version=version,
+                         messages=[{"role": "user", "content": value} for value in messages])
+
+    note = "<system-reminder>\nThe following information describes your current session:\nlocal\n</system-reminder>"
+    skill = "<system-reminder>\nThe available skill catalog changed. This complete catalog is empty.\n</system-reminder>"
+    step = dsh(["Read this file.", note, skill])
+    turn = run([step])[0]["turn"]
+    first = next(p for p in step.parsed.parts if p.source_refs[0].json_pointer == "/messages/0/content")
+    assert turn["origin"] == "human" and turn["input_refs"] == [{"type": "part", "id": first.part_id}]
+    notice = "Background subagent check-local finished and will do no further work unless you send it more."
+    blocks = [{"type": "text", "text": value} for value in [notice, "Its closing message:", "Done."]]
+    assert run([dsh([blocks])])[0]["turn"]["origin"] == "machine"
+    assert run([dsh([blocks], None)])[0]["turn"]["origin"] == "unknown"
+    for value in (notice, note[:-5], note + " my instruction", "<system-reminder>literal</system-reminder>"):
+        assert run([dsh([value])])[0]["turn"]["origin"] == "human"
+
+
+def test_dsh_delivery_guidance_only_filtered_in_a_reported_child(run):
+    guidance = ("Your final answer is delivered automatically if your parent is still online. "
+                "Include supporting details. If your last action is a message to your parent, the "
+                "completion notice omits your final answer; include the result and relevant evidence in that message.")
+    blocks = [{"type": "text", "text": text} for text in ("Check the fixture.", guidance)]
+    session = ("x-deepseek-harness-session-id", "child")
+    for parent, expected in (("main", 1), ("child", 2)):
+        step = make_step(36, protocol="chat", client="dsh", version="0.3.0-rc.4",
+                         headers=[session, ("x-deepseek-harness-parent-session-id", parent)],
+                         messages=[{"role": "user", "content": blocks}])
+        assert len(run([step])[0]["turn"]["input_refs"]) == expected
 
 
 def test_spaced_streamed_arguments_keep_all_nine_tool_steps_in_one_turn(run):
