@@ -1,5 +1,5 @@
 <!--
-tag: v0.5.0-rc.4
+tag: v0.5.0-rc.5
 
 这份文件只写一个版本：最近发布的那一版，或正在准备发布的那一版。发新版时整体覆盖，不累积历史。
 GitHub Release 页的正文由 CI 从这里取（`-->` 之后到文件末尾原样发出），上面这行 tag 必须与本次
@@ -14,7 +14,7 @@ git tag 一致，不一致就发版失败。宁可让发版失败一次再重发
 
 > **预发布说明**：本版本为 0.5 首个公开可下载预发布版（Pre-release），0.4 正式版（`v0.4.43`）不会通过应用内更新自动升级到此版本；如需试用请在本页手动下载。0.5 使用独立数据目录 `.cc-wire-analyzer-v05`，不读写 0.4 的录制数据。
 
-### 本次修复与改进（v0.5.0-rc.4）
+### 本次修复与改进（v0.5.0-rc.5）
 
 - **原生 Win32 权限控制与 Windows Server 2025 兼容**：Windows 下私密运行时文件权限收紧与当前用户 SID 读取改用原生 `advapi32` API，不再逐次拉起 `icacls.exe` / `whoami.exe` 子进程；同时修复 Windows Server 2025 管理员环境下替换用户配置文件时重复写入显式继承 ACE 的问题。
 - **验证流水线提速**：全量自动验证支持按动态批次和隔离端口段并行运行，不删减任何测试用例。
@@ -31,7 +31,7 @@ git tag 一致，不一致就发版失败。宁可让发版失败一次再重发
 
 > **Pre-release notice**: This is the first downloadable 0.5 pre-release build. Existing 0.4 installations (`v0.4.43`) will **not** auto-upgrade to this release; download it manually from this page to try it. 0.5 stores data in its own `.cc-wire-analyzer-v05` directory without modifying 0.4 recordings.
 
-### Fixes & Improvements (v0.5.0-rc.4)
+### Fixes & Improvements (v0.5.0-rc.5)
 
 - **Native Win32 DACL handling & Windows Server 2025 compatibility**: Replaced per-write `icacls.exe` / `whoami.exe` subprocesses with native Win32 security APIs (`OpenProcessToken` / `SetNamedSecurityInfoW`) to enforce a protected current-user-only DACL, and preserved exact user-config DACLs across `ReplaceFileW` without duplicating inherited ACEs on Windows Server 2025.
 - **Faster verification pipeline**: Added isolated-port dynamic batch parallelism to `verify_all.py` without dropping any test cases.
@@ -48,7 +48,7 @@ git tag 一致，不一致就发版失败。宁可让发版失败一次再重发
 
 > **プレリリースのお知らせ**：本バージョンはダウンロード可能な 0.5 の最初のプレリリース版です。既存の 0.4（`v0.4.43`）からはアプリ内更新で自動アップグレードされません。お試しになる場合は本ページから手動でダウンロードしてください。0.5 は独立した `.cc-wire-analyzer-v05` ディレクトリを使用します。
 
-### 今回の修正と改善（v0.5.0-rc.4）
+### 今回の修正と改善（v0.5.0-rc.5）
 
 - **ネイティブ Win32 権限管理と Windows Server 2025 対応**：書き込みごとの `icacls.exe` / `whoami.exe` 子プロセス起動をネイティブ Win32 セキュリティ API（`OpenProcessToken` / `SetNamedSecurityInfoW`）に置き換え、保護された単一ユーザー DACL を確実に設定。あわせて Windows Server 2025 上の `ReplaceFileW` で継承 ACE が明示 ACE として重複する問題を修正しました。
 - **検証パイプラインの高速化**：テストケースを一切削減せず、分離ポート範囲による動的バッチ並列実行を `verify_all.py` に導入しました。

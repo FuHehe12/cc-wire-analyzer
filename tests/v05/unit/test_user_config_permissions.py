@@ -120,7 +120,10 @@ def test_private_file_strips_preexisting_explicit_aces_and_user_config_preserves
     apply_sddl(secret, "D:(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)", protected=False)
     private_file(secret, sid)
     sddl_secret = permissions(secret).decode("ascii")
-    assert sddl_secret.endswith(f"D:P(A;;FA;;;{sid})"), sddl_secret
+    expected_dacl = {f"D:P(A;;FA;;;{sid})"}
+    if sid.endswith("-500"):
+        expected_dacl.add("D:P(A;;FA;;;LA)")
+    assert any(sddl_secret.endswith(suffix) for suffix in expected_dacl), sddl_secret
 
     # Unprotected file with custom explicit ACE + inherited ACEs stays identical after replacement.
     custom = tmp_path / "custom.json"

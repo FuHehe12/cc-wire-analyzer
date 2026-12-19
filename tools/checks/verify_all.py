@@ -161,11 +161,41 @@ def _split_pytest_targets(args: list[str]) -> tuple[list[str], list[str]]:
     return targets, flags
 
 
-def _run_pytest_sharded(cmd: list[str], env: dict[str, str], folder: Path, workers: int) -> tuple[int, int]:
-    files, flags = _split_pytest_targets(cmd[3:])
+def _parse_shard(spec: str | None) -> tuple[int, int] | None:
+    if not spec:
+        return None
+    parts = spec.split("/")
+    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+        raise ValueError(f"非法 --shard 格式（应为 K/N，例如 1/4）：{spec!r}")
+    index, total = int(parts[0]), int(parts[1])
+    if total < 1 or not (1 <= index <= total):
+        raise ValueError(f"非法 --shard 范围：{spec!r}")
+    return index, total
+
+
+def _select_shard_files(files: list[str], shard: tuple[int, int] | None) -> list[str]:
+    if not shard or shard[1] == 1:
+        return files
+    index, total = shard
+    contracts = sorted((f for f in files if "/contract/" in f"/{f}"),
+                       key=lambda p: (-(ROOT / p).stat().st_size, p))
+    units = sorted((f for f in files if "/contract/" not in f"/{f}"),
+                   key=lambda p: (-(ROOT / p).stat().st_size, p))
+    ordered = contracts + units
+    return ordered[index - 1 :: total]
+
+
+def _run_pytest_sharded(
+    cmd: list[str], env: dict[str, str], folder: Path, workers: int, shard: tuple[int, int] | None = None,
+) -> tuple[int, int]:
+    all_files, flags = _split_pytest_targets(cmd[3:])
+    files = _select_shard_files(all_files, shard)
+    if shard:
+        print(f"分片 {shard[0]}/{shard[1]}：执行 {len(files)}/{len(all_files)} 个测试文件（单进程隔离）...", flush=True)
     if workers <= 1 or len(files) < workers * 2:
         report = folder / "tests.xml"
-        code = subprocess.call([*cmd, "-rs", f"--junitxml={report}"], cwd=ROOT, env=env)
+        run_cmd = [PY, "-m", "pytest", *files, *flags, "-rs", f"--junitxml={report}"] if shard else [*cmd, "-rs", f"--junitxml={report}"]
+        code = subprocess.call(run_cmd, cwd=ROOT, env=env)
         if code:
             return code, 0
         passed, skipped = report_counts(report)
@@ -283,7 +313,7 @@ def _run_pytest_sharded(cmd: list[str], env: dict[str, str], folder: Path, worke
     return 0, total_skipped
 
 
-def run_step(cmd: list[str], *, workers: int = 1) -> tuple[int, int]:
+def run_step(cmd: list[str], *, workers: int = 1, shard: tuple[int, int] | None = None) -> tuple[int, int]:
     env = {**os.environ, "CCWA_TEST_PYTHON": PY}
     is_pytest = cmd[:3] == [PY, "-m", "pytest"]
     is_node = cmd[:2] == ["node", "--test"]
@@ -291,7 +321,7 @@ def run_step(cmd: list[str], *, workers: int = 1) -> tuple[int, int]:
         return subprocess.call(cmd, cwd=ROOT, env=env), 0
     with tempfile.TemporaryDirectory(prefix="ccwa-check-") as folder:
         if is_pytest:
-            return _run_pytest_sharded(cmd, env, Path(folder), workers)
+            return _run_pytest_sharded(cmd, env, Path(folder), workers, shard)
         report = Path(folder) / "tests.xml"
         command = [*cmd[:2], "--test-reporter=spec", "--test-reporter-destination=stdout",
                    "--test-reporter=junit", f"--test-reporter-destination={report}", *cmd[2:]]
@@ -311,16 +341,18 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):
         pass
-    cap = 3 if os.environ.get("CI") else 4
-    default_workers = min(cap, max(1, os.cpu_count() or 1))
+    default_workers = 1
     ap = argparse.ArgumentParser(description="按清单运行完整自动检查")
     ap.add_argument("--list", action="store_true", help="只列出会跑哪些、各查什么")
     ap.add_argument("--keep-going", action="store_true", help="失败也继续，最后汇总")
     ap.add_argument("--workers", type=int, default=default_workers,
-                    help=f"pytest 并行分片数（默认 {default_workers}；设 1 为单进程）")
+                    help="本机 pytest 并行 worker 数（默认 1 保证低配环境稳定；CI 请用 --shard 跨机并行）")
+    ap.add_argument("--shard", type=str, default=None,
+                    help="按 K/N 确定性切分 pytest 测试文件（例如 1/4），供 CI 多机并行运行")
     ap.add_argument("--planning-root", type=Path, help="另核对显式指定的规划材料并构建完整阅读站")
     ap.add_argument("--archive-root", type=Path, help="另核对历史功能索引的原需求归档，不作为新规划检查")
     args = ap.parse_args()
+    shard = _parse_shard(args.shard)
     steps = list(STEPS)
     if args.planning_root:
         planning = str(args.planning_root.resolve())
@@ -359,7 +391,7 @@ def main() -> int:
         print(f"\n===== [{i}/{len(steps)}] {stage}：{label}", flush=True)
         t = time.monotonic()
         try:
-            code, skipped = run_step(cmd, workers=max(1, args.workers))
+            code, skipped = run_step(cmd, workers=max(1, args.workers), shard=shard)
         except (OSError, ValueError, ET.ParseError) as exc:
             print(f"无法执行检查或核实结果：{exc}")
             code, skipped = 1, 0

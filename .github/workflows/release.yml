@@ -16,8 +16,12 @@ jobs:
   # 上游，目前只在 Windows 上有实证，项目一直在 Windows 上开发。换平台省几分钟、换来
   # 一个从没跑通过的环境，第一次发版就会红在与代码无关的地方。要上 Linux 应单独验证后再改。
   verify:
-    name: Verify (self-tests + doc gate)
+    name: Verify (${{ matrix.shard }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ['1/4', '2/4', '3/4', '4/4']
     # 显式 bash 让多命令 step 中任意一条失败立即停止：Actions 在 pwsh 下只把最后一条
     # 命令的 $LASTEXITCODE 当作 step 结果，多行命令前面的失败会被静默吞掉。bash 由
     # Actions 以 -eo pipefail 启动，第一条失败就停。
@@ -39,8 +43,9 @@ jobs:
       # 清单只在那个脚本里维护，这里不逐条列。doc_audit 是其中的闸门：文档说了代码里不成立的
       # 事就退出 1；「代码有、文档没写」只提示不挡，否则第一个有意不公开的内部端点就会卡住发版。
       # 判据见 doc_audit.py 的 _rows()。
+      # 通过 4 机矩阵分片并行跑完整 1651+ 条测试，每台机器单进程执行避免云端 2 核 CPU/磁盘过载。
       - name: Verify all
-        run: uv run python tools/checks/verify_all.py
+        run: uv run python tools/checks/verify_all.py --workers 1 --shard ${{ matrix.shard }}
 
   build:
     name: Build (${{ matrix.os }})
