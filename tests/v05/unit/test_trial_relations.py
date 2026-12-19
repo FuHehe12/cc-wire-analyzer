@@ -134,8 +134,10 @@ def test_ambiguous_reminder_content_is_retained_without_asserting_human(run, tex
     assert rows[0]["turn"]["input_refs"]
 
 
-def test_unknown_version_does_not_assert_each_tool_step_is_a_human_turn(run):
-    rows = run([replace(step, client_version="2.1.300") for step in loop(reminder=True, size=3)])
+def test_unidentified_client_does_not_assert_each_tool_step_is_a_human_turn(run):
+    rows = run([replace(step, client="unknown", client_version=None) for step in loop(reminder=True, size=3)])
     assert all(row["classification"]["kind"] == "other" for row in rows)
     assert all(row["turn"]["origin"] == "unknown" for row in rows)
     assert all(row["turn"]["origin_basis"] == "client_rules_unverified" for row in rows)
+    latest = run([replace(step, client_version="2.1.334") for step in loop(reminder=True, size=3)])
+    assert latest[0]["turn"]["origin"] == "human"

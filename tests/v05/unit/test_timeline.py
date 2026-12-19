@@ -166,14 +166,14 @@ def test_hash_equality_is_not_content_proof():
     assert context.predecessors == () and context.reason == "context_break"
 
 
-def test_opencode_parent_session_is_not_a_tool_trigger_and_unknown_version_degrades():
-    parent = make_step(1, client="opencode", version="2.0.15", headers=(("x-opencode-session", "p"),))
-    child = make_step(2, client="opencode", version="2.0.15", headers=(("x-opencode-session", "c"), ("x-parent-session-id", "p")))
+def test_opencode_parent_session_is_not_a_tool_trigger_and_missing_version_degrades():
+    parent = make_step(1, client="opencode", version="2.6.1", headers=(("x-opencode-session-id", "p"),))
+    child = make_step(2, client="opencode", version="2.6.1", headers=(("x-opencode-session-id", "c"), ("x-opencode-parent-session-id", "p")))
     result = rebuild([parent, child])
     parent_edges = [r for r in result.relations if r.type == "parent_session"]
     assert len(parent_edges) == 1 and parent_edges[0].state == "accepted"
     assert not any(r.type == "trigger" for r in result.relations)
-    out = rebuild([parent, replace(child, client_version="9.0.0")])
+    out = rebuild([parent, replace(child, client_version=None)])
     assert any(r.type == "parent_session" and r.state == "candidate" for r in out.relations)
     assert out.memberships[child.step_id].actor_id is None
 

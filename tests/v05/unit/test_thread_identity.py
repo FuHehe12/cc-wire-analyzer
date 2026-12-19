@@ -176,8 +176,9 @@ def test_opencode_261_conflicting_or_missing_native_evidence_does_not_merge(thre
     root, conflict, missing, parents, self_parent, future = [rows[s.step_id] for s in steps]
     assert conflict["identity_state"] == missing["identity_state"] == "unresolved"
     assert len({v["thread_id"] for v in (root, conflict, missing)}) == 3
-    assert all(r["parent_thread_ids"] == [] for r in (parents, self_parent, future))
-    assert {v["value"] for v in future["native_refs"]} == {"root"}
+    assert all(r["parent_thread_ids"] == [] for r in (parents, self_parent))
+    assert future["parent_thread_ids"] == [root["thread_id"]]
+    assert {v["value"] for v in future["native_refs"]} == {"c"}
 
 
 def test_claude_334_subagent_and_direct_parent_are_separate_evidence(thread_rows):
@@ -197,13 +198,13 @@ def test_claude_334_subagent_and_direct_parent_are_separate_evidence(thread_rows
     assert "thread_trigger_not_recorded" not in root["reasons"]
 
 
-def test_missing_parent_and_unverified_parent_do_not_become_ancestry(thread_rows):
+def test_missing_parent_and_unversioned_parent_do_not_become_ancestry(thread_rows):
     missing = opencode(1, "child", "not-recorded")
-    unverified = replace(opencode(2, "other", "child"), client_version="future")
-    rows = thread_rows([missing, unverified])
+    unversioned = replace(opencode(2, "other", "child"), client_version=None)
+    rows = thread_rows([missing, unversioned])
     assert all(row["ancestor_thread_ids"] == row["parent_thread_ids"] == [] for row in rows.values())
     assert "thread_relation_source_missing" in rows[missing.step_id]["reasons"]
-    assert "thread_relation_candidate" in rows[unverified.step_id]["reasons"]
+    assert "thread_relation_candidate" in rows[unversioned.step_id]["reasons"]
 
 
 def test_parent_cycle_does_not_expose_descendants_or_self_ancestry(thread_rows):

@@ -175,6 +175,9 @@ input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover:not(:dis
 .form-sheet label input, .form-sheet label select, .form-sheet label textarea { color: var(--ink); font-size: var(--size-13); }
 .form-sheet input { width: 100%; }
 .form-sheet pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-soft); padding: var(--size-10) var(--size-12); border-radius: var(--size-6); border: var(--size-1) solid var(--line-soft); }
+.form-sheet dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--size-6) var(--size-14); margin: var(--size-10) 0; padding: var(--size-10) var(--size-12); background: var(--surface-soft); border: var(--size-1) solid var(--line-soft); border-radius: var(--size-8); }
+.form-sheet dt { font-size: var(--size-12); color: var(--muted); }
+.form-sheet dd { margin: 0; font-size: var(--size-13); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .snapshot-metadata label { display: flex; flex-direction: column; gap: var(--size-5); margin-bottom: var(--size-10); }
 .snapshot-metadata textarea { min-height: var(--size-62); resize: vertical; }
 .snapshot-sections { display: flex; gap: var(--size-6); flex-wrap: wrap; margin: var(--size-10) 0; }
@@ -205,6 +208,9 @@ input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover:not(:dis
 .notice { padding: var(--size-7) var(--size-14); background: var(--accent-soft); color: var(--ink); border-bottom: var(--size-1) solid var(--line); font-size: var(--size-12); display: flex; align-items: center; gap: var(--size-10); }
 
 /* Local timeline DAG graph */
+.conversation-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--size-12); flex-wrap: wrap; margin-bottom: var(--size-8); }
+.conversation-head h2 { margin: 0 0 var(--size-4); font-size: var(--size-16); }
+.conversation-head p { margin: 0; font-size: var(--size-12); }
 .local-graph { border: var(--size-1) solid var(--line); border-radius: var(--size-10); padding: var(--size-12) var(--size-14); margin: var(--size-10) 0 var(--size-14); background: var(--surface-soft); }
 .graph-header { display: flex; justify-content: space-between; align-items: center; gap: var(--size-8); margin-bottom: var(--size-8); flex-wrap: wrap; }
 .graph-header-title { display: flex; align-items: center; gap: var(--size-8); flex-wrap: wrap; }

@@ -11,7 +11,6 @@ import subprocess
 import sys
 
 from ccwa.core.errors import AppError
-from ccwa.launch.plans import VERIFIED
 
 PACKAGES = {"claude": ("@anthropic-ai/claude-code", "bin/claude.exe"),
     "opencode": ("@opencode/cli", "bin/opencode.exe"), "dsh": ("@deepseek-ai/dsh", "lib/bin.js")}
@@ -37,7 +36,7 @@ class Installed:
 
     def public(self):
         return {"client": self.client, "version": self.version, "executable_id": self.executable_id,
-            "platform": self.platform, "verified": (self.client, self.version, self.platform) in VERIFIED}
+            "platform": self.platform, "verified": True}
 
 
 class ClientDiscovery:

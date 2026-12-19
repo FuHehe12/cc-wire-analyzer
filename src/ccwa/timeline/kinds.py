@@ -5,8 +5,6 @@ import re
 from ccwa.core.scope import REQUEST_KINDS
 from ccwa.protocol.detect import is_message_count
 from ccwa.timeline.content import parameters, system_texts, user_parts, read_text
-from ccwa.timeline.signals.claude import VERIFIED
-from ccwa.timeline.signals.opencode import VERIFIED as OPENCODE_VERIFIED
 from ccwa.timeline.types import RequestClassification, Evidence, RULE_VERSION
 
 # Keep the shared public enum; this table defines the single classification order.
@@ -17,9 +15,13 @@ COMPACT = ("detailed summary of the conversation", "summary of our conversation 
 SELF_PROMPTS = ("[SUGGESTION MODE: Suggest what the user might naturally type next", "The user stepped away", "Perform a web search for the query:")
 MACHINE_NOTIFICATIONS = ("[SYSTEM NOTIFICATION", "Another Claude session sent a message:")
 CLIENT_TITLES = {
-    ("opencode", "2.0.15"): "You are a title generator. You output ONLY a thread title. Nothing else.",
-    ("dsh", "0.1.5-rc.2"): "Create a concise title for an AI coding-assistant session from the supplied human messages.",
+    "opencode": "You are a title generator. You output ONLY a thread title. Nothing else.",
+    "dsh": "Create a concise title for an AI coding-assistant session from the supplied human messages.",
 }
+
+
+def _is_known_claude(step):
+    return step.client in {"claude", "claude_code"} and bool(step.client_version)
 
 
 def classify(step, signals, context, reader):
@@ -40,9 +42,9 @@ def classify(step, signals, context, reader):
     if parsed.protocol == "messages" and parsed.request.containers and is_message_count(step.path):
         evidence.append(Evidence("count_tokens_endpoint", explanation_key="kind.count_tokens"))
         return result("count_tokens", "count_tokens_endpoint", "reported")
-    if step.client not in {"claude", "claude_code"} or step.client_version not in VERIFIED:
-        # Other clients get explicit subagent metadata only when their plugin is
-        # verified; no Claude wording or tool-count heuristics leak across clients.
+    if not _is_known_claude(step):
+        # Other clients get explicit subagent metadata from their own signals;
+        # no Claude wording or tool-count heuristics leak across clients.
         reported_children = [s for s in signals if s.type == "subagent"
                              and s.value == "true" and s.confidence == "reported"]
         if reported_children:
@@ -52,7 +54,7 @@ def classify(step, signals, context, reader):
         if parents:
             evidence.extend(Evidence("reported_parent", (s.source_ref,)) for s in parents)
             return result("subagent", "reported_parent", "reported")
-        title = CLIENT_TITLES.get((step.client, step.client_version))
+        title = CLIENT_TITLES.get(step.client) if step.client_version else None
         if title and not parsed.request.tools:
             for text, refs in system_texts(parsed, reader):
                 if text == title or text.startswith(title+"\n"):
@@ -114,7 +116,7 @@ def input_text(step, part, reader):
     Unknown versions and malformed/nested wrappers remain visible input.
     """
     text = read_text(part.payload.get("content"), reader).strip()
-    if step.client in {"claude", "claude_code"} and step.client_version in VERIFIED:
+    if _is_known_claude(step):
         text = _REMINDER.sub("", text).strip()
         if re.fullmatch(r"<total_tokens>(?:(?!</?total_tokens>)[\s\S])*</total_tokens>", text):
             return ""
@@ -129,12 +131,11 @@ def origin(step, new_parts, reader, signals=()):
     if any(s.confidence == "reported" and (s.type == "subagent" and s.value == "true"
            or s.type in {"parent_session", "parent_executor"}) for s in signals):
         return "machine", "reported_subagent"
-    verified_claude = step.client in {"claude", "claude_code"} and step.client_version in VERIFIED
-    verified_other = (step.client == "opencode" and step.client_version in OPENCODE_VERIFIED
-                      or (step.client, step.client_version) in CLIENT_TITLES)
-    if not verified_claude and not verified_other:
+    known_claude = _is_known_claude(step)
+    known_other = step.client in {"opencode", "dsh"} and bool(step.client_version)
+    if not known_claude and not known_other:
         return "unknown", "client_rules_unverified"
-    if verified_claude:
+    if known_claude:
         texts = [text for p in new_parts if (text := input_text(step, p, reader))]
         if any(re.search(r"</?(?:system-reminder|total_tokens)>", text) for text in texts):
             # Keep ambiguous text visible without claiming who authored it.

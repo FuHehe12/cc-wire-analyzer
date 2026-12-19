@@ -13,7 +13,7 @@ from ccwa.core.scope import Scope, PageRequest, parse_scope_page, parse_timestam
 from ccwa.query.cursors import Cursors, canonical
 from ccwa.query.filtering import matches, coverage
 from ccwa.query.projections import summary, descriptors, part_index, source_page, SOURCE_PREVIEW
-from ccwa.store.read_session import read_records
+from ccwa.store.read_session import FactReadSession, read_records
 
 
 def restored_scope(data):
@@ -252,52 +252,57 @@ class ReadService:
         stats["reasons"] = list(stats["reasons"])
         deadline = time.monotonic()+.1
         finished = False
-        while len(items) < page.limit:
-            batch_size = min(32, page.limit-len(items)+1)
-            records = read_records(self.raw, context, limit=batch_size, before_ingest_seq=before)
-            if not records:
-                finished = True
-                break
-            # A slow fetch can exhaust the time slice before the first row.
-            # Finish a known small tail, but never start another batch after the deadline.
-            small_tail = len(records) < batch_size and len(records) <= 8
-            annotations = self.artifacts.annotations_at([r["step_id"] for r in records], context["annotation_revision"])
-            for record in records:
-                row, predicate, normalized, _ = self.project(record, context, compact=True,
-                    annotation=annotations[record["step_id"]])
-                needs_parse = any(getattr(scope, field) for field in ("protocol", "provider", "model", "kind", "tool"))
-                from ccwa.query.discovery_facets import match_state
-                unknown = (needs_parse and normalized is None) or (
-                    bool(scope.thread_id) and match_state(predicate, scope, str(self.raw.catalog.source_id), normalized) is None)
-                matched = matches(predicate, scope, str(self.raw.catalog.source_id))
-                if matched:
-                    candidate = self.envelope({"items": items+[row]}, context, stats,
-                        self.cursor_link("steps.list", context, scope, page, extras, path,
-                            {"last": record["ingest_seq"], "stats": stats}))
-                    if len(canonical(candidate)) > page.max_bytes:
-                        if not items:
-                            raise AppError("input_too_large", details={"field": "max_bytes", "reason": "minimum_page_budget"})
-                        return self.envelope({"items": items}, context, stats,
-                            self.cursor_link("steps.list", context, scope, page, extras, path, {"last": before, "stats": stats}))
-                    items.append(row)
-                    count = coverage([row])
-                    for field in ("parsed", "partial", "pending", "unavailable"):
-                        stats[field] += count[field]
-                elif unknown:
-                    stats["pending"] += 1
-                    if "filter_unknown" not in stats["reasons"]:
-                        stats["reasons"].append("filter_unknown")
-                stats["scanned"] += 1
-                before = record["ingest_seq"]
-                if len(items) >= page.limit or (not small_tail and time.monotonic() >= deadline):
+        with FactReadSession(self.raw) as facts:
+            while len(items) < page.limit:
+                batch_size = min(32, page.limit-len(items)+1)
+                records = read_records(self.raw, context, limit=batch_size, before_ingest_seq=before, facts=facts)
+                if not records:
+                    finished = True
                     break
-            if len(records) < batch_size and before == records[-1]["ingest_seq"]:
-                finished = True
-                break
-            if time.monotonic() >= deadline:
-                break
-        if not finished:
-            finished = not read_records(self.raw, context, limit=1, before_ingest_seq=before)
+                # A slow fetch can exhaust the time slice before the first row.
+                # Finish a known small tail, but never start another batch after the deadline.
+                small_tail = len(records) < batch_size and len(records) <= 8
+                annotations = self.artifacts.annotations_at([r["step_id"] for r in records], context["annotation_revision"])
+                for record in records:
+                    row, predicate, normalized, _ = self.project(record, context, compact=True,
+                        annotation=annotations[record["step_id"]])
+                    needs_parse = any(getattr(scope, field) for field in ("protocol", "provider", "model", "kind", "tool"))
+                    from ccwa.query.discovery_facets import match_state
+                    unknown = (needs_parse and normalized is None) or (
+                        bool(scope.thread_id) and match_state(predicate, scope, str(self.raw.catalog.source_id), normalized) is None)
+                    matched = matches(predicate, scope, str(self.raw.catalog.source_id))
+                    if matched:
+                        candidate = self.envelope({"items": items+[row]}, context, stats,
+                            self.cursor_link("steps.list", context, scope, page, extras, path,
+                                {"last": record["ingest_seq"], "stats": stats}))
+                        if len(canonical(candidate)) > page.max_bytes:
+                            if not items:
+                                raise AppError("input_too_large", details={"field": "max_bytes", "reason": "minimum_page_budget"})
+                            stats["selected"] = None
+                            stats["complete"] = False
+                            if "scan_pending" not in stats["reasons"]:
+                                stats["reasons"].append("scan_pending")
+                            return self.envelope({"items": items}, context, stats,
+                                self.cursor_link("steps.list", context, scope, page, extras, path, {"last": before, "stats": stats}))
+                        items.append(row)
+                        count = coverage([row])
+                        for field in ("parsed", "partial", "pending", "unavailable"):
+                            stats[field] += count[field]
+                    elif unknown:
+                        stats["pending"] += 1
+                        if "filter_unknown" not in stats["reasons"]:
+                            stats["reasons"].append("filter_unknown")
+                    stats["scanned"] += 1
+                    before = record["ingest_seq"]
+                    if len(items) >= page.limit or (not small_tail and time.monotonic() >= deadline):
+                        break
+                if len(records) < batch_size and before == records[-1]["ingest_seq"]:
+                    finished = True
+                    break
+                if time.monotonic() >= deadline:
+                    break
+            if not finished:
+                finished = not read_records(self.raw, context, limit=1, before_ingest_seq=before, facts=facts)
         stats["selected"] = sum(stats[field] for field in ("parsed", "partial", "pending", "unavailable")) if finished and "filter_unknown" not in stats["reasons"] else None
         stats["complete"] = finished and not any(stats[field] for field in ("partial", "pending", "unavailable"))
         if not finished and "scan_pending" not in stats["reasons"]:

@@ -10,7 +10,7 @@ import hashlib
 from ccwa.core.ids import encode_step_id
 from ccwa.protocol.types import NormalizedExchange, ContentRef, to_dict
 
-RULE_VERSION = "2026-12-18.3"
+RULE_VERSION = "2026-12-19.1"
 
 
 def identity(kind, *values):

@@ -162,4 +162,4 @@ def build(config, environment, routes, argv, directory, profile_id=None):
                     options["baseURL"] = routes[target.key]
                     if target.protocol == "responses":
                         options["transport"] = "http"
-    return Overlay(("--standalone", *extra), {"OPENCODE_CONFIG_CONTENT": encoded(value)}, {}, ("provider_url_compatibility_is_version_scoped",))
+    return Overlay(("--standalone", *extra), {"OPENCODE_CONFIG_CONTENT": encoded(value)}, {}, ())

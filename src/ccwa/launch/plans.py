@@ -1,5 +1,5 @@
 # feature_ids: CON-01, CON-02, CON-05, NFR-02, NFR-05, NFR-06, NFR-07
-"""Private launch plans, explicit dependencies and fail-closed version gates.
+"""Private launch plans, explicit dependencies and native execution boundaries.
 
 App resolves registered IDs, effective configuration and process identity.
 This layer neither searches user homes nor reads their credentials. The spawn
@@ -21,10 +21,6 @@ from ccwa.launch.adapters import claude, opencode, dsh
 from ccwa.launch.adapters.common import encoded, immutable_environment, text
 from ccwa.proxy.routes import parse_line
 
-# Recorded Windows wire probes in docs/参考/协议方言与客户端接线调研.md.
-# This does not imply macOS terminal/exit acceptance or later-version support.
-VERIFIED = frozenset({("claude", "2.1.280", "win32"), ("opencode", "2.0.15", "win32"),
-                      ("dsh", "0.1.5-rc.1", "win32")})
 ADAPTERS = {"claude": claude, "opencode": opencode, "dsh": dsh}
 
 
@@ -120,15 +116,9 @@ def validate_spec(spec):
     return freeze_json(data)
 
 
-def validate_inspection(spec, item, verified):
+def validate_inspection(spec, item):
     if not isinstance(item, ClientInspection) or item.client != spec["client"] or item.executable_id != spec["executable_id"] or item.cwd_token != spec["cwd_token"]:
         raise AppError("client_config_invalid")
-    if (item.client, item.version, item.platform) not in verified and not spec.get("allow_unverified", False):
-        raise AppError("client_version_unverified", details={"client": item.client, "version": item.version, "platform": item.platform})
-    if item.client == "dsh" and not spec.get("allow_unverified", False) and any(item.dependencies.get(name) != version for name, version in {
-            "@deepseek-ai/dsh-llm-deepseek": "0.1.5-rc.2", "@deepseek-ai/dsh-llm-pi-ai": "0.1.5-rc.2",
-            "@earendil-works/pi-ai": "0.85.1"}.items()):
-        raise AppError("client_version_unverified", details={"client": item.client, "reason": "adapter_dependency_versions_unverified"})
     if not 1 <= len(item.command) <= 2 or not item.cwd.is_absolute() or not item.cwd.is_dir():
         raise AppError("client_config_invalid", details={"reason": "registered_executable_or_cwd_missing"})
     for index, value in enumerate(item.command):
@@ -159,7 +149,7 @@ class LaunchPlanner:
     """
     def __init__(self, root, listen_port, *, inspect_client, check_target, register_line,
                  retire_line, private_write, spawn, poll_process, begin_capture=None,
-                 end_capture=None, artifact_event=None, verified=VERIFIED, monotonic=time.monotonic, clock=time.time):
+                 end_capture=None, artifact_event=None, monotonic=time.monotonic, clock=time.time):
         self.root, self.listen_port = Path(root).resolve(), listen_port
         if type(listen_port) is not int or not 1 <= listen_port <= 65535:
             raise ValueError("Invalid bound service port")
@@ -167,7 +157,7 @@ class LaunchPlanner:
         self.register_line, self.retire_line, self.private_write = register_line, retire_line, private_write
         self.spawn, self.poll_process = spawn, poll_process
         self.begin_capture, self.end_capture = begin_capture, end_capture
-        self.verified, self.monotonic, self.clock = frozenset(verified), monotonic, clock
+        self.monotonic, self.clock = monotonic, clock
         self.artifact_event = artifact_event
         self.plans = {}
         self._lock = asyncio.Lock()
@@ -175,7 +165,7 @@ class LaunchPlanner:
     async def prepare(self, spec):
         spec = validate_spec(spec)
         item = await call(self.inspect_client, spec)
-        validate_inspection(spec, item, self.verified)
+        validate_inspection(spec, item)
         adapter = ADAPTERS[item.client]
         targets = adapter.inspect(item.config, item.environment)
         if set(spec["upstreams"]) - {target.key for target in targets}:
@@ -183,8 +173,6 @@ class LaunchPlanner:
         plan_id, launch_id = str(uuid4()), str(uuid4())
         directory = self.root / plan_id
         lines, routes, warnings = [], {}, []
-        if spec.get("allow_unverified"):
-            warnings.append("client_version_unverified")
         for target in targets:
             # Check both discovered and explicitly chosen targets. Neither may
             # smuggle a current CCWA address back in as an original upstream.
@@ -242,7 +230,7 @@ class LaunchPlanner:
         registered, spawn_attempted = [], False
         try:
             current = await call(self.inspect_client, plan.spec)
-            validate_inspection(plan.spec, current, self.verified)
+            validate_inspection(plan.spec, current)
             if digest(current) != plan.input_digest:
                 raise AppError("config_changed")
             for line in plan.lines:
@@ -266,7 +254,7 @@ class LaunchPlanner:
                 await call(self.artifact_event, plan, "dispatching")
             spawn_attempted = True
             options = {"terminal_dir": plan.directory} if plan.inspected.platform == "darwin" else {}
-            if (plan.inspected.client, plan.inspected.version, plan.inspected.platform) == ("opencode", "2.1.4", "win32"):
+            if plan.inspected.client == "opencode" and plan.inspected.platform == "win32":
                 options["opencode_server_command"] = plan.inspected.command
             handle = await call(self.spawn, list(plan.argv), cwd=plan.inspected.cwd, env=environment, shell=False, **options)
             if not isinstance(handle, ProcessHandle) or type(handle.pid) is not int or handle.pid <= 0 or not handle.process_started_at:

@@ -125,14 +125,15 @@ def test_opencode_standalone_preserves_provider_model_tools_and_forces_responses
 
 
 @pytest.mark.parametrize("version,platform,enabled", [
-    ("2.1.4", "win32", True), ("2.0.15", "win32", False),
-    ("2.1.5", "win32", False), ("2.1.4", "darwin", False),
+    ("2.6.1", "win32", True), ("2.1.4", "win32", True),
+    ("2.0.15", "win32", True), ("2.6.1", "darwin", False),
 ])
-def test_private_server_startup_compatibility_is_exactly_version_and_platform_scoped(factory, version, platform, enabled):
+def test_private_server_startup_compatibility_is_windows_opencode_default(factory, version, platform, enabled):
     make, selected, seen, _, _ = factory
     planner, spec = make("opencode")
     selected["value"] = replace(selected["value"], version=version, platform=platform)
-    preview = run(planner.prepare(spec | {"allow_unverified": True, "argv": ["--continue", "--session", "kept-session"]}))
+    preview = run(planner.prepare(spec | {"argv": ["--continue", "--session", "kept-session"]}))
+    assert "client_version_unverified" not in preview["warnings"]
     run(planner.start(preview["plan_id"], "owner"))
     argv, options = seen["spawn"][0]
     assert argv[1:] == ["--standalone", "--continue", "--session", "kept-session"]
@@ -166,26 +167,17 @@ def test_user_arguments_cannot_override_routing_or_be_shell_fragments(factory, c
 
 
 @pytest.mark.parametrize("change", [{"version": "9.9.9"}, {"platform": "darwin"}])
-def test_unverified_version_and_platform_fail_before_any_route_or_write(factory, change):
+def test_latest_version_and_platform_prepare_directly_without_version_warning(factory, change):
     make, selected, seen, routes, _ = factory
     planner, spec = make()
     selected["value"] = replace(selected["value"], **change)
-    with error_code("client_version_unverified"):
-        run(planner.prepare(spec))
-    assert not routes.lines and not seen["spawn"]
-
-
-def test_unverified_version_can_be_explicitly_acknowledged_without_relaxing_config_guard(factory):
-    make, selected, seen, routes, _ = factory
-    planner, spec = make()
-    selected["value"] = replace(selected["value"], version="9.9.9")
-    preview = run(planner.prepare(spec | {"allow_unverified": True}))
-    assert "client_version_unverified" in preview["warnings"]
+    preview = run(planner.prepare(spec))
+    assert "client_version_unverified" not in preview["warnings"]
     assert not routes.lines and not seen["spawn"]
     selected["value"] = replace(selected["value"], config_revision="changed")
     with error_code("config_changed"):
         run(planner.start(preview["plan_id"], "owner"))
-    fresh = run(planner.prepare(spec | {"allow_unverified": True}))
+    fresh = run(planner.prepare(spec))
     assert run(planner.start(fresh["plan_id"], "owner"))["state"] == "running_unobserved"
 
 
@@ -296,12 +288,12 @@ def test_fake_node_client_receives_actual_argv_and_isolated_environment(factory,
     assert received["home"] == current.environment["HOME"]
 
 
-def test_dsh_dependency_change_and_windows_environment_limit_are_not_silent(factory):
+def test_dsh_dependency_layout_and_windows_environment_limit_are_not_silent(factory):
     make, selected, _, routes, _ = factory
     planner, spec = make("dsh")
     selected["value"] = replace(selected["value"], dependencies={})
-    with error_code("client_version_unverified"):
-        run(planner.prepare(spec))
+    preview = run(planner.prepare(spec))
+    assert "client_version_unverified" not in preview["warnings"]
     planner, spec = make("opencode")
     value = configs("opencode") | {"oversized_context": "x" * 40000}
     selected["value"] = replace(selected["value"], config=value)

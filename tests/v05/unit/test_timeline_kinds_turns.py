@@ -51,8 +51,10 @@ def test_kind_positive(kind, body, path):
 
 
 @pytest.mark.parametrize("kind,body,path", CASES)
-def test_unknown_client_version_does_not_reuse_templates(kind, body, path):
-    result = classified(body, path, version="99.0.0")
+def test_latest_claude_version_uses_templates_while_unknown_client_stays_unclassified(kind, body, path):
+    latest = classified(body, path, version="2.1.334")
+    assert latest.kind == kind
+    result = classified(body, path, client="unknown", version=None)
     # Count endpoint is protocol evidence, not a client template.
     assert result.kind == ("count_tokens" if kind == "count_tokens" else "other")
     if kind != "count_tokens":

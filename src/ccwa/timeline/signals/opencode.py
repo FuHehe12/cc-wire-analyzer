@@ -1,25 +1,29 @@
 # feature_ids: SEQ-01, SEQ-02
-"""Version-specific session headers and separately verified result formats."""
+"""OpenCode session headers and structured subagent result triggers."""
 from dataclasses import replace
 from ccwa.timeline.signals.common import headers
 
-VERIFIED = frozenset({"2.0.15"})
 
 def extract(step, reader):
-    if step.client_version == "2.6.1":
-        # x-opencode-session and x-session-id route the whole task, including
-        # its children. Only the native session header identifies the actor.
-        out = list(headers(step, {"x-opencode-session-id": "session",
-            "x-opencode-parent-session-id": "parent_session", "x-parent-session-id": "parent_session"}))
-        sessions = {s.value for s in out if s.type == "session"}
-        parents = {s.value for s in out if s.type == "parent_session"}
-        if len(sessions) != 1 or len(parents) > 1 or parents & sessions:
-            out = [replace(s, confidence="unresolved") if s.type == "parent_session" else s for s in out]
+    # Latest OpenCode uses x-opencode-session-id for actor identity while
+    # x-opencode-session / x-session-id route the whole task including children.
+    native = list(headers(step, {"x-opencode-session-id": "session",
+        "x-opencode-parent-session-id": "parent_session", "x-parent-session-id": "parent_session"}))
+    has_v2_header = any(
+        s.source_ref and s.source_ref.get("name") in {"x-opencode-session-id", "x-opencode-parent-session-id"}
+        for s in native
+    )
+    if has_v2_header:
+        out = native
     else:
         out = list(headers(step, {"x-opencode-session": "session", "x-session-id": "session",
                                   "x-parent-session-id": "parent_session"}))
-        if step.client_version not in VERIFIED:
-            return tuple(replace(s, confidence="unresolved") if s.type == "parent_session" else s for s in out)
+    if not step.client_version:
+        return tuple(replace(s, confidence="unresolved") if s.type == "parent_session" else s for s in out)
+    sessions = {s.value for s in out if s.type == "session"}
+    parents = {s.value for s in out if s.type == "parent_session"}
+    if len(sessions) != 1 or len(parents) > 1 or parents & sessions:
+        out = [replace(s, confidence="unresolved") if s.type == "parent_session" else s for s in out]
     return (*out, *(replace(s, type="actor") for s in out if s.type == "session"))
 
 
@@ -38,7 +42,7 @@ def triggers(steps, pairing, memberships, relations, reader):
     output, reasons = [], []
     for occurrence in pairing.results:
         result_step = by_step[occurrence.step_id]
-        if result_step.client != "opencode" or result_step.client_version not in VERIFIED or occurrence.pairing_state != "paired":
+        if result_step.client != "opencode" or not result_step.client_version or occurrence.pairing_state != "paired":
             continue
         call = calls[occurrence.paired_tool_call_ids[0]]
         if call.name != "subagent":

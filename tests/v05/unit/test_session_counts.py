@@ -57,12 +57,12 @@ def test_distinct_actor_ids_are_not_agent_or_request_counts(system):
     assert row["subagent_step_count"] == 3
 
 
-def test_legacy_actor_header_without_child_evidence_does_not_assert_a_subagent(system):
+def test_claude_actor_header_identifies_subagent_executor_by_default(system):
     record(system, actor="worker-a")
     publish(system)
     row = read(system, params=COUNTS | {"client_session_id": "s"})["data"]["items"][0]
     assert row["actor_id_count"] == 1
-    assert row["subagent_step_count"] == 0
+    assert row["subagent_step_count"] == 1
 
 
 def test_counts_do_not_expand_cursor_or_change_frozen_members(system):
@@ -105,5 +105,48 @@ def test_frozen_job_pages_match_direct_counts_and_preserve_exclusions(system):
             assert len(canonical(page)) <= 16384
             seen.extend(page["data"]["items"])
         assert seen == direct
+    finally:
+        manager.close()
+
+
+def test_cross_day_steps_list_session_pagination_resumes_cleanly(system, monkeypatch):
+    from ccwa.query import reads as reads_mod
+    day_two = STAMP - 1_000_000
+    day_one = day_two - 86_400_000_000
+    for n in range(6):
+        record(system, session="s-a", stamp=day_one + n, request=task(f"a-d1-{n}"))
+        record(system, session="s-b", stamp=day_one + 100 + n, request=task(f"b-d1-{n}"))
+    for n in range(6):
+        record(system, session="s-a", stamp=day_two + n, request=task(f"a-d2-{n}"))
+        record(system, session="s-b", stamp=day_two + 100 + n, request=task(f"b-d2-{n}"))
+    assert len(system[0].get_days()) == 2
+    publish(system)
+    sessions = {row["client_session_id"]: row["session_id"] for row in read(system, params=RANGE)["data"]["items"]}
+    sid_a = sessions["s-a"]
+    ticks = iter(float(i) for i in range(1000))
+    monkeypatch.setattr(reads_mod.time, "monotonic", lambda: next(ticks))
+    manager, reader = assemble(system)
+    try:
+        # Force time-slice split across two days and verify continuation returns all 12 steps.
+        seen, page = [], reader.read("steps.list", RANGE | {"session": sid_a, "limit": 50, "max_bytes": 524288})
+        assert page["next"]["page"] is not None
+        assert page["coverage"]["complete"] is False and "scan_pending" in page["coverage"]["reasons"]
+        seen.extend(page["data"]["items"])
+        while page["next"]["page"]:
+            page = reader.read("steps.list", {"cursor": token(page)})
+            seen.extend(page["data"]["items"])
+        assert len(seen) == 12 and len({item["step_id"] for item in seen}) == 12
+        assert all(item["session_id"] == sid_a for item in seen)
+        assert page["coverage"]["complete"] is True and page["coverage"]["selected"] == 12
+        # Tight max_bytes split must also mark incomplete until the final page.
+        page = reader.read("steps.list", RANGE | {"exclude_session": sid_a, "limit": 50, "max_bytes": 4096})
+        assert page["next"]["page"] is not None
+        assert page["coverage"]["complete"] is False and page["coverage"]["selected"] is None
+        excluded = list(page["data"]["items"])
+        while page["next"]["page"]:
+            page = reader.read("steps.list", {"cursor": token(page)})
+            excluded.extend(page["data"]["items"])
+        assert len(excluded) == 12 and all(item["session_id"] != sid_a for item in excluded)
+        assert page["coverage"]["complete"] is True and page["coverage"]["selected"] == 12
     finally:
         manager.close()

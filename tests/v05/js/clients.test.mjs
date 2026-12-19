@@ -17,16 +17,14 @@ test('launch review freezes runtime revision and conflicts never silently retry 
   const {controller,writes,setRuntime}=setup();await controller.load();await controller.prepare('p');assert.equal(controller.snapshot().review.revision,8);setRuntime({runtime_revision:9,recording_sessions:[]});await controller.start();assert.equal(writes.filter(row=>row.op==='ui.clients.start').length,1);assert.equal(writes.at(-1).body.expected_runtime_revision,8);assert.equal(controller.snapshot().review.kind,'start');assert.equal(controller.snapshot().error.code,'runtime_changed');controller.dispose();
 });
 
-test('unverified client preparation requires a separate explicit compatibility acknowledgement',async()=>{
+test('client preparation surfaces real configuration failures directly without a version gate',async()=>{
   const calls=[];
-  const fixture=setup({write:async(op,body)=>{calls.push({op,body});if(!body.allow_unverified)throw Object.assign(new Error('unverified'),{code:'client_version_unverified'});return envelope({plan_id:'p',expires_at:9999999999});}});
+  const fixture=setup({write:async(op,body)=>{calls.push({op,body});throw Object.assign(new Error('invalid'),{code:'client_config_invalid'});}});
   const controller=fixture.controller;
   await controller.prepare('saved-profile');
-  assert.equal(controller.snapshot().review.kind,'compatibility');
-  assert.equal(calls.length,1);
-  await controller.confirmCompatibility();
-  assert.deepEqual(calls.at(-1).body,{profile_id:'saved-profile',allow_unverified:true});
-  assert.equal(controller.snapshot().review.kind,'start');
+  assert.equal(controller.snapshot().review,null);
+  assert.equal(controller.snapshot().error.code,'client_config_invalid');
+  assert.deepEqual(calls,[{op:'ui.clients.prepare',body:{profile_id:'saved-profile'}}]);
   controller.dispose();
 });
 

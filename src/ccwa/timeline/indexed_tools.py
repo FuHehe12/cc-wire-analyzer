@@ -10,7 +10,6 @@ from ccwa.protocol.types import to_dict
 from ccwa.timeline.content import call_identifier, parts_in
 from ccwa.timeline.timing import ready_at
 from ccwa.timeline.types import ToolCall, ResultOccurrence, Evidence, ObjectRef, Relation, identity
-from ccwa.timeline.signals.opencode import VERIFIED
 
 
 def call_scope(step, call_id):
@@ -181,7 +180,7 @@ def triggers(work, reader):
         if member.client_session_id and member.session_id:
             work.link("child_sessions", call_scope(step, member.client_session_id), member.session_id, member.session_id)
     for step in work.linked("headers", ""):
-        if step.client != "opencode" or step.client_version not in VERIFIED:
+        if step.client != "opencode" or not step.client_version:
             continue
         source = None
         for result in work.linked("results", step.step_id):

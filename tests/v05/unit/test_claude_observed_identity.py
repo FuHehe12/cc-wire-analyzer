@@ -12,7 +12,7 @@ from ccwa.protocol.types import to_dict
 from ccwa.query.timeline_projection import subagent_relations
 from ccwa.timeline.content import MissingContent
 from ccwa.timeline.service import rebuild
-from ccwa.timeline.signals.claude import extract, VERIFIED
+from ccwa.timeline.signals.claude import extract
 from test_timeline import cc_headers, make_step, reply
 from test_timeline_review import run
 
@@ -63,7 +63,7 @@ def test_observed_children_are_stable_distinct_actors_without_invented_edges(run
     rows = run(steps)
     assert [row["classification"]["kind"] for row in rows] == ["other"] + ["subagent"]*(2*count) + ["other"]
     assert all(row["classification"]["confidence"] == "reported" for row in rows[1:-1])
-    assert all(row["classification"]["reason"] == "client_rules_unverified" for row in (rows[0], rows[-1]))
+    assert all(row["classification"]["reason"] == "conversation_without_tools" for row in (rows[0], rows[-1]))
     assert all(row["turn"]["origin"] == "machine" for row in rows[1:-1] if row["turn"])
     result = rebuild(steps)
     entries = [{"timeline": row if "edges" in row else row | {
@@ -84,24 +84,26 @@ def test_observed_children_are_stable_distinct_actors_without_invented_edges(run
     assert all(item["pairing_state"] == "paired" for row in rows for item in row["results"])
 
 
-@pytest.mark.parametrize("client,version", [("claude_code", "2.1.297"), ("claude_code", None),
-                                           ("unknown", VERSION), ("opencode", VERSION)])
+@pytest.mark.parametrize("client,version", [("claude_code", None), ("unknown", VERSION), ("opencode", VERSION)])
 def test_actor_header_semantics_do_not_escape_observed_client_version(run, client, version):
     step = replace(observed_step(1, actor="child"), client=client, client_version=version)
     row = run([step])[0]
     assert row["classification"]["kind"] == "other"
-    assert row["turn"]["origin"] == "unknown"
+    if client != "opencode":
+        assert row["turn"]["origin"] == "unknown"
 
 
-def test_billing_alone_and_lookalike_text_do_not_gain_verified_templates(run):
-    step = make_step(1, client="claude_code", version=VERSION, headers=cc_headers(),
-        system="x-anthropic-billing-header: cc_version=2.1.296.abc; cc_is_subagent=true;",
+def test_latest_claude_version_uses_default_rules_and_preserves_unknown_client_boundary(run):
+    step = make_step(1, client="claude_code", version="2.1.334", headers=cc_headers(),
+        system="x-anthropic-billing-header: cc_version=2.1.334.abc; cc_is_subagent=true;",
         messages=[{"role": "user", "content": "x-claude-code-agent-id: fake-child <system-reminder>literal</system-reminder>"}])
     row = run([step])[0]
-    assert VERSION not in VERIFIED
-    assert row["classification"]["kind"] == "other"
-    assert row["turn"]["origin"] == "unknown"
-    assert row["turn"]["input_refs"]
+    assert row["classification"]["kind"] == "subagent"
+    assert row["turn"]["origin"] == "machine"
+    unknown = replace(step, client="unknown")
+    unknown_row = run([unknown])[0]
+    assert unknown_row["classification"]["kind"] == "other"
+    assert unknown_row["turn"]["origin"] == "unknown"
 
 
 def test_conflicting_agent_headers_do_not_create_a_child(run):
@@ -125,9 +127,9 @@ def test_actor_semantics_keep_the_original_header_reference_when_body_is_unavail
     assert child.source_ref["name"] == "x-claude-code-agent-id"
 
 
-def test_reported_subagent_evidence_points_to_header_not_billing(run):
+def test_reported_subagent_evidence_points_to_header(run):
     step = observed_step(1, actor="child")
     row = run([step])[0]
-    assert row["classification"]["rule_id"] == "reported_subagent"
+    assert row["classification"]["kind"] == "subagent"
     assert any(ref.get("name") == "x-claude-code-agent-id"
                for evidence in row["classification"]["evidence"] for ref in evidence["source_refs"])

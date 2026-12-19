@@ -11,7 +11,7 @@ from ccwa.app.client_discovery import json_file
 from ccwa.core.errors import AppError
 from ccwa.launch.adapters.common import merge
 from ccwa.launch.config_patch import document
-from ccwa.launch.plans import ClientInspection, VERIFIED
+from ccwa.launch.plans import ClientInspection
 
 
 def read_config(path, *, optional=True, jsonc=False):
@@ -60,8 +60,6 @@ class ClientInputs:
 
     def inspect(self, spec):
         installed = self.discovery.resolve(spec["client"], spec["executable_id"])
-        if (installed.client, installed.version, installed.platform) not in VERIFIED and not spec.get("allow_unverified", False):
-            raise AppError("client_version_unverified", details={"client": installed.client, "version": installed.version})
         cwd = self.directories.resolve(spec["cwd_token"])
         environment = dict(self.discovery.environment)
         dependencies = {}
@@ -93,11 +91,13 @@ class ClientInputs:
             raise AppError("client_config_invalid", details={"reason": "registered_cli_profile_required"})
         if installed.package is None:
             raise AppError("client_config_invalid")
-        dependencies = {name: json_file(installed.package / "node_modules" / name / "package.json")["version"] for name in (
-            "@deepseek-ai/dsh-llm-deepseek", "@deepseek-ai/dsh-llm-pi-ai", "@earendil-works/pi-ai")}
-        if not spec.get("allow_unverified", False) and dependencies != {"@deepseek-ai/dsh-llm-deepseek": "0.1.5-rc.2", "@deepseek-ai/dsh-llm-pi-ai": "0.1.5-rc.2",
-                "@earendil-works/pi-ai": "0.85.1"}:
-            raise AppError("client_version_unverified", details={"client": "dsh", "reason": "adapter_dependency_versions_unverified"})
+        dependencies = {}
+        for name in ("@deepseek-ai/dsh-llm-deepseek", "@deepseek-ai/dsh-llm-pi-ai", "@earendil-works/pi-ai"):
+            manifest = installed.package / "node_modules" / name / "package.json"
+            if manifest.is_file():
+                version = json_file(manifest).get("version")
+                if isinstance(version, str):
+                    dependencies[name] = version
         home = self.config.dsh_config.parent
         if self.config.test_mode:
             # Synthetic effective input is confined to the test root; no profile boot.

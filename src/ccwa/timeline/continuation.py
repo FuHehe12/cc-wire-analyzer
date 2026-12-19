@@ -4,8 +4,6 @@ import json
 
 from ccwa.timeline.content import parts_in, normalized_part, js_echo
 from ccwa.timeline.kinds import is_sidecar
-from ccwa.timeline.signals.claude import VERIFIED as CLAUDE
-from ccwa.timeline.signals.opencode import VERIFIED as OPENCODE
 
 
 def matches_echo(source, step, original, echoed, reader):
@@ -15,8 +13,7 @@ def matches_echo(source, step, original, echoed, reader):
         return True
     if (source.client, source.client_version) != (step.client, step.client_version):
         return False
-    if not ((step.client in {"claude", "claude_code"} and step.client_version in CLAUDE)
-            or (step.client == "opencode" and step.client_version in OPENCODE)):
+    if not (step.client in {"claude", "claude_code", "opencode"} and step.client_version):
         return False
     if any("parsed_arguments" not in p.payload or p.payload.get("argument_error") is not None
            for p in (original, echoed)) or "arguments" not in expected:
