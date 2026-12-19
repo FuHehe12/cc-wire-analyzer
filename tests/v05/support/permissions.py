@@ -12,7 +12,7 @@ def permissions(path: Path):
         result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
             "(Get-Acl -LiteralPath $env:CCWA_ACL_TEST_FILE).Sddl"],
             env=environment | {"CCWA_ACL_TEST_FILE": str(path)}, capture_output=True,
-            timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+            timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
         assert result.returncode == 0, result.stderr.decode(errors="replace")
         # AUTO_INHERITED marks that Windows recomputed inheritance; it does not
         # change access. Compare owner/group, protection, every ACE and ACE flag.

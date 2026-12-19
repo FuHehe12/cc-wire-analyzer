@@ -161,27 +161,6 @@ def _split_pytest_targets(args: list[str]) -> tuple[list[str], list[str]]:
     return targets, flags
 
 
-def _build_pytest_batches(files: list[str], workers: int) -> list[list[str]]:
-    """Build dynamic work-stealing batches so heavy contract/unit files start first."""
-    contracts: list[str] = []
-    units: list[str] = []
-    for rel in files:
-        if "/contract/" in f"/{rel}":
-            contracts.append(rel)
-        else:
-            units.append(rel)
-    contracts.sort(key=lambda p: (-(ROOT / p).stat().st_size, p))
-    units.sort(key=lambda p: (-(ROOT / p).stat().st_size, p))
-    # Put heavy contract files in small 2-file batches first, then unit files in ~8-file batches.
-    batches: list[list[str]] = []
-    for i in range(0, len(contracts), 2):
-        batches.append(contracts[i:i + 2])
-    unit_chunk = max(6, len(units) // max(workers * 3, 1))
-    for i in range(0, len(units), unit_chunk):
-        batches.append(units[i:i + unit_chunk])
-    return [b for b in batches if b]
-
-
 def _run_pytest_sharded(cmd: list[str], env: dict[str, str], folder: Path, workers: int) -> tuple[int, int]:
     files, flags = _split_pytest_targets(cmd[3:])
     if workers <= 1 or len(files) < workers * 2:
@@ -196,49 +175,82 @@ def _run_pytest_sharded(cmd: list[str], env: dict[str, str], folder: Path, worke
             return 1, skipped
         return 0, skipped
 
-    batches = _build_pytest_batches(files, workers)
-    actual_workers = min(workers, len(batches))
-    print(f"将 {len(files)} 个测试文件拆为 {len(batches)} 个动态批次，由 {actual_workers} 个隔离端口 worker 并行执行...", flush=True)
+    contracts = sorted((f for f in files if "/contract/" in f"/{f}"),
+                       key=lambda p: (-(ROOT / p).stat().st_size, p))
+    units = sorted((f for f in files if "/contract/" not in f"/{f}"),
+                   key=lambda p: (-(ROOT / p).stat().st_size, p))
 
-    work: queue.Queue[tuple[int, list[str]]] = queue.Queue()
-    for batch_idx, batch_files in enumerate(batches, 1):
-        work.put((batch_idx, batch_files))
+    # Contract tests spawn real serve/powershell subprocesses and are sensitive to
+    # CPU oversubscription on small CI VMs: keep contract strictly serial in 1 worker
+    # while unit tests run concurrently across the remaining workers.
+    unit_workers = max(1, workers - (1 if contracts else 0))
+    unit_chunk = max(8, len(units) // max(unit_workers * 3, 1)) if units else 1
+    unit_batches = [units[i:i + unit_chunk] for i in range(0, len(units), unit_chunk)]
+    total_batches = (1 if contracts else 0) + len(unit_batches)
+    total_workers = (1 if contracts else 0) + (min(unit_workers, len(unit_batches)) if unit_batches else 0)
+    print(
+        f"并行执行：contract 1 个串行 worker（{len(contracts)} 文件）+ "
+        f"unit {total_workers - (1 if contracts else 0)} 个并发 worker（{len(units)} 文件 / {len(unit_batches)} 批）...",
+        flush=True,
+    )
 
-    results: list[tuple[int, int, str, str, Path, float]] = []
+    work: queue.Queue[tuple[int, str, list[str]]] = queue.Queue()
+    next_idx = 1
+    if contracts:
+        next_idx = 2
+    for batch_files in unit_batches:
+        work.put((next_idx, "unit", batch_files))
+        next_idx += 1
+
+    results: list[tuple[int, str, int, str, str, Path, float]] = []
     results_lock = threading.Lock()
     failed_event = threading.Event()
-    port_stride = max(200, min(4000, (60000 - 10000) // max(1, actual_workers)))
+    port_stride = max(200, min(4000, (60000 - 10000) // max(1, total_workers)))
 
-    def _worker_loop(slot: int) -> None:
+    def _exec_batch(batch_idx: int, kind: str, batch_files: list[str], slot: int) -> None:
         port_start = 10000 + slot * port_stride
         worker_env = {
             **env,
             "CCWA_TEST_PORT_START": str(port_start),
             "CCWA_TEST_PORT_STOP": str(port_start + port_stride),
         }
+        report = folder / f"batch-{batch_idx}.xml"
+        command = [PY, "-m", "pytest", *batch_files, *flags, "-rs", f"--junitxml={report}"]
+        t0 = time.monotonic()
+        proc = subprocess.run(command, cwd=ROOT, env=worker_env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+        elapsed = time.monotonic() - t0
+        rc = proc.returncode
+        if rc == 5 and report.is_file():
+            rc = 0
+        with results_lock:
+            results.append((batch_idx, kind, rc, proc.stdout, proc.stderr, report, elapsed))
+            if rc != 0:
+                failed_event.set()
+                print(f"  [{kind} 批次 {batch_idx}/{total_batches} | W{slot + 1}] 失败(退出码 {rc})（{elapsed:.1f} 秒）", flush=True)
+            else:
+                print(f"  [{kind} 批次 {batch_idx}/{total_batches} | W{slot + 1}] 通过（{elapsed:.1f} 秒）", flush=True)
+
+    def _contract_worker(slot: int) -> None:
+        _exec_batch(1, "contract", contracts, slot)
+
+    def _unit_worker(slot: int) -> None:
         while not failed_event.is_set():
             try:
-                batch_idx, batch_files = work.get_nowait()
+                batch_idx, kind, batch_files = work.get_nowait()
             except queue.Empty:
                 return
-            report = folder / f"batch-{batch_idx}.xml"
-            command = [PY, "-m", "pytest", *batch_files, *flags, "-rs", f"--junitxml={report}"]
-            t0 = time.monotonic()
-            proc = subprocess.run(command, cwd=ROOT, env=worker_env, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace")
-            elapsed = time.monotonic() - t0
-            rc = proc.returncode
-            # Exit code 5 means all tests in this tiny batch were deselected by -m filter.
-            if rc == 5 and report.is_file():
-                rc = 0
-            with results_lock:
-                results.append((batch_idx, rc, proc.stdout, proc.stderr, report, elapsed))
-                if rc != 0:
-                    failed_event.set()
-                    print(f"  [批次 {batch_idx}/{len(batches)} | W{slot + 1}] 失败(退出码 {rc})（{elapsed:.1f} 秒）", flush=True)
+            _exec_batch(batch_idx, kind, batch_files, slot)
 
-    with ThreadPoolExecutor(max_workers=actual_workers) as pool:
-        futs = [pool.submit(_worker_loop, slot) for slot in range(actual_workers)]
+    with ThreadPoolExecutor(max_workers=total_workers) as pool:
+        futs = []
+        slot = 0
+        if contracts:
+            futs.append(pool.submit(_contract_worker, slot))
+            slot += 1
+        for _ in range(total_workers - slot):
+            futs.append(pool.submit(_unit_worker, slot))
+            slot += 1
         for fut in futs:
             fut.result()
 
@@ -246,10 +258,10 @@ def _run_pytest_sharded(cmd: list[str], env: dict[str, str], folder: Path, worke
     first_error = 0
     total_passed = 0
     total_skipped = 0
-    for batch_idx, rc, stdout, stderr, report, _ in results:
+    for batch_idx, kind, rc, stdout, stderr, report, _ in results:
         if rc != 0:
             first_error = first_error or rc
-            print(f"\n--- 批次 {batch_idx} 输出（退出码 {rc}）---", flush=True)
+            print(f"\n--- {kind} 批次 {batch_idx} 输出（退出码 {rc}）---", flush=True)
             if stdout:
                 print(stdout.rstrip(), flush=True)
             if stderr:
@@ -261,10 +273,10 @@ def _run_pytest_sharded(cmd: list[str], env: dict[str, str], folder: Path, worke
         if skipped:
             for line in stdout.splitlines():
                 if line.startswith("SKIPPED "):
-                    print(f"  [批次 {batch_idx}] {line}", flush=True)
+                    print(f"  [{kind} 批次 {batch_idx}] {line}", flush=True)
     if first_error:
         return first_error, 0
-    print(f"用例通过 {total_passed}，跳过或待办 {total_skipped}（{actual_workers} worker / {len(batches)} 批次并行）")
+    print(f"用例通过 {total_passed}，跳过或待办 {total_skipped}（{total_workers} worker / {total_batches} 批次并行）")
     if not total_passed:
         print("没有实际执行的测试用例。")
         return 1, total_skipped
@@ -299,7 +311,8 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):
         pass
-    default_workers = min(4, max(1, os.cpu_count() or 1))
+    cap = 3 if os.environ.get("CI") else 4
+    default_workers = min(cap, max(1, os.cpu_count() or 1))
     ap = argparse.ArgumentParser(description="按清单运行完整自动检查")
     ap.add_argument("--list", action="store_true", help="只列出会跑哪些、各查什么")
     ap.add_argument("--keep-going", action="store_true", help="失败也继续，最后汇总")
