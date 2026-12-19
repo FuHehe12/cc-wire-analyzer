@@ -6,7 +6,7 @@ import {businessLabel} from './discovery.mjs';
 import {fidelityBadge} from './fidelity.mjs';
 function cell(step,key,state,t){
   const row=requestRow(step,state.language),star=row.star.value;
-  if(key==='annotation')return state.authorized&&state.contracts.has('ui.annotation.save')?`<button type="button" data-action="star" data-value="${e(step.step_id)}" aria-label="${t(star?'remove_star':'add_star')}">${star?'★':'☆'}</button>`:star?'★':'·';
+  if(key==='annotation')return state.authorized&&state.contracts.has('ui.annotation.save')?`<button type="button" class="star-btn ${star?'is-starred':''}" data-action="star" data-value="${e(step.step_id)}" aria-label="${t(star?'remove_star':'add_star')}">${star?'★':'☆'}</button>`:star?'★':'·';
   if(key==='started_at')return e(new Date(step.started_at).toLocaleTimeString(state.language));
   if(key==='status')return `<span class="status ${e(step.status)}">${e(state.discovery?.vocabulary?businessLabel(state,'status',step.status):row.status.label)}</span>`;
   if(key==='kind')return e(businessLabel(state,'request_kind',step.kind));
