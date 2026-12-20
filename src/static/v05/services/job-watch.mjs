@@ -1,4 +1,5 @@
 // feature_ids: APP-02, REC-09, SEQ-05
+import {ContractError} from './schema.mjs';
 // Several query continuations may wait for the same service job.
 export function createJobWatcher({poller,read,onJob,onError,onTerminalFailure}) {
   const entries=new Map();
@@ -8,6 +9,15 @@ export function createJobWatcher({poller,read,onJob,onError,onTerminalFailure}) 
   }
   function close(id,entry) {entry.stop();entries.delete(id);}
   return Object.freeze({
+    // A shared rebuild is readable by ID but absent from the UI-owned list.
+    inspect(id,channel) {
+      const ticket=channel.begin(id);
+      return channel.settle(ticket,signal=>read(id,signal),({data})=>{
+        if(data.job_id!==id)throw new ContractError('Unexpected job identifier');
+        if(active(data)&&!entries.has(id))this.watch(data);
+        else onJob(data);
+      },onError);
+    },
     watch(job,finished=()=>{},failed=()=>{}) {
       onJob(job);
       const found=entries.get(job.job_id);

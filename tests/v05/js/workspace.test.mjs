@@ -88,6 +88,22 @@ test('a newly selected request cannot render or copy the previous request body',
   assert.ok(!html.includes('OLD_BODY_MUST_NOT_APPEAR'));
   assert.ok(!html.includes('data-action="copy"'));
 });
+test('job inspection shows the requested job alone and keeps read-only access read-only',()=>{
+  const job={operation_id:'cache.rebuild',state:'running',phase:'process',unit:'items',completed_units:1,total_units:4,cancellable:true,result_ref:null,object_ref:{type:'cache'},error:null};
+  const jobs=['unrelated','job-to-inspect'].map(job_id=>({...job,job_id}));
+  const contracts=createContracts(guide([operation('ui.jobs.list','GET','/api/ui/jobs',{audience:'ui'}),
+    operation('ui.jobs.cancel','POST','/api/ui/jobs/{id}/cancel',{audience:'ui'})]));
+  const state={view:'jobs',inspectedJobId:'job-to-inspect',jobs,contracts,list:{pages:[]},lines:[],filters:{}};
+  for(const language of ['zh','en','ja']){
+    const html=renderWorkspace({...state,language,authorized:false});
+    assert.ok(html.includes('job-to-inspect')&&html.includes('1 / 4')&&!html.includes('unrelated'));
+    assert.ok(!html.includes('job-cancel')&&!html.includes('job-retry'));
+    const authorized=renderWorkspace({...state,language,authorized:true});
+    assert.ok(authorized.includes(ui('all_jobs',language))&&!html.includes(ui('all_jobs',language)));
+    const all=renderWorkspace({...state,language,inspectedJobId:null,authorized:true});
+    assert.ok(all.includes('unrelated')&&all.includes('job-to-inspect'));
+  }
+});
 test('formal workspace renders every language without interpreting recorded markup', () => {
   const hostile='<img src=x onerror="alert(1)">';
   const registry=createContracts(guide());

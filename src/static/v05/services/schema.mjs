@@ -34,8 +34,9 @@ function dateValid(value, full) {
   date.setUTCFullYear(year);
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day && (!full || Number.isFinite(Date.parse(value)));
 }
+export const isUuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 function formatValid(format, value) {
-  if (format === 'uuid') return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  if (format === 'uuid') return isUuid(value);
   if (format === 'date-time') return dateValid(value, true);
   if (format === 'date') return dateValid(value, false);
   try { new URL(value, format === 'uri-reference' ? 'http://schema.invalid/' : undefined); return true; } catch { return false; }

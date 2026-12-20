@@ -1,6 +1,7 @@
 // feature_ids: APP-02, APP-04, NFR-07, NFR-08
 import {freezeJson} from '../core/json.mjs';
-import {ContractError} from './schema.mjs';
+import {ContractError, isUuid} from './schema.mjs';
+import {ui} from '../i18n/workspace.mjs';
 
 export class TransportError extends Error {
   constructor(code) { super(code); this.name = 'TransportError'; this.code = code; }
@@ -33,13 +34,18 @@ export function errorPresentation(error, {language, errorCatalog, actionCatalog,
   const {error: body, request_id: requestId} = error.envelope;
   const translations = errorCatalog.find(item => item.code === body.code)?.messages || {};
   const local = translations[language];
-  const title = local || body.message || fallback;
+  let title = local || body.message || fallback;
   const action = body.action;
   const definition = actionCatalog.find(item => item.kind === action?.kind);
   let recovery = null;
   if (definition && action.kind !== 'none' && implementedActions.has(action.kind) && action.params && typeof action.params === 'object' && !Array.isArray(action.params)) {
     const parameters = Object.entries(action.params);
     if (parameters.every(([key, value]) => definition.params.includes(key) && safeParameter(key, value))) recovery = freezeJson({kind: action.kind, params: action.params, label: definition.labels?.[language] || action.kind});
+  }
+  if (recovery?.kind === 'inspect_job' && Object.hasOwn(recovery.params, 'job_id')) {
+    const id = recovery.params.job_id;
+    if (!isUuid(id) || (Object.hasOwn(body.details, 'job_id') && body.details.job_id !== id)) recovery = null;
+    else if (body.code === 'busy' && body.details.reason === 'cache_rebuilding') title = ui('rebuild_running', language);
   }
   return {title, reason: local && body.message && !Object.values(translations).includes(body.message) ? body.message : null, code: body.code, requestId, details: body.details, recovery};
 }

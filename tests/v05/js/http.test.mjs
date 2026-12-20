@@ -6,6 +6,7 @@ import {once} from 'node:events';
 import {createApiClient, createWriteIntent} from '../../../src/static/v05/services/http.mjs';
 import {createContracts} from '../../../src/static/v05/services/contracts.mjs';
 import {ApiError, errorPresentation} from '../../../src/static/v05/services/errors.mjs';
+import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
 import {runtimeIntent, deletionIntent} from '../../../src/static/v05/services/mutations.mjs';
 import {contracts, operation, guide, response, envelope, errorEnvelope, uuid, token, deferred, object} from './support.mjs';
 
@@ -118,6 +119,30 @@ test('known local error title wins while the server reason and request id remain
   assert.equal(view.recovery.kind, 'refresh_state');
   const unsafe = new ApiError(errorEnvelope('revision_conflict', {kind: 'refresh_state', params: {url: 'https://attacker.test'}}), 409);
   assert.equal(errorPresentation(unsafe, {language: 'zh', errorCatalog: catalog.errors, actionCatalog: catalog.actions, fallback: '失败'}).recovery, null);
+});
+
+test('a rebuild points to its job without relabelling unrelated busy responses',()=>{
+  const job=uuid(),messages={zh:'忙',en:'Busy',ja:'使用中'};
+  const actionCatalog=[{kind:'inspect_job',params:['job_id'],labels:{zh:'查看任务',en:'Inspect job',ja:'処理を確認'}}];
+  function present(language,reason,job_id=job){
+    const value=errorEnvelope('busy',{kind:'inspect_job',params:{job_id}});
+    value.error.details={reason,job_id:job};
+    return errorPresentation(new ApiError(value,409),{language,actionCatalog,errorCatalog:[{code:'busy',messages}]});
+  }
+  for(const language of ['zh','en','ja']){
+    const view=present(language,'cache_rebuilding');
+    assert.equal(view.title,ui('rebuild_running',language));
+    assert.equal(view.code,'busy');
+    assert.equal(view.requestId,'test-request');
+    assert.equal(view.reason,'Specific server explanation');
+    assert.equal(view.recovery.params.job_id,job);
+    assert.equal(present(language,'storage_locked').title,messages[language]);
+    for(const bad of ['../wrong','..','invalid',job.replace('1','2')]){
+      const invalid=present(language,'cache_rebuilding',bad);
+      assert.equal(invalid.recovery,null);
+      assert.equal(invalid.title,messages[language]);
+    }
+  }
 });
 
 test('a default server translation is not repeated as a foreign-language reason', () => {

@@ -56,7 +56,7 @@ let disposeEditing=null,disposeSplitResize=null,navigation=null,preferenceSaver=
 let disposed=false, api, polling, jobWatcher, copyAbort=null, renderBusy=false, selectionEpoch=0;
 const actionsInFlight=new Map(), uncertainWrites=new Map();
 const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone;
-const channels={list:createReadChannel(),sessions:createReadChannel(),conversation:createReadChannel(),graph:createReadChannel(),storage:createReadChannel(),usage:createReadChannel()};
+const channels={jobs:createReadChannel(),list:createReadChannel(),sessions:createReadChannel(),conversation:createReadChannel(),graph:createReadChannel(),storage:createReadChannel(),usage:createReadChannel()};
 const list=()=>({status:'idle',pages:[],next:null});
 const localDate=date=>new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,23);
 const today=new Date(); today.setHours(0,0,0,0); const tomorrow=new Date(today);tomorrow.setDate(tomorrow.getDate()+1);
@@ -198,7 +198,8 @@ async function analysisSource(id,key,part=null) {
 }
 async function loadSystem(){if(!state.authorized||!available('ui.system.info'))return;state.systemStatus='loading';render();try{state.system=await api.read('ui.system.info');state.systemStatus='ready';}catch(error){state.systemStatus='error';throw error;}finally{scheduleRender();}}
 async function refreshRuntime(){const page=await api.read('runtime.get');state.runtime=page.data;scheduleRender();return page.data;}
-async function navigate(view) {
+async function navigate(view,jobId=null) {
+  channels.jobs.cancel();state.inspectedJobId=view==='jobs'&&jobId&&available('jobs.get')?jobId:null;
   if(['analysis','setup'].includes(view))view=groupEntry(view,state);const group=navGroup(view);if(group==='analysis'||group==='setup')state.lastView={...state.lastView,[group]:view};copyAbort?.abort();state.full=false;state.view=view;state.error=null;if(['requests','sessions'].includes(view))preferenceSaver?.save();render();
   if(view==='settings'){state.retentionController.sync(state.settings);state.connectionsController.sync();state.connectionsController.load().catch(fail);if(state.authorized)await Promise.all([state.updatesController.load(),loadSystem()]);}
   if(view==='connect'){await Promise.all([state.contracts.has('clients.list')?state.clientsController.load():null,state.connectionsController.load()]);}
@@ -207,7 +208,8 @@ async function navigate(view) {
   if(Object.hasOwn(analysisOperations,view)&&!state.analysis[view]?.pages.length&&!['search','compare'].includes(view))await runAnalysis(view);
   if(view==='snapshots'&&available('snapshots.list'))await state.snapshotController.list({q:state.snapshotQuery});
   if(view==='data'&&state.authorized)await Promise.all([loadManagement('storage'),loadManagement('usage')]);
-  if(view==='jobs'&&state.authorized&&available('ui.jobs.list')){const page=await api.read('ui.jobs.list');state.jobs=page.data;scheduleRender();}
+  if(view==='jobs'&&state.inspectedJobId)return jobWatcher.inspect(state.inspectedJobId,channels.jobs);
+  if(view==='jobs'&&state.authorized&&available('ui.jobs.list'))await channels.jobs.settle(channels.jobs.begin('list'),signal=>api.read('ui.jobs.list',{signal}),page=>{state.jobs=page.data;scheduleRender();},fail);
 }
 async function loadManagement(kind,append=false) {
   const operation=kind==='storage'?'ui.storage.catalog':'ui.usage.get';if(!state.authorized||!available(operation))return;
@@ -256,7 +258,7 @@ async function action(name,value,element) {
   if(name==='preferences-restore'){if(preferenceSaver?.restore())loadList(state.view==='sessions'?'sessions':'list').catch(fail);return;}
   if(name==='column-move'){editDisplay(state,'move',Number(element.dataset.offset),value);preferenceSaver?.save();render();return;}
   if(name==='view')return navigate(value);
-  if(name==='recover'&&state.recovery){const kind=state.recovery.kind,handledError=state.error,view={open_settings:'settings',open_client_setup:'connect',open_storage:'data',inspect_job:'jobs',review_outcome:'jobs'}[kind];state.recovery=null;if(view)return navigate(view);if(kind==='refresh_state'){await refreshRuntime();if(state.error===handledError)state.error=null;render();return;}if(['restart_query','retry_later'].includes(kind))return action('refresh','',element);if(kind==='adjust_range'){document.getElementById('since')?.focus();return;}if(kind==='split_input')return navigate('settings');}
+  if(name==='recover'&&state.recovery){const {kind,params}=state.recovery,handledError=state.error,view={open_settings:'settings',open_client_setup:'connect',open_storage:'data',inspect_job:'jobs',review_outcome:'jobs'}[kind];state.recovery=null;if(view)return navigate(view,kind==='inspect_job'?params.job_id:null);if(kind==='refresh_state'){await refreshRuntime();if(state.error===handledError)state.error=null;render();return;}if(['restart_query','retry_later'].includes(kind))return action('refresh','',element);if(kind==='adjust_range'){document.getElementById('since')?.focus();return;}if(kind==='split_input')return navigate('settings');}
   if(name==='annotation-open')return state.annotationController.open(state.selected.id);
   if(name==='annotation-close')return state.annotationController.hide();
   if(name==='special-part'){const options=continuation(state.contracts,'steps.part',value,location.origin);return selectContentPart(state.controllers,state.cache,{stepId:options.path.id,partId:options.path.part,field:options.params.field,snapshotId:options.params.snapshot_id});}
