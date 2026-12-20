@@ -3,7 +3,10 @@
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
+import errno
 from pathlib import Path
+import sys
+from time import sleep
 from uuid import UUID, uuid4
 
 from ccwa.app.files import HomeLock, current_user_sid, read_json, write_json, write_bytes
@@ -26,9 +29,21 @@ def canonical(value):
     return result
 
 
+def read_install_state(home):
+    """Windows open() may briefly return EACCES during atomic replacement."""
+    path = home / "updates/install-state.json"
+    for attempt in range(3):
+        try:
+            return read_json(path)
+        except PermissionError as error:
+            if sys.platform != "win32" or error.errno != errno.EACCES or attempt == 2:
+                raise
+            sleep(.025)
+
+
 def install_status(home):
     try:
-        value = read_json(home/"updates"/"install-state.json")
+        value = read_install_state(home)
         if not value:
             return {"install_phase": None, "install_error": None, "recovery_required": False}
         if not isinstance(value.get("phase"), str) or value["phase"] not in PHASES:
@@ -71,7 +86,7 @@ def fail_pending(home, expected, reason, *, plan=None):
         if blocked:
             return True
         path = root/"install-state.json"
-        state = read_json(path)
+        state = read_install_state(home)
         if (state and state == expected and state.get("phase") not in TERMINAL | {"recovery_required"}
                 and (plan is None or read_json(root/"install.json") == plan)):
             write_json(path, state | {"phase": "recovery_required", "error": reason}, current_user_sid())
@@ -128,7 +143,7 @@ class InstallJournal:
         if not self.target.is_absolute() or self.target.is_symlink() or self.target.resolve() != self.target:
             raise AppError("integrity_failed", details={"reason": "install_target_changed"})
         self._plan = deepcopy(self.plan)
-        self.state = read_json(self.path)
+        self.state = read_install_state(self.home)
         self._saved = deepcopy(self.state)
         if self.state and (self.state.get("ticket") != self.ticket or self.state.get("phase") not in PHASES):
             raise AppError("revision_conflict", details={"reason": "install_journal_changed"})
@@ -140,7 +155,7 @@ class InstallJournal:
             raise ValueError("Invalid install phase")
         # Callers hold the worker lock (or both locks). A stale handle must
         # never publish over a newer ticket or another phase of this ticket.
-        if read_json(self.path) != self._saved or read_json(self.root/"install.json") != self._plan:
+        if read_install_state(self.home) != self._saved or read_json(self.root/"install.json") != self._plan:
             raise AppError("revision_conflict", details={"reason": "install_journal_changed"})
         state = self.state | values | {"phase": phase}
         if error is not None:
@@ -151,7 +166,7 @@ class InstallJournal:
         self.state, self._saved = state, deepcopy(state)
 
     def refresh(self):
-        state = read_json(self.path)
+        state = read_install_state(self.home)
         if (not state or state.get("ticket") != self.ticket or state.get("phase") not in PHASES
                 or read_json(self.root/"install.json") != self._plan):
             raise AppError("integrity_failed", details={"reason": "install_journal_changed"})

@@ -9,8 +9,9 @@ import sys
 import traceback
 from uuid import uuid4
 
-from ccwa.app.files import current_user_sid, private_file, read_json, write_json
-from ccwa.app.update_journal import InstallJournal, TERMINAL, canonical, fail_pending, install_lock, install_locks, install_status
+from ccwa.app.files import current_user_sid, private_file, write_json
+from ccwa.app.update_journal import (InstallJournal, TERMINAL, canonical, fail_pending, install_lock,
+                                     install_locks, install_status, read_install_state)
 from ccwa.app.update_process import ProcessIdentity
 from ccwa.app.updates import file_digest
 from ccwa.core.errors import AppError
@@ -153,7 +154,7 @@ def recover_pending(config):
     if not getattr(sys, "frozen", False):
         return False
     try:
-        state = read_json(config.home/"updates"/"install-state.json")
+        state = read_install_state(config.home)
         if not state or state.get("phase") == "recovery_required":
             return False
         if state.get("phase") in TERMINAL:

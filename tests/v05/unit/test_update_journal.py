@@ -1,9 +1,11 @@
 """Install journal ownership and durability under independent process failure."""
+import errno
 import json
 from pathlib import Path
 import subprocess
 import sys
 from time import monotonic, sleep
+from unittest.mock import Mock, call
 from uuid import uuid4
 
 import pytest
@@ -13,6 +15,41 @@ from ccwa.app.update_cleanup import cleanup_terminal
 from ccwa.app.update_journal import InstallJournal, begin_install, fail_pending, install_locks
 from ccwa.core.errors import AppError
 from test_update_transaction import install_fixture
+
+
+def test_windows_install_state_retry_reads_new_phase_and_rechecks_ticket(install_fixture, monkeypatch):
+    config, journal, _, _ = install_fixture
+    current = journal.state | {"phase": "completed"}
+    denied = PermissionError(errno.EACCES, "busy during replacement")
+    # Windows open() can report errno 13 without a native winerror.
+    reader = Mock(side_effect=[denied, current, denied, current | {"ticket": str(uuid4())}])
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(update_journal, "read_json", reader)
+
+    assert update_journal.install_status(config.home) == {
+        "install_phase": "completed", "install_error": None, "recovery_required": False}
+    with pytest.raises(AppError) as caught:
+        journal.refresh()
+    assert caught.value.details["reason"] == "install_journal_changed"
+    assert journal.state["phase"] == "prepared"
+    assert reader.call_args_list == [call(journal.path)] * 4
+
+
+@pytest.mark.parametrize("platform,code,attempts", [
+    ("win32", errno.EACCES, 3), ("darwin", errno.EACCES, 1), ("win32", errno.EIO, 1),
+])
+def test_install_state_read_fails_closed_on_persistent_or_other_errors(
+        install_fixture, monkeypatch, platform, code, attempts):
+    _, journal, _, _ = install_fixture
+    failure = OSError(code, "cannot read install state")
+    reader = Mock(side_effect=failure)
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(update_journal, "read_json", reader)
+    with pytest.raises(OSError) as caught:
+        journal.refresh()
+    assert caught.value is failure
+    assert reader.call_args_list == [call(journal.path)] * attempts
+    assert journal.state["phase"] == "prepared"
 
 
 @pytest.mark.parametrize("change", ["ticket", "phase", "plan"])

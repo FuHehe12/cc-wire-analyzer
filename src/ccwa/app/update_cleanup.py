@@ -1,8 +1,8 @@
 # feature_ids: APP-01, NFR-02, NFR-07
 """Delete only terminal transaction artifacts whose identity still verifies."""
-from ccwa.app.files import read_json, write_json, current_user_sid
+from ccwa.app.files import write_json, current_user_sid
 from ccwa.app.update_install import _digest, _owned, _remove_stage, _verify_bundle
-from ccwa.app.update_journal import InstallJournal, TERMINAL, install_locks
+from ccwa.app.update_journal import InstallJournal, TERMINAL, install_locks, read_install_state
 from ccwa.core.errors import AppError
 
 
@@ -43,7 +43,7 @@ def cleanup_terminal(home):
 
 def cleanup_locked(home):
     """Caller holds both install locks through cleanup and any plan replacement."""
-    state = read_json(home / "updates/install-state.json")
+    state = read_install_state(home)
     if not state or state.get("archive"):
         return True
     if state.get("phase") not in TERMINAL:
@@ -55,7 +55,7 @@ def cleanup_locked(home):
         # whose new service and GUI already acknowledged health.
         reason = error.details.get("reason", error.code) if isinstance(error, AppError) else "update_cleanup_pending"
         try:
-            if read_json(home / "updates/install-state.json") == state:
+            if read_install_state(home) == state:
                 write_json(home / "updates/install-state.json", state | {"cleanup_error": reason}, current_user_sid())
         except (OSError, AppError):
             pass  # Preserve the terminal state even when cleanup cannot record its error.
