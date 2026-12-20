@@ -13,6 +13,7 @@ from ccwa.core.ids import DayRef
 from ccwa.store.db import opened, transaction, canonical
 from ccwa.store.cache_policy import touch, timeline_ready
 from ccwa.store.capture_recovery import failure_reason
+from ccwa.store.query_io import checkpoint_connection
 
 
 _SNAPSHOT_WAIT_MS = 2000
@@ -23,7 +24,7 @@ def _snapshot_transaction(store):
     # Opening the workspace starts several reads together. Each pins its own
     # snapshot in the catalog. Give only these connections time to queue.
     try:
-        with opened(store.catalog.path) as connection:
+        with checkpoint_connection(store.catalog.path) as connection:
             connection.execute(f"PRAGMA busy_timeout={_SNAPSHOT_WAIT_MS}")
             with transaction(connection):
                 yield connection

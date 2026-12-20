@@ -12,6 +12,7 @@ from uuid import uuid4
 from ccwa.core.errors import AppError, bad_parameter
 from ccwa.core.ids import parse_uuid
 from ccwa.store.db import opened, transaction, canonical, now_us, integrity, schema_version
+from ccwa.store.query_io import checkpoint_connection
 
 ARTIFACT_SCHEMA = """
 CREATE TABLE jobs(job_id TEXT PRIMARY KEY,operation_id TEXT NOT NULL,object_ref_json TEXT NOT NULL,
@@ -69,7 +70,7 @@ class ArtifactStore:
         return self
 
     def close(self):
-        # Every transaction owns and closes its connection; nothing is shared across threads.
+        # Each call or query closes its own handles. None are shared across threads.
         return None
 
     def recover(self):
@@ -185,7 +186,7 @@ class ArtifactStore:
         return result
 
     def get_job(self, job_id):
-        with opened(self.path, readonly=True) as connection:
+        with checkpoint_connection(self.path, readonly=True) as connection:
             return self._job(connection, job_id)
 
     def job_reservation(self, job_id):
@@ -211,7 +212,7 @@ class ArtifactStore:
                        "cancelling": {"cancelled", "failed", "interrupted"},
                        "interrupted": {"queued", "failed", "succeeded"},
                        "succeeded": set(), "failed": {"queued"}, "cancelled": {"queued"}}
-        with opened(self.path) as connection, transaction(connection):
+        with checkpoint_connection(self.path) as connection, transaction(connection):
             current = self._job(connection, job_id)
             if expected_revision is not None and current["revision"] != expected_revision:
                 raise AppError("revision_conflict")
@@ -257,7 +258,7 @@ class ArtifactStore:
     def put_job_part(self, job_id, part_no, input_hash, *, state, result_ref=None):
         if type(part_no) is not int or part_no < 0 or state not in ("queued", "running", "succeeded", "failed", "outcome_unknown"):
             raise bad_parameter("part", "invalid_part")
-        with opened(self.path) as connection, transaction(connection):
+        with checkpoint_connection(self.path) as connection, transaction(connection):
             row = connection.execute("SELECT * FROM job_parts WHERE job_id=? AND part_no=?", (job_id, part_no)).fetchone()
             if row and row["input_hash"] != input_hash:
                 raise AppError("revision_conflict")

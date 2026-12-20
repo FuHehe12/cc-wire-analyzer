@@ -15,6 +15,7 @@ from ccwa.core.scope import PageRequest
 from ccwa.query.cursors import canonical
 from ccwa.query.filtering import coverage
 from ccwa.query.reads import ReadService, restored_scope
+from ccwa.store.query_io import query_checkpoints
 
 
 class TimelineQueries:
@@ -91,6 +92,7 @@ class TimelineQueries:
             raise AppError("input_too_large", details={"field": "max_bytes", "reason": "job_page_budget"})
         return result
 
+    @query_checkpoints()
     def run(self, job, args):
         context = self.service.derived.get_snapshot(args["snapshot_id"])
         scope = self.service.route_scope(restored_scope(context["scope"]), args["operation"], args["path"])

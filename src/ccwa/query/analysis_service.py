@@ -17,6 +17,7 @@ from ccwa.query.cursors import canonical
 from ccwa.query.filtering import coverage
 from ccwa.query.reads import restored_scope
 from ccwa.store.analysis_cache import AnalysisCache
+from ccwa.store.query_io import query_checkpoints
 
 ROUTES = {"search.list": "/api/search", "stats.get": "/api/stats", "errors.list": "/api/errors",
           "unknowns.list": "/api/unknowns", "compare.get": "/api/compare", "tools.result": "/api/tool-calls/{id}/result",
@@ -233,6 +234,7 @@ class AnalysisService:
         return len(self.raw.catalog.list_locations(limit=33, catalog_revision=context["catalog_revision"],
             resolved_days=context["resolved_days"])) > 32
 
+    @query_checkpoints()
     def run(self, job, args, *, projections=None):
         from ccwa.query.analysis_scan import scan
         from ccwa.query.analysis_compare import comparison

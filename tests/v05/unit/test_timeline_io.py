@@ -62,6 +62,77 @@ def test_timeline_value_cache_is_bounded_local_and_still_checks_for_cancellation
     assert stopped.value.details["reason"] == "timeline_cancelled"
 
 
+@pytest.mark.parametrize("operation", ["sessions.list", "search.list"])
+def test_query_checkpoints_reuse_writers_but_commit_each_change(system, monkeypatch, operation):
+    from threading import get_ident
+    from ccwa.query.analysis_service import AnalysisService
+    from ccwa.query.jobs import JobManager
+    from ccwa.query.timeline_jobs import TimelineQueries
+    from ccwa.store import db
+    from test_timeline_store import publish
+
+    record(system)
+    publish(system)
+    raw, artifacts, derived, *_ = system
+    writers = {raw.catalog.path: [], artifacts.path: []}
+    service = AnalysisService if operation == "search.list" else TimelineQueries
+    original, connect = service.run, db.connect
+
+    def measured(self, job, args):
+        worker = get_ident()
+        def count(path, *, readonly=False):
+            connection = connect(path, readonly=readonly)
+            if get_ident() == worker and not readonly and path in writers:
+                commits = []
+                connection.set_trace_callback(lambda sql: commits.append(sql) if sql == "COMMIT" else None)
+                writers[path].append((connection, commits))
+            return connection
+        with monkeypatch.context() as scope:
+            scope.setattr(db, "connect", count)
+            value = original(self, job, args)
+        for entries in writers.values():
+            for connection, _ in entries:
+                with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+                    connection.execute("SELECT 1")
+        return value
+
+    monkeypatch.setattr(service, "run", measured)
+    monkeypatch.setattr(service, "should_defer", lambda *args: True)
+    jobs = JobManager(artifacts)
+    reads = ReadService(raw, derived, artifacts, jobs=jobs)
+    analysis = AnalysisService(reads, jobs).start()
+    jobs.start()
+    try:
+        args = {"since": "2026-01-01T00:00:00Z", "until": "2027-01-01T00:00:00Z"}
+        page = analysis.read(operation, args | {"q": "hello"}) if operation == "search.list" else reads.read(operation, args)
+        assert jobs.wait_idle(20)
+        assert jobs.get(page["data"]["job"]["job_id"])["state"] == "succeeded"
+        assert [len(entries) for entries in writers.values()] == [1, 1]
+        assert all(len(entries[0][1]) >= 2 for entries in writers.values())
+    finally:
+        jobs.close()
+
+
+def test_checkpoint_rollback_is_private_and_closes_handles_on_failure(tmp_path):
+    from ccwa.store.db import transaction
+    from ccwa.store.query_io import checkpoint_connection, query_checkpoints
+
+    path = tmp_path / "progress.sqlite"
+    with pytest.raises(RuntimeError, match="interrupt"), query_checkpoints():
+        with checkpoint_connection(path) as writer, transaction(writer):
+            writer.execute("CREATE TABLE progress(step INTEGER)")
+        with checkpoint_connection(path) as same, transaction(same):
+            assert same is writer
+            same.execute("INSERT INTO progress VALUES(1)")
+            with checkpoint_connection(path) as nested:
+                assert nested.execute("SELECT * FROM progress").fetchall() == []
+            raise RuntimeError("interrupt")
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        writer.execute("SELECT 1")
+    with checkpoint_connection(path, readonly=True) as fresh:
+        assert fresh.execute("SELECT * FROM progress").fetchall() == []
+
+
 def test_batched_annotations_share_connection_and_keep_frozen_revision(system, monkeypatch):
     handles = [record(system) for _ in range(3)]
     artifacts = system[1]

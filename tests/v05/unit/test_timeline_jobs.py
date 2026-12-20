@@ -86,6 +86,35 @@ def test_failed_query_resumes_saved_scan_position_without_duplicates(system, mon
         manager.close()
 
 
+def test_cancel_from_another_thread_is_visible_between_scan_batches(system, monkeypatch):
+    from threading import Event
+
+    record(system)
+    publish(system)
+    manager, reads = assemble(system)
+    original, saved, resume = reads.timeline.scan, Event(), Event()
+    def held(*args, **kwargs):
+        for part in original(*args, **kwargs):
+            yield part
+            saved.set()
+            assert resume.wait(20)
+    monkeypatch.setattr(reads.timeline, "scan", held)
+    try:
+        page = reads.read("sessions.list", {"client_session_id": "s"})
+        jid = page["data"]["job"]["job_id"]
+        assert saved.wait(20)
+        current = manager.get(jid)
+        assert current["completed_units"] == 1 and len(system[1].list_job_parts(jid)) == 1
+        assert manager.cancel(jid, expected_revision=current["revision"])["state"] == "cancelling"
+        resume.set()
+        assert manager.wait_idle(20)
+        assert manager.get(jid)["state"] == "cancelled"
+        assert not system[1].get_job_part(jid, 1)
+    finally:
+        resume.set()
+        manager.close()
+
+
 def test_keyword_search_uses_full_visible_input_not_only_preview(system):
     request = {"model": "synthetic", "max_tokens": 20,
                "messages": [{"role": "user", "content": "a"*600+"needle😀"}]}
