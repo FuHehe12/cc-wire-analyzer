@@ -252,6 +252,8 @@ def erase_generation(store, day, generation_id):
             for document in derived.execute("SELECT document_id,text FROM search_documents WHERE generation_id=?", (generation_id,)):
                 derived.execute("INSERT INTO search_fts(search_fts,rowid,text) VALUES('delete',?,?)", tuple(document))
             derived.execute("DELETE FROM search_occurrences WHERE generation_id=?", (generation_id,))
+            if derived.execute("SELECT 1 FROM sqlite_master WHERE name='search_steps'").fetchone():
+                derived.execute("DELETE FROM search_steps WHERE generation_id=?", (generation_id,))
             derived.execute("DELETE FROM search_documents WHERE generation_id=?", (generation_id,))
         derived.execute("DELETE FROM content_chunks WHERE generation_id=?", (generation_id,))
         derived.execute("DELETE FROM contents WHERE generation_id=?", (generation_id,))

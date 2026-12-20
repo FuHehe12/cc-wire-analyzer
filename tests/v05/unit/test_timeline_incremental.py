@@ -202,8 +202,21 @@ def test_incremental_protocol_reads_changed_exchanges_including_late_response(sy
     new = store.get_generation(day)
     assert store.read_entity(day, "protocol", pending.step_id, new)["normalized"]["coverage"]["state"] == "complete"
     assert store.read_entity(day, "protocol", pending.step_id, partial)["normalized"]["coverage"]["state"] != "complete"
-    assert list(SearchIndex(store).candidates(day, new, ["late response"], step_id=pending.step_id))
-    assert not list(SearchIndex(store).candidates(day, old, ["late response"], step_id=pending.step_id))
+    index = SearchIndex(store)
+    assert list(index.candidates(day, new, ["late response"], step_id=pending.step_id))
+    assert not list(index.candidates(day, old, ["late response"], step_id=pending.step_id))
+    assert index.indexed_parts(day, old, step_id=pending.step_id, zones=["response.text"]) == 0
+    assert index.indexed_parts(day, new, step_id=pending.step_id, zones=["response.text"]) == 1
+
+    # An older program can update this step without publishing its new summary.
+    from ccwa.store.db import opened
+    with opened(store._path(day)) as db:
+        db.execute("""DELETE FROM search_steps WHERE generation_id=? AND step_id=? AND revision=(
+            SELECT max(revision) FROM search_steps WHERE generation_id=? AND step_id=?)""",
+            (new["generation_id"], pending.step_id)*2)
+    index = SearchIndex(store)
+    assert index.indexed_parts(day, new, step_id=pending.step_id, zones=["response.text"]) == 1
+    assert list(index.candidates(day, new, ["late response"], step_id=pending.step_id))
 
 
 def test_chat_usage_is_frozen_at_publication_even_after_the_response_is_saved(system):

@@ -176,6 +176,33 @@ def test_search_index_coverage_does_not_mean_only_matching_candidates(system, an
     assert missing["data"]["index_coverage"]["indexed_parts"] == 1
 
 
+def test_rare_search_reads_only_possible_occurrences_but_counts_every_step(system, analysis, monkeypatch):
+    import sqlite3
+
+    for word in ("ordinary", "unrelated", "ordinary"):
+        record(system, request=request(word))
+    chosen = record(system, request=request("x"*4095+"斑马线"))
+    publish(system)
+    queries, connect = [], sqlite3.connect
+
+    def traced(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        connection.set_trace_callback(lambda sql: queries.append(sql)
+            if "FROM search_occurrences" in sql else None)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", traced)
+    result = completed(analysis, "search.list", {"q": "斑马线", "zone": ["request", "request.text"]})
+    assert [(i["step_id"], i["start_char"]) for i in result["data"]["items"]] == [(chosen.step_id, 4095)]
+    assert result["coverage"]["scanned"] == 4
+    assert result["data"]["index_coverage"]["indexed_parts"] == 12  # text, model and max_tokens, once each
+    assert len(queries) == 1 and chosen.step_id in queries[0]
+    queries.clear()
+    missing = completed(analysis, "search.list", {"q": "稀有字", "zone": ["request.text"]})
+    assert not missing["data"]["items"] and missing["data"]["index_coverage"]["indexed_parts"] == 4
+    assert not queries
+
+
 def test_error_exact_groups_full_samples_parameter_missing_and_unknown_evidence(system, analysis):
     for index in range(7):
         record(system, request=request(**({"temperature": 1} if index < 6 else {}), extra_shape={"unknown": True}),

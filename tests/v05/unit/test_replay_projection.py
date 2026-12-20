@@ -21,7 +21,7 @@ def test_repeated_content_probes_once_per_batch_keeps_all_search_occurrences(sys
     def traced(*args, **kwargs):
         with open_db(*args, **kwargs) as db:
             db.set_trace_callback(lambda sql: probes.append(sql) if
-                sql.startswith("SELECT 1 FROM search_documents") else None)
+                sql.startswith("SELECT document_id FROM search_documents") else None)
             yield db
 
     monkeypatch.setattr(search, "opened", traced)
@@ -36,6 +36,37 @@ def test_repeated_content_probes_once_per_batch_keeps_all_search_occurrences(sys
         distinct = db.execute("SELECT count(DISTINCT content_hash) FROM search_documents").fetchone()[0]
         assert 1 < distinct < db.execute("SELECT count(*) FROM search_occurrences").fetchone()[0]
     assert len(probes) == distinct
+
+
+def test_search_without_step_summary_preserves_results_and_does_not_migrate_on_read(system):
+    raw, _, store = system[:3]
+    handle = record(system)
+    publish(system)
+    day = DayRef(raw.source_id, handle.day)
+    root = store.get_generation(day)
+    with search.opened(store._path(day)) as db:
+        assert db.execute("SELECT COUNT(*) FROM search_steps WHERE step_id=?", (handle.step_id,)).fetchone()[0]
+        db.execute("DROP TABLE search_steps")
+    idx = search.SearchIndex(store)
+    assert idx.indexed_parts(day, root, step_id=handle.step_id, zones=["request.text"]) == 1
+    assert len(list(idx.candidates(day, root, ["hello"], step_id=handle.step_id))) == 1
+    with search.opened(store._path(day), readonly=True) as db:
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='search_steps'").fetchone()
+
+
+@pytest.mark.parametrize("limit", ["MAX_STEP_DOCUMENTS", "MAX_CANDIDATE_CHUNKS"])
+def test_search_over_summary_bounds_falls_back_to_original_positions(system, monkeypatch, limit):
+    monkeypatch.setattr(search, limit, 0)
+    raw, _, store = system[:3]
+    handle = record(system)
+    publish(system)
+    day = DayRef(raw.source_id, handle.day)
+    root = store.get_generation(day)
+    idx = search.SearchIndex(store)
+    assert idx.indexed_parts(day, root, step_id=handle.step_id, zones=["request.text"]) == 1
+    hits = list(idx.candidates(day, root, ["hello"], step_id=handle.step_id))
+    assert len(hits) == 1 and hits[0]["zone"] == "request.text"
+    assert "".join(idx.chunks(day, root, hits[0]["read_ref"])) == "hello"
 
 
 def test_nested_dto_and_mapping_projection_preserves_scalars_and_ownership():

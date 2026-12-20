@@ -57,7 +57,7 @@ def test_retained_snapshot_does_not_block_unrelated_old_generation_and_private_r
     tick(raw, store)
     assert ids(store, day) == {spare["generation_id"], newest["generation_id"]}
     with opened(store._path(day), readonly=True) as db:
-        for table in ("search_documents", "search_occurrences", "entities", "contents", "content_chunks", "revisions"):
+        for table in ("search_documents", "search_occurrences", "search_steps", "entities", "contents", "content_chunks", "revisions"):
             assert not db.execute(f"SELECT 1 FROM {table} WHERE generation_id IN (?,?)",
                                   (old["generation_id"], middle["generation_id"])).fetchone()
         assert db.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"

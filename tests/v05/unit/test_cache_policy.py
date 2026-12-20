@@ -137,6 +137,6 @@ def test_retiring_private_generation_also_removes_fts_occurrences(system):
         assert connection.execute("SELECT COUNT(*) FROM search_documents WHERE generation_id=?", (generation,)).fetchone()[0] > 0
     store.retire_generation(day, generation)
     with opened(store._path(day), readonly=True) as connection:
-        for table in ("search_documents", "search_occurrences"):
+        for table in ("search_documents", "search_occurrences", "search_steps"):
             assert connection.execute(f"SELECT COUNT(*) FROM {table} WHERE generation_id=?", (generation,)).fetchone()[0] == 0
     assert store.get_generation(day) == live
