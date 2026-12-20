@@ -89,6 +89,9 @@ def test_force_kill_interrupts_connection_then_restart_restores_owned_config(ser
     if occupied_previous_port:
         assert restarted.ready["port"] != server.ready["port"]
         assert restored["proxy_url"] != selected["proxy_url"]
+    else:
+        assert restarted.ready["port"] == server.ready["port"]
+        assert restored["proxy_url"] == selected["proxy_url"]
     with httpx.Client(trust_env=False, timeout=5) as client:
         if occupied_previous_port:
             # The previous port now belongs to another verified, isolated service.

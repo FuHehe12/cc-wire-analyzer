@@ -153,6 +153,9 @@ class Services:
             try:
                 if sys.platform == "win32":
                     listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                else:
+                    # On POSIX an old connection in TIME_WAIT can outlive the service.
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 listener.bind(("127.0.0.1", port))
                 listener.setblocking(False)
                 listener.listen(128)

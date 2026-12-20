@@ -1,8 +1,11 @@
 """Path isolation, boot-scoped capability and runtime gates."""
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pytest
 
+from ccwa.app import services
 from ccwa.app.auth import ControlSessions
 from ccwa.app.config import load_config
 from ccwa.app.discovery import valid_record
@@ -86,6 +89,20 @@ def test_a008_runtime_writes_cannot_overwrite_protected_client_file(tmp_path, re
 def test_a001_invalid_port_rejected_before_start(tmp_path, value):
     with pytest.raises(AppError):
         load_config(configuration(tmp_path), user_home=tmp_path / "user", temp_home=tmp_path, port=value)
+
+
+@pytest.mark.parametrize("platform,option", [
+    ("darwin", "SO_REUSEADDR"), ("linux", "SO_REUSEADDR"), ("win32", "SO_EXCLUSIVEADDRUSE"),
+])
+def test_bind_sets_platform_option_before_listening(tmp_path, monkeypatch, platform, option):
+    config = load_config(configuration(tmp_path), user_home=tmp_path / "user", temp_home=tmp_path, port=5100)
+    sockets = Mock()
+    monkeypatch.setattr(services, "socket", sockets)
+    monkeypatch.setattr(services, "sys", SimpleNamespace(platform=platform))
+    listener = services.Services(config, Mock())._bind()
+    expected = (sockets.SOL_SOCKET, getattr(sockets, option), 1)
+    listener.setsockopt.assert_called_once_with(*expected)
+    assert listener.method_calls[:2] == [call.setsockopt(*expected), call.bind(("127.0.0.1", 5100))]
 
 
 def test_a004_sessions_expire_on_monotonic_time_and_detach_is_idempotent():
