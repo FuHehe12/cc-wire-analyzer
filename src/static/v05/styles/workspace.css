@@ -184,9 +184,12 @@ input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover:not(:dis
 .file-picker { display: inline-flex; gap: var(--size-8); align-items: center; padding: var(--size-6) var(--size-10); cursor: pointer; border-radius: var(--size-6); }
 .file-picker input { max-width: var(--size-202); }
 .snapshot-tools { padding: var(--size-8) var(--size-10); border-bottom: var(--size-1) solid var(--line); }
-.transfer-status { flex: 0 1 auto; overflow: auto; max-height: 42vh; background: var(--surface-soft); border-bottom: var(--size-1) solid var(--line); }
-.transfer-status>section { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-10); padding: var(--size-8) var(--size-16); }
-.transfer-status>.review-preview { display: block; }
+.transfer-status { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; max-height: 42vh; background: var(--surface-soft); border-bottom: var(--size-1) solid var(--line); }
+.transfer-details { min-height: 0; overflow: auto; overflow-wrap: anywhere; }
+.transfer-details>section,.transfer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-10); padding: var(--size-8) var(--size-16); }
+.transfer-details>.review-preview { display: block; }
+.transfer-actions { flex: none; border-top: var(--size-1) solid var(--line); }
+.transfer-actions>span:first-child { flex: 1 1 var(--size-140); }
 .review-preview h2 { font-size: var(--size-15); margin: 0; }
 .preview-objects { max-height: var(--size-140); overflow: auto; overflow-wrap: anywhere; background: var(--surface); padding: var(--size-8); border: var(--size-1) solid var(--line); border-radius: var(--size-6); }
 .review-preview pre { max-height: var(--size-140); overflow: auto; white-space: pre-wrap; }

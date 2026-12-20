@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {createManagementController,reviewPreview} from '../../../src/static/v05/services/management.mjs';
 import {chooseFileSink,BROWSER_SAVE_LIMIT} from '../../../src/static/v05/services/save-file.mjs';
 import {rawTo} from '../../../src/static/v05/services/download.mjs';
@@ -35,6 +36,24 @@ test('delete preview shows frozen source name and origin, safely in every langua
     assert.ok(!html.includes('source_id'));
     assert.ok(html.includes('2026-09-28'));
   }
+});
+test('transfer details scroll separately from preview actions for both import and delete',()=>{
+  const css=readFileSync(new URL('../../../src/static/v05/styles/workspace.css',import.meta.url),'utf8');
+  for(const kind of ['import','delete'])for(const can_commit of [true,false]){
+    const data={...preview(),kind,can_commit,expires_at:(Date.now()+60000)*1000,
+      conflicts:can_commit?[]:[{field:'collision'}]};
+    const transfer={filename:'sample.ccwa',received:200,total:200};
+    const management={preview:data,exportFile:{filename:'sample.ccwa',size:200},
+      upload:{...transfer,state:'complete'},download:{...transfer,state:'saved'}};
+    const html=renderTransfers({language:'zh',management},key=>ui(key,'zh'));
+    assert.ok(html.includes('data-scroll="transfer-details"'));
+    const actions=html.split('</div><div class="transfer-actions">')[1];
+    assert.ok(actions&&actions.includes('management-dismiss'));
+    assert.equal(actions.match(/data-action="management-confirm"[^>]+/)[0].includes('disabled'),!can_commit);
+    assert.ok(actions.includes(ui(kind==='delete'?'delete_warning':'import_verified','zh')));
+  }
+  assert.match(css,/\.transfer-details\s*\{[^}]*overflow:\s*auto/);
+  assert.match(css,/\.transfer-actions\s*\{[^}]*flex:\s*none/);
 });
 test('pending picker cancellation is immediate, retry is independent, late destination is never opened for writing',async()=>{
   const choices=[deferred(),deferred()];let picked=0,created=0,reads=0;
