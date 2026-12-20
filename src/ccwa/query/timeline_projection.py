@@ -108,6 +108,34 @@ def changes(step, predecessor, reader):
     return result
 
 
+def result_order(result):
+    seen = result["first_seen"] or {}
+    return seen.get("utc_us") or 0, seen.get("mono_ns") or 0, result["occurrence_id"]
+
+
+def grouped_results(results, duplicates):
+    """Fold confirmed repeats within one filtered batch, only for tool totals."""
+    for result in results:
+        paired = result["paired_tool_call_ids"]
+        key = None
+        if result["duplicate_of"] is not None and result["pairing_state"] == "paired" and len(paired) == 1:
+            key = paired[0], result["duplicate_of"], result["error_marker"]
+            prior = duplicates.get(key)
+            if prior is not None:
+                prior["occurrences"] = prior.get("occurrences", 1) + 1
+                # The original can be outside the scope. Keep the first visible
+                # occurrence for the per-call size, even in a reverse scan.
+                if result_order(result) < result_order(prior):
+                    prior.update(first_seen=result["first_seen"], occurrence_id=result["occurrence_id"])
+                continue
+        item = {k: result[k] for k in ("occurrence_id", "first_seen", "duplicate_of", "paired_tool_call_ids",
+                                      "pairing_state", "candidate_tool_call_ids", "error_marker")}
+        item["content_ref"] = {"utf8_bytes": result["content_ref"]["utf8_bytes"]}
+        if key is not None:
+            duplicates[key] = item
+        yield item
+
+
 def summary_membership(row, timeline):
     """Parent ReadService.project can call this on its frozen timeline entity."""
     if timeline is None:

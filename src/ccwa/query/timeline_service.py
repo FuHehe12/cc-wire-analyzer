@@ -13,6 +13,7 @@ from ccwa.query.cursors import Cursors, canonical
 from ccwa.query.reads import ReadService, restored_scope
 from ccwa.query.filtering import matches, coverage
 from ccwa.query.timeline_projection import summary_membership, timing_table, changes_table, graph_page, subagent_relations
+from ccwa.query.timeline_projection import grouped_results, result_order
 from ccwa.timeline.timing import difference
 from ccwa.timeline.types import TimePoint
 from ccwa.protocol.types import to_dict
@@ -139,7 +140,7 @@ class TimelineService:
                 stats["selected"] = None if stats["pending"] else sum(stats[k] for k in ("parsed", "partial", "unavailable"))
                 yield [], stats, before, True
                 break
-            entries = []
+            entries, duplicates = [], {}
             annotations = self.artifacts.annotations_at([r["step_id"] for r in batch], context["annotation_revision"])
             for record in batch:
                 stats["scanned"] += 1
@@ -197,9 +198,7 @@ class TimelineService:
                     elif operation == "tools.list" and (extras or {}).get("group_by") == "tool":
                         entry["timeline"] = {
                             "calls": [{k: c.get(k) for k in ("tool_call_id", "name", "namespace", "state")} for c in item["calls"]],
-                            "results": [{**{k: r[k] for k in ("occurrence_id", "first_seen", "duplicate_of", "paired_tool_call_ids",
-                                "pairing_state", "candidate_tool_call_ids", "error_marker")}, "content_ref": {"utf8_bytes": r["content_ref"]["utf8_bytes"]}}
-                                for r in item["results"]], "history_only": item["history_only"]}
+                            "results": list(grouped_results(item["results"], duplicates)), "history_only": item["history_only"]}
                     entries.append(entry)
             before = batch[-1]["ingest_seq"]
             yield entries, dict(stats), before, False
@@ -432,8 +431,7 @@ class TimelineService:
     def calls(self, entries, context, *, links=True):
         results = [r | ({"read_link": self.part_link(r["step_id"], r["content_ref"], context["snapshot_id"])} if links else {})
                    for e in entries for r in e["timeline"]["results"]]
-        results.sort(key=lambda r: ((r["first_seen"] or {}).get("utc_us") or 0,
-                                   (r["first_seen"] or {}).get("mono_ns") or 0, r["occurrence_id"]))
+        results.sort(key=result_order)
         if not links:
             return [c for e in entries for c in e["timeline"]["calls"]], results
         visible = {r["occurrence_id"] for r in results}
@@ -482,8 +480,10 @@ class TimelineService:
             output.append({"name": name, "namespace": namespace, "observed_calls": len(items),
                 "history_only_calls": sum(h.get("name") == name and h.get("namespace") == namespace for h in history),
                 "paired_calls": sum(c["state"] == "paired" for c in items), "pending_calls": sum(c["state"] == "pending" for c in items),
-                "ambiguous_calls": len(ids & ambiguous), "reported_error_results": sum(r["error_marker"] == "reported_error" for r in paired),
-                "result_occurrences": len(paired), "distinct_results": sum(r["duplicate_of"] is None for r in paired),
+                "ambiguous_calls": len(ids & ambiguous),
+                "reported_error_results": sum(r.get("occurrences", 1) for r in paired if r["error_marker"] == "reported_error"),
+                "result_occurrences": sum(r.get("occurrences", 1) for r in paired),
+                "distinct_results": sum(r["duplicate_of"] is None for r in paired),
                 "result_bytes": {"sum": sum(sizes) if sizes else None, "mean": sum(sizes)/len(sizes) if sizes else None,
                                  "max": max(sizes) if sizes else None},
                 "sample_calls": [c["tool_call_id"] for c in items[:3]], "coverage": stats})

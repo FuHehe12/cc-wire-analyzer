@@ -163,16 +163,16 @@ def test_query_scope_and_page_budget_are_enforced(system):
     assert exc.value.code == "input_too_large"
 
 
-def repeated_tool_result(system):
+def repeated_tool_result(system, copies=2, **result_fields):
     answer = {"id": "r", "type": "message", "role": "assistant", "model": "synthetic", "content": [
         {"type": "tool_use", "id": "call", "name": "Read", "input": {"file_path": "synthetic.txt"}}],
         "stop_reason": "tool_use", "usage": {"input_tokens": 4, "output_tokens": 8}}
     first = record(system, response=answer, actor="a")
     history = {"model": "synthetic", "max_tokens": 20, "messages": [
         {"role": "user", "content": "hello"}, {"role": "assistant", "content": answer["content"]},
-        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call", "content": "a😀"}]}]}
-    record(system, stamp=1780185600000000, request=history, actor="a")
-    record(system, stamp=1780185600000001, request=history, actor="a")
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call", "content": "a😀", **result_fields}]}]}
+    for i in range(copies):
+        record(system, stamp=1780185600000000+i, request=history, actor="a")
     publish(system)
     return first
 
@@ -206,6 +206,54 @@ def test_session_directory_uses_summaries_and_keeps_old_generations_readable(sys
     assert read(system, params=scope)["data"]["items"] == rows
     assert read(system, "sessions.get", scope, path)["data"]["turns"] == turns
     assert len(full) == 6
+
+
+def test_tool_groups_count_repeated_results_once_per_batch_without_hiding_occurrences(system):
+    repeated_tool_result(system, copies=4, is_error=True)
+    service = system[3]
+    params = {"client_session_id": "s", "group_by": "tool"}
+    context, scope, _, extras, _, _ = service.context("tools.list", params)
+    entries, _ = service.collect(context, scope, extras, operation="tools.list")
+    results = [r for entry in entries for r in entry["timeline"]["results"]]
+    group = read(system, "tools.list", params)["data"]["items"][0]
+    assert group["result_occurrences"] == group["reported_error_results"] == 4
+    assert group["distinct_results"] == 1 and group["result_bytes"]["sum"] == 5
+    detail = read(system, "tools.get", {"client_session_id": "s", "occurrences": "all"},
+                  {"id": group["sample_calls"][0]})["data"]
+    assert len({item["occurrence_id"] for item in detail["results"]}) == 4
+    assert all(item["content"]["text"] == "a😀" for item in detail["results"])
+    # A reverse scan sees later duplicates before earlier ones.
+    assert len(results) == 2
+    duplicate = next(r for r in results if r["duplicate_of"] is not None)
+    assert duplicate["occurrence_id"] == detail["results"][1]["occurrence_id"]
+
+
+def test_grouped_batches_keep_the_first_visible_size_and_accept_unfolded_old_parts():
+    from ccwa.query.timeline_projection import grouped_results, result_order
+
+    calls = [{"name": "read", "namespace": None, "tool_call_id": cid, "state": "paired"} for cid in ("a", "b")]
+    entries = [{"timeline": {"history_only": []}}]
+    base = {"first_seen": None, "duplicate_of": "outside", "paired_tool_call_ids": ["a"],
+            "candidate_tool_call_ids": [], "pairing_state": "paired", "error_marker": "reported_error",
+            "content_ref": {"utf8_bytes": 17}}
+    old = [base | {"occurrence_id": "old", "first_seen": {"utc_us": 10}, "duplicate_of": None,
+                   "content_ref": {"utf8_bytes": 30}}]
+    batch = [base | {"occurrence_id": f"r{i}", "first_seen": {"utc_us": i}} for i in range(11, 7, -1)]
+    batch += [base | {"occurrence_id": "ok", "first_seen": {"utc_us": 16}, "error_marker": "unknown"},
+              base | {"occurrence_id": "other", "paired_tool_call_ids": ["b"], "duplicate_of": None},
+              base | {"occurrence_id": "ambiguous", "pairing_state": "ambiguous", "paired_tool_call_ids": [],
+                      "candidate_tool_call_ids": ["a", "b"], "duplicate_of": None}]
+
+    def totals(rows):
+        return TimelineService.aggregates(calls, sorted(rows, key=result_order), entries, {})[0]
+
+    expected = totals(old + batch)
+    assert expected["result_occurrences"] == 7 and expected["reported_error_results"] == 6
+    assert expected["distinct_results"] == 2 and expected["ambiguous_calls"] == 2
+    assert expected["result_bytes"]["sum"] == 34
+    for split in range(len(batch) + 1):
+        saved = list(grouped_results(batch[:split], {})) + list(grouped_results(batch[split:], {}))
+        assert totals(old + json.loads(json.dumps(saved))) == expected
 
 
 def test_tools_full_scope_counts_and_paginated_result_occurrences(system):
