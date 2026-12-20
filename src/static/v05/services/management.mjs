@@ -29,6 +29,12 @@ export function createManagementController({api,contracts,write,watchJob,onChang
     publish({previewJob:page.data.job_id});
     observe(page.data,job=>{if(epoch!==importEpoch)return;const expected=domain==='snapshots'?'snapshot_import_preview':'storage_import_preview';if(job.result_ref?.kind!==expected)throw new ContractError('Unexpected import preview result');publish({phase:'review',preview:reviewPreview(domain,'import',job.result_ref.preview)});});
   }
+  function finishPreview(phase) {
+    if(state.preview?.kind==='import'&&state.upload?.state==='complete'){
+      upload?.dispose();upload=null;
+      publish({phase,preview:null,upload:null,uploadDomain:null,previewJob:null});
+    }else publish({phase,preview:null});
+  }
   async function runDownload(descriptor,rawOptions) {
     if(pendingDownload)return pendingDownload;
     downloadAbort=new AbortController();const signal=downloadAbort.signal,epoch=++downloadEpoch;
@@ -87,13 +93,13 @@ export function createManagementController({api,contracts,write,watchJob,onChang
       try{
         const page=await write(`ui.${preview.domain}.${preview.kind}`,{preview_token:preview.preview_token});
         if(page)observe(page.data,async job=>{
-          publish({phase:'complete',preview:null});
+          if(state.preview?.preview_token===preview.preview_token)finishPreview('complete');
           if(preview.domain==='storage'&&preview.kind==='import')await refreshSources();
           if(!disposed)await onFinished(preview.domain,preview.kind,job);
         });
       }catch(error){fail(error);throw error;}
     },
-    dismissPreview(){if(state.phase!=='committing')publish({preview:null,phase:'idle'});},
+    dismissPreview(){if(state.phase!=='committing')finishPreview('idle');},
     openPreview(job){const domain=job.result_ref?.kind==='snapshot_import_preview'?'snapshots':job.result_ref?.kind==='storage_import_preview'?'storage':null;if(!domain||job.state!=='succeeded')throw new ContractError('Job has no completed preview');publish({phase:'review',preview:reviewPreview(domain,'import',job.result_ref.preview),error:null});},
     async export(domain,body){
       if(state.exportState==='preparing')return;

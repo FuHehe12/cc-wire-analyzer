@@ -28,6 +28,44 @@ test('only a completed recording import refreshes the source selector',async()=>
   }
 });
 
+test('settling an import retires its upload, while failed uploads stay resumable',async()=>{
+  for(const outcome of ['conflict','confirmed','retry']){
+    let finished,fail=outcome==='retry',writes=0;
+    const manager=createManagementController({now:()=>0,
+      contracts:{has:()=>true,get:()=>({spec:{request_media_type:'application/octet-stream'},input:value=>value})},
+      api:{async upload(intent){
+        if(fail)throw new Error('fixture');
+        return {data:{upload_id:intent.idempotencyKey,size:1,received_bytes:1,state:'ready'}};
+      }},
+      write:async()=>({data:{job_id:'job-'+(++writes)}}),watchJob:(_,done)=>{finished=done;},
+    });
+    const file=new File(['x'],'other.ccwa');
+    const job={state:'succeeded',job_id:'job-1',result_ref:{kind:'storage_import_preview',
+      preview:{...preview(),days:['2026-12-20'],can_commit:outcome!=='conflict'}}};
+    if(fail){
+      await assert.rejects(manager.importFile('storage',file),/fixture/);
+      manager.openPreview(job);manager.dismissPreview();
+      assert.equal(manager.snapshot().upload.state,'error');
+      fail=false;await manager.resumeUpload();
+    }else await manager.importFile('storage',file);
+    await finished(job);
+    assert.equal(manager.snapshot().upload.state,'complete');
+    if(outcome==='confirmed'){
+      await manager.confirmPreview(token);
+      manager.dismissPreview();
+      assert.equal(manager.snapshot().phase,'committing');
+      await finished({state:'succeeded'});
+    }else manager.dismissPreview();
+    assert.equal(manager.snapshot().upload,null);
+    assert.equal(manager.snapshot().preview,null);
+    assert.equal(writes,outcome==='confirmed'?2:1);
+    manager.openPreview(job);
+    assert.equal(manager.snapshot().preview.preview_token,token);
+    assert.equal(manager.snapshot().upload,null);
+    manager.dispose();
+  }
+});
+
 test('delete preview shows frozen source name and origin, safely in every language',()=>{
   const data={...preview(),kind:'delete',domain:'storage',object_ids:[{source_id:token,day:'2026-09-28',source_name:'Lab <img>',storage_class:'imported'}]};
   for(const language of ['zh','en','ja']){
