@@ -15,7 +15,7 @@ import tempfile
 from uuid import uuid4
 
 from ccwa.core.errors import AppError
-from ccwa.query.registry import build_registry
+from ccwa.query.registry import Registry, build_registry
 
 
 def _registry():
@@ -239,8 +239,10 @@ def main(argv: list[str] | None = None) -> int:
                     data = static_guide()
             print(render(data, "json" if help_args.json else "markdown"), end="\n")
             return 0
-        registry = _registry()
-        args = _parser(registry).parse_args(argv)
+        # Only these commands consume dynamic fields or export the contracts.
+        # The service builds its own registry with live handlers at startup.
+        registry = _registry() if arguments and arguments[0] in {"query", "invoke", "schema"} else Registry()
+        args = _parser(registry).parse_args(arguments)
         if (args.worker and not args.ccwa_update_helper) or (args.ccwa_update_helper and args.command is not None):
             raise AppError("bad_parameter", details={"reason": "invalid_update_helper_invocation"})
         if args.command == "schema":
