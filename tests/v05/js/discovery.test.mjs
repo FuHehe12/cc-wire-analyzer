@@ -8,6 +8,22 @@ import {guide,operation,object,envelope,deferred} from './support.mjs';
 const operations=[['sources.list','/api/sources'],['sources.dates','/api/sources/{id}/dates'],['ui.filters.get','/api/ui/filters'],['ui.steps.changes','/api/ui/steps/changes'],['vocabulary.get','/api/vocabulary']];
 const registry=createContracts(guide(operations.map(([id,path])=>operation(id,'GET',path,{params_schema:object({cursor:{type:'string'},source:{type:'string'},snapshot_id:{type:'string'},version:{type:'string'},limit:{type:'integer'},max_bytes:{type:'integer'}},[]),output_schema:{type:'object'}}))));
 const counts=(count,next=null,snapshot='counted')=>({...envelope({new_count:count,pending_count:0,complete:!next,baseline_ingest_seq:1,latest_ingest_seq:9}),snapshot_id:snapshot,next:{page:next,parts:[]}});
+test('an unapplied source has a visible submit button outside the filter popover',()=>{
+  for(const language of ['zh','en','ja']){
+    const t=key=>ui(key,language),scope={source:'local',since:'2026-09-09T08:00:00Z',until:'2026-09-12T08:00:00Z'};
+    for(const source of ['local','all','imported']){
+      const filters={source,since:'',until:'',client:[],model:[],star:''};
+      const state={language,scope,filters,contracts:registry,rangePreset:{name:'all',...scope}};
+      const html=renderScope(state,t);
+      const beside=html.split('</select>')[1].split('<div class="range-presets"')[0];
+      assert.equal(beside.includes('type="submit"'),source!==scope.source);
+      if(source!==scope.source)assert.ok(beside.includes(t('apply')));
+      const custom=renderScope({...state,customRange:true},t).split('<details')[0];
+      assert.equal(custom.match(/type="submit"/g)?.length,1);
+      assert.equal(scope.source,'local');
+    }
+  }
+});
 test('new count continuations replace cumulative values and every new cycle uses the original list baseline',async()=>{
   const seen=[];let cycle=0;const controller=createDiscoveryController({api:{async read(op,options){seen.push(options.params);return options.params.cursor?counts(5):counts(++cycle,'/api/ui/steps/changes?cursor=next');}},contracts:registry,origin:'http://localhost',authorized:true,watchJob(){}});controller.baseline('list-baseline');await controller.count();assert.equal(controller.snapshot().counts.new_count,1);await controller.count();assert.equal(controller.snapshot().counts.new_count,5);await controller.count();assert.deepEqual(seen,[{snapshot_id:'list-baseline',limit:100,max_bytes:65536},{cursor:'next'},{snapshot_id:'list-baseline',limit:100,max_bytes:65536}]);controller.dispose();
 });

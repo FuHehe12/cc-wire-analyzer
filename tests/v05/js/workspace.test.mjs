@@ -98,6 +98,7 @@ test('formal workspace renders every language without interpreting recorded mark
     const html=renderWorkspace({...base,language,view});assert.ok(html.includes('CC Wire Analyzer'));assert.ok(!html.includes('<img'));assert.ok(!html.includes('undefined'));if(view==='requests')assert.ok(html.includes('&lt;img'));
     assert.ok(html.includes('href="/view"'),'The readonly API browser needs a visible entry');
     if(view==='settings'){
+      assert.ok(html.includes('data-scroll="settings"'),'Refreshing the update review must preserve the settings scroll position');
       assert.ok(!html.includes('data-action="save-settings"'),'Display preferences must save on change, without a separate submit button');
       const failed=renderWorkspace({...base,language,view,preferenceError:true,preferenceDirty:true});
       assert.ok(failed.includes('preferences-retry'));assert.ok(failed.includes('preferences-restore'));
