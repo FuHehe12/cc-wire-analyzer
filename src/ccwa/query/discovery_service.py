@@ -15,6 +15,7 @@ from ccwa.query.discovery_facets import FIELDS, initial, require_filters
 from ccwa.query.filtering import coverage
 from ccwa.query.reads import restored_scope
 from ccwa.store.analysis_cache import AnalysisCache
+from ccwa.store.query_io import query_checkpoints
 
 ROUTES = {"sources.list": "/api/sources", "sources.dates": "/api/sources/{id}/dates",
           "ui.filters.get": "/api/ui/filters", "ui.steps.changes": "/api/ui/steps/changes"}
@@ -127,22 +128,25 @@ class DiscoveryService:
                 state.update(fields=options["fields"], facets=initial(options["fields"], context))
             run_id = self.cache.completed(identity) or self.cache.create(identity, state, context["expires_at"])
             args = {"run_id": run_id, "snapshot_id": context["snapshot_id"]}
-            if not self.cache.get(run_id)["done"] and not self.should_defer(context):
+            run = self.cache.get(run_id)
+            if not run["done"] and not self.should_defer(context):
                 try:
                     self.run(Trial(), args)
                 except DeferAnalysis:
                     pass
+                run = self.cache.get(run_id)
             position = {"run_id": run_id, "after": ""}
-            if not self.cache.get(run_id)["done"]:
+            if not run["done"]:
                 key = str(UUID(hashlib.sha256(canonical(args)).hexdigest()[:32]))
                 principal = "ui" if operation.startswith("ui.") else "shared"
                 reservation = self.artifacts.idem_begin(principal, self.OPERATION, key, args)
                 job = self.jobs.submit(reservation, args_safe=args, input_snapshot={"snapshot_id": context["snapshot_id"]},
                     object_ref={"type": "query", "snapshot_id": context["snapshot_id"]}, unit="steps")
                 position["job"] = job["job_id"]
-        elif position.get("job"):
-            job = self.jobs.get(position["job"])
-        run = self.cache.get(position["run_id"])
+        else:
+            if position.get("job"):
+                job = self.jobs.get(position["job"])
+            run = self.cache.get(position["run_id"])
         if run["options"] != identity:
             raise AppError("cursor_mismatch")
         if job and job["state"] in {"failed", "cancelled", "interrupted"}:
@@ -162,10 +166,13 @@ class DiscoveryService:
         return len(self.raw.catalog.list_locations(limit=33, catalog_revision=context["catalog_revision"],
             resolved_days=context["resolved_days"])) > 32
 
+    @query_checkpoints()
     def run(self, job, args):
         from ccwa.query.discovery_scan import scan
-        run, context = self.cache.get(args["run_id"]), self.derived.get_snapshot(args["snapshot_id"])
-        scan(self, job, run, context, restored_scope(context["scope"]))
+        run = self.cache.get(args["run_id"])
+        with self.derived.read_session():
+            context = self.derived.get_snapshot(args["snapshot_id"])
+            scan(self, job, run, context, restored_scope(context["scope"]))
         options = run["options"]
         route = ROUTES[options["operation"]].replace("{id}", quote(options["path"].get("id", ""), safe=""))
         return {"type": "discovery_pages", "run_id": run["id"], "snapshot_id": context["snapshot_id"],

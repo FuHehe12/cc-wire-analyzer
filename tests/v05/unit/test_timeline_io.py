@@ -62,10 +62,11 @@ def test_timeline_value_cache_is_bounded_local_and_still_checks_for_cancellation
     assert stopped.value.details["reason"] == "timeline_cancelled"
 
 
-@pytest.mark.parametrize("operation", ["sessions.list", "search.list"])
+@pytest.mark.parametrize("operation", ["sessions.list", "search.list", "sources.dates"])
 def test_query_checkpoints_reuse_writers_but_commit_each_change(system, monkeypatch, operation):
     from threading import get_ident
     from ccwa.query.analysis_service import AnalysisService
+    from ccwa.query.discovery_service import DiscoveryService
     from ccwa.query.jobs import JobManager
     from ccwa.query.timeline_jobs import TimelineQueries
     from ccwa.store import db
@@ -75,7 +76,7 @@ def test_query_checkpoints_reuse_writers_but_commit_each_change(system, monkeypa
     publish(system)
     raw, artifacts, derived, *_ = system
     writers = {raw.catalog.path: [], artifacts.path: []}
-    service = AnalysisService if operation == "search.list" else TimelineQueries
+    service = {"search.list": AnalysisService, "sources.dates": DiscoveryService, "sessions.list": TimelineQueries}[operation]
     original, connect = service.run, db.connect
 
     def measured(self, job, args):
@@ -100,17 +101,53 @@ def test_query_checkpoints_reuse_writers_but_commit_each_change(system, monkeypa
     monkeypatch.setattr(service, "should_defer", lambda *args: True)
     jobs = JobManager(artifacts)
     reads = ReadService(raw, derived, artifacts, jobs=jobs)
-    analysis = AnalysisService(reads, jobs).start()
+    analysis = service(reads, jobs).start() if operation != "sessions.list" else reads
     jobs.start()
     try:
         args = {"since": "2026-01-01T00:00:00Z", "until": "2027-01-01T00:00:00Z"}
-        page = analysis.read(operation, args | {"q": "hello"}) if operation == "search.list" else reads.read(operation, args)
+        if operation == "search.list":
+            args["q"] = "hello"
+        elif operation == "sources.dates":
+            args["_context"] = {"path": {"id": str(raw.source_id)}}
+        page = analysis.read(operation, args)
         assert jobs.wait_idle(20)
         assert jobs.get(page["data"]["job"]["job_id"])["state"] == "succeeded"
         assert [len(entries) for entries in writers.values()] == [1, 1]
         assert all(len(entries[0][1]) >= 2 for entries in writers.values())
     finally:
         jobs.close()
+
+
+def test_query_readers_reuse_catalog_and_annotation_handles_but_not_day_leases(system, monkeypatch):
+    from ccwa.store.query_io import query_checkpoints
+
+    handle = record(system)
+    raw, artifacts = system[:2]
+    day = DayRef(raw.source_id, handle.day)
+    revision = artifacts.annotation_revision
+    opened, connect = [], sqlite3.connect
+
+    def track(path, *args, **kwargs):
+        connection = connect(path, *args, **kwargs)
+        if "mode=ro" in str(path) and any(item.name in str(path) for item in (raw.catalog.path, artifacts.path)):
+            opened.append(connection)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", track)
+    with query_checkpoints():
+        for _ in range(2):
+            assert raw.catalog.path_for(day).is_file()
+            with FactReadSession(raw) as facts:
+                assert facts.get_exchange(handle.step_id)["step_id"] == handle.step_id
+            assert not any(raw._read_leases.values())
+            assert not artifacts.annotations_at([handle.step_id], revision)[handle.step_id]["star"]
+        artifacts.save_annotation(handle.step_id, expected_revision=0, star=True)
+        assert artifacts.get_annotation(handle.step_id)["star"]
+        assert not artifacts.get_annotation(handle.step_id, as_of_revision=revision)["star"]
+    assert len(opened) == 2
+    for connection in opened:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            connection.execute("SELECT 1")
 
 
 def test_checkpoint_rollback_is_private_and_closes_handles_on_failure(tmp_path):

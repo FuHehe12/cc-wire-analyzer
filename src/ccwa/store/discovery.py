@@ -39,7 +39,7 @@ def new_records(raw, baseline, current, *, before=None, limit=16):
 def source_rows(catalog, context, *, after="", limit=32):
     chosen = context["scope"]["source"]
     chosen = str(catalog.source_id) if chosen == "local" else chosen
-    with opened(catalog.path, readonly=True) as connection:
+    with catalog.location_reader() as connection:
         schema_version(connection)
         return [dict(row) for row in connection.execute("""SELECT s.* FROM sources s
           WHERE s.source_id>? AND (?='all' OR s.source_id=?) AND (s.source_id=? OR EXISTS(
@@ -50,7 +50,7 @@ def source_rows(catalog, context, *, after="", limit=32):
 
 def day_metadata(catalog, source, day, generation, capabilities, expected_watermark):
     ref = DayRef(source, day)
-    with opened(catalog.path, readonly=True) as connection:
+    with catalog.location_reader() as connection:
         row = connection.execute("SELECT * FROM days WHERE source_id=? AND day=?", (source, day)).fetchone()
     if row is None or row["state"] != "ready":
         raise AppError("cursor_expired", details={"reason": "day_removed"})

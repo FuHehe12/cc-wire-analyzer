@@ -63,28 +63,27 @@ def scan(service, job, run, context, scope):
     with service.cache.writer(run["id"]) as writer:
         metadata(service, run, context, state, check, writer)
         while not state.get("scan_done"):
-            with service.derived.read_session():
-                records = read_records(service.raw, context, limit=16, before_ingest_seq=state["before"])
-                if not records:
-                    state["scan_done"] = True
-                    break
-                for record in records:
-                    check()
-                    row, predicate, parsed, _ = service.reads.project(record, context)
-                    with writer.batch() as batch:
-                        state["coverage"]["scanned"] += 1
-                        matched = match_state(predicate, scope, str(service.raw.catalog.source_id), parsed)
-                        if matched is not False:
-                            add_coverage(state["coverage"], row)
-                        if matched is None:
-                            state["uncertain"] += 1
-                        if operation == "ui.filters.get":
-                            add(batch, state, predicate, parsed, scope, str(service.raw.catalog.source_id))
-                        elif matched:
-                            inventory_add(batch, operation, row, record)
-                        state["before"] = record["ingest_seq"]
-                        batch.save(state)
-                    check.completed = state["coverage"]["scanned"]
+            records = read_records(service.raw, context, limit=16, before_ingest_seq=state["before"])
+            if not records:
+                state["scan_done"] = True
+                break
+            for record in records:
+                check()
+                row, predicate, parsed, _ = service.reads.project(record, context, True)
+                with writer.batch() as batch:
+                    state["coverage"]["scanned"] += 1
+                    matched = match_state(predicate, scope, str(service.raw.catalog.source_id), parsed)
+                    if matched is not False:
+                        add_coverage(state["coverage"], row)
+                    if matched is None:
+                        state["uncertain"] += 1
+                    if operation == "ui.filters.get":
+                        add(batch, state, predicate, parsed, scope, str(service.raw.catalog.source_id))
+                    elif matched:
+                        inventory_add(batch, operation, row, record)
+                    state["before"] = record["ingest_seq"]
+                    batch.save(state)
+                check.completed = state["coverage"]["scanned"]
         with writer.batch() as batch:
             if state["uncertain"]:
                 state["coverage"].update(selected=None, complete=False)
@@ -94,9 +93,9 @@ def scan(service, job, run, context, scope):
                 if disabled:
                     state["coverage"].update(complete=False)
                     state["coverage"]["reasons"] = sorted(set(state["coverage"]["reasons"]+["not_enabled:"+field for field in disabled]))
-            batch.save(state)
+            batch.save(state, done=operation != "ui.filters.get")
     if operation == "ui.filters.get":
         finalize_facets(service.cache, run["id"], state, check)
-    with service.cache.batch(run["id"]) as batch:
-        batch.save(state, done=True)
+        with service.cache.batch(run["id"]) as batch:
+            batch.save(state, done=True)
     job.checkpoint("scan", state["coverage"]["scanned"], unit="steps")

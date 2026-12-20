@@ -108,7 +108,8 @@ def test_facets_10005_streamed_inputs_and_5001_candidates_use_disk_pages(system,
         values = [{"ingest_seq": number} for number in range(top, max(0, top-limit), -1)]
         sizes.append(len(values))
         return values
-    def project(record, frozen):
+    def project(record, frozen, compact):
+        assert compact
         value = {"ingest_seq": record["ingest_seq"], "model": f"synthetic-{record['ingest_seq'] % 5001:04}"}
         return row | value, predicate | value, parsed, root
     monkeypatch.setattr("ccwa.query.discovery_scan.read_records", records)

@@ -9,7 +9,7 @@ from collections import OrderedDict
 
 from ccwa.core.errors import AppError
 from ccwa.core.ids import DayRef, ExchangeKey, decode_step_id, encode_step_id
-from ccwa.store.db import connect
+from ccwa.store.query_io import checkpoint_connection
 from ccwa.store.raw import RawDay
 
 
@@ -20,15 +20,18 @@ class FactReadSession:
         self.days = OrderedDict()
 
     def __enter__(self):
-        self.catalog = connect(self.raw.catalog.path, readonly=True)
+        self._catalog_reader = checkpoint_connection(self.raw.catalog.path, readonly=True)
+        self.catalog = self._catalog_reader.__enter__()
         return self
 
     def __exit__(self, *error):
-        for day in self.days.values():
-            self.raw._close_read(day)
-        self.days.clear()
-        self.catalog.close()
-        self.catalog = None
+        try:
+            for day in self.days.values():
+                self.raw._close_read(day)
+            self.days.clear()
+        finally:
+            self.catalog = None
+            self._catalog_reader.__exit__(*error)
 
     def _location(self, key):
         row = self.catalog.execute("SELECT day,ingest_seq FROM exchange_locations WHERE source_id=? AND exchange_id=?",

@@ -283,7 +283,7 @@ class ArtifactStore:
 
     def get_annotation(self, step_id, *, as_of_revision=None):
         from ccwa.store.annotations import get_annotation
-        with opened(self.path, readonly=True) as connection:
+        with checkpoint_connection(self.path, readonly=True) as connection:
             return get_annotation(connection, step_id, as_of_revision)
 
     def annotations_at(self, step_ids, revision):
@@ -294,7 +294,7 @@ class ArtifactStore:
     @contextmanager
     def annotation_reader(self, revision):
         from ccwa.store.annotations import get_annotation
-        with opened(self.path, readonly=True) as connection:
+        with checkpoint_connection(self.path, readonly=True) as connection:
             def read(step_ids):
                 if len(step_ids) > 1000:
                     raise ValueError("annotation batch exceeds 1000 steps")

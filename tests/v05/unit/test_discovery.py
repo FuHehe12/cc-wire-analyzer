@@ -136,6 +136,29 @@ def test_incomplete_parser_keeps_reported_scalar_but_cannot_claim_no_tools(syste
     raw.finish(handle, transport_end="cancelled")
 
 
+def test_discovery_counts_filters_and_dates_without_decoding_full_histories(system, discovery, monkeypatch):
+    first = record(system, request=request("first", model="a"))
+    record(system, request=request("second", model="b"))
+    publish(system)
+    raw, artifacts, store = system[:3]
+    artifacts.save_annotation(first.step_id, expected_revision=0, star=True)
+    full, read = [], store.read_entity
+
+    def track(day, kind, identity, root):
+        full.append(kind)
+        return read(day, kind, identity, root)
+
+    monkeypatch.setattr(store, "read_entity", track)
+    listed = complete(discovery, "sources.list", {"star": True})
+    dated = complete(discovery, "sources.dates", {"model": ["b"]}, {"id": str(raw.source_id)})
+    facets = complete(discovery, "ui.filters.get", RANGE | {"fields": ["model"]})
+    assert listed["data"]["items"][0]["step_count"] == dated["data"]["items"][0]["step_count"] == 1
+    assert listed["coverage"]["scanned"] == dated["coverage"]["scanned"] == 2
+    assert sorted((item["value"], item["count"]) for item in facets["data"]["facets"][0]["items"]) == [
+        ("a", 1), ("b", 1)]
+    assert not full
+
+
 def test_sources_and_dates_keep_scope_counts_file_basis_and_path_identity(system, discovery):
     a = record(system, request=request(model="a"))
     b = record(system, stamp=1780271999999999, request=request(model="b"))

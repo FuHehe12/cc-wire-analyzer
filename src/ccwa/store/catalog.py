@@ -10,6 +10,7 @@ from uuid import uuid4
 from ccwa.core.errors import AppError
 from ccwa.core.ids import DayRef, ExchangeKey, parse_uuid
 from ccwa.store.db import opened, transaction, integrity, schema_version, now_us
+from ccwa.store.query_io import checkpoint_connection
 
 CATALOG_SCHEMA = """
 CREATE TABLE meta(id INTEGER PRIMARY KEY CHECK(id=1),local_source_id TEXT NOT NULL,revision INTEGER NOT NULL);
@@ -140,7 +141,7 @@ class Catalog:
         if current is not None:
             yield current
             return
-        with opened(self.path, readonly=True) as connection:
+        with checkpoint_connection(self.path, readonly=True) as connection:
             self._locations.reader = connection
             try:
                 yield connection
