@@ -10,11 +10,13 @@ export async function readRetainedRange({source,...options}) {
   const seen=new Set();
   while(true){
     const page=await readPrepared({...options,operation:'sources.list',options:request});
-    if(!page.coverage.complete||(snapshot&&snapshot!==page.snapshot_id))throw new ContractError('Retained source bounds are incomplete or changed');
+    // Partial evidence still has a capture time. Follow the directory to its last page.
+    if(!page.snapshot_id||(snapshot&&snapshot!==page.snapshot_id))throw new ContractError('Retained source snapshot is missing or changed');
+    if(page.truncated&&!page.next.page)throw new ContractError('Retained source directory is incomplete');
     snapshot=page.snapshot_id;
     for(const row of page.data.items){
       if(source!=='all'&&(source==='local'?!row.local:row.source_id!==source))continue;
-      if(row.first_seen===null&&row.last_seen===null)continue;
+      if(row.step_count===0&&row.first_seen===null&&row.last_seen===null)continue;
       const range=recordedDayRange(row);if(!range)throw new ContractError('Retained source bounds are invalid');
       since=Math.min(since,Date.parse(range.since));last=Math.max(last,Date.parse(range.until));
     }
