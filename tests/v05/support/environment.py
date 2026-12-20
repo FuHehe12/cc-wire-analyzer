@@ -19,7 +19,13 @@ def reserve_port(start: int | None = None, stop: int | None = None) -> socket.so
         try:
             if os.name == "nt":
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                # Reserve the same TIME_WAIT ports as the service. With reuse
+                # enabled, bind alone does not exclude another POSIX listener.
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("127.0.0.1", port))
+            if os.name != "nt":
+                sock.listen()
             return sock
         except OSError:
             sock.close()

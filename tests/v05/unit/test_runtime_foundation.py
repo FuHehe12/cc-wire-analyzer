@@ -105,6 +105,23 @@ def test_bind_sets_platform_option_before_listening(tmp_path, monkeypatch, platf
     assert listener.method_calls[:2] == [call.setsockopt(*expected), call.bind(("127.0.0.1", 5100))]
 
 
+def test_posix_port_reservation_owns_a_listener_even_after_time_wait(monkeypatch):
+    from support import environment
+
+    sockets = Mock()
+    owner = sockets.socket.return_value
+    def bind(address):
+        if not owner.setsockopt.called:
+            raise OSError(48, "TIME_WAIT")
+    owner.bind.side_effect = bind
+    monkeypatch.setattr(environment, "os", SimpleNamespace(name="posix"))
+    monkeypatch.setattr(environment, "socket", sockets)
+    assert environment.reserve_port(5055, 5056) is owner
+    owner.setsockopt.assert_called_once_with(sockets.SOL_SOCKET, sockets.SO_REUSEADDR, 1)
+    owner.bind.assert_called_once_with(("127.0.0.1", 5055))
+    owner.listen.assert_called_once()
+
+
 def test_a004_sessions_expire_on_monotonic_time_and_detach_is_idempotent():
     wall = [1000.0]
     elapsed = [50.0]
