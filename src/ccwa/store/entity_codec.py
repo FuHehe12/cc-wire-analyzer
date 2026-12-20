@@ -43,15 +43,23 @@ def protocol_summary(value):
     parsed = value["normalized"]
     parts = parsed["parts"]
     excluded = Counter()
+    names, tools = set(), []
     for part in parts:
         reason = "media" if part["kind"] == "media" else part.get("payload", {}).get("visibility")
         if reason in {"media", "encrypted", "redacted", "signature"}:
             excluded[reason] += 1
+        if part["kind"] == "tool_call":
+            # Filters test membership. Counts and positions use the full entity.
+            name = part.get("payload", {}).get("name")
+            if name is None or isinstance(name, str):
+                if name in names:
+                    continue
+                names.add(name)
+            tools.append({"kind": "tool_call", "payload": {"name": name}})
     return parsed | {
         "request":{k:v for k,v in parsed["request"].items() if k != "containers"},
         "response":{k:v for k,v in parsed["response"].items() if k != "candidates"},
-        "parts":[{"kind":"tool_call", "payload":{"name":p.get("payload", {}).get("name")}}
-                 for p in parts if p["kind"] == "tool_call"], "_search_excluded":dict(excluded)}
+        "parts": tools, "_search_excluded": dict(excluded)}
 
 
 def timeline_summary(value):

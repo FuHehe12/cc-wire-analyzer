@@ -293,12 +293,15 @@ class TimelineService:
                 call = next((c for c in calls if c["tool_call_id"] == path.get("id")), None)
                 if call is None:
                     raise AppError("not_found")
-                items = [r for r in results if r["occurrence_id"] in call["result_occurrences"]]
+                occurrences = set(call["result_occurrences"])
+                items = [r for r in results if r["occurrence_id"] in occurrences]
                 from ccwa.query.tool_preview import detail, distinct_results
                 if extras.get("occurrences", "distinct") == "distinct":
                     items = distinct_results(items)
                 def project(selected, budget=0):
-                    return detail(self, context, call, selected, self.gap, budget)
+                    linked = [r | {"read_link": self.part_link(r["step_id"], r["content_ref"], context["snapshot_id"])}
+                              for r in selected]
+                    return detail(self, context, call, linked, self.gap, budget)
         elif operation == "steps.list" and extras.get("fields") in {"timing", "changes"}:
             items = entries
             if extras["fields"] == "changes":
@@ -435,8 +438,7 @@ class TimelineService:
             {"field": ref["field"], "snapshot_id": snapshot, "offset_chars": offset})
 
     def calls(self, entries, context, *, links=True):
-        results = [r | ({"read_link": self.part_link(r["step_id"], r["content_ref"], context["snapshot_id"])} if links else {})
-                   for e in entries for r in e["timeline"]["results"]]
+        results = [r for e in entries for r in e["timeline"]["results"]]
         results.sort(key=result_order)
         if not links:
             return [c for e in entries for c in e["timeline"]["calls"]], results

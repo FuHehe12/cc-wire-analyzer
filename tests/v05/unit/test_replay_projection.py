@@ -13,6 +13,19 @@ from ccwa.store import search
 from test_timeline_store import system, record, publish
 
 
+def test_filter_projection_keeps_each_tool_name_once_without_changing_occurrences():
+    from ccwa.store.entity_codec import protocol_summary
+
+    names = ["Read", "Edit", "Read", None, "read", None, {"bad": 1}]
+    parts = [{"kind": "tool_call", "payload": {"name": name}} for name in names]
+    parts.extend([{"kind": "media"}, {"kind": "media"}])
+    original = {"request": {}, "response": {}, "parts": parts}
+    summary = protocol_summary({"normalized": original})
+    assert [item["payload"]["name"] for item in summary["parts"]] == ["Read", "Edit", None, "read", {"bad": 1}]
+    assert summary["_search_excluded"] == {"media": 2}
+    assert [item["payload"]["name"] for item in original["parts"][:-2]] == names
+
+
 def test_repeated_content_probes_once_per_batch_keeps_all_search_occurrences(system, monkeypatch):
     open_db = search.opened
     probes = []

@@ -256,6 +256,29 @@ def test_grouped_batches_keep_the_first_visible_size_and_accept_unfolded_old_par
         assert totals(old + json.loads(json.dumps(saved))) == expected
 
 
+def test_tool_detail_only_links_the_displayed_occurrences(system, monkeypatch):
+    first = repeated_tool_result(system, copies=4)
+    call = read(system, "tools.list")["data"]["items"][0]
+    service = system[3]
+    seen, link = set(), service.part_link
+
+    def track(step_id, *args, **kwargs):
+        seen.add(step_id)
+        return link(step_id, *args, **kwargs)
+
+    monkeypatch.setattr(service, "part_link", track)
+    for mode in ("distinct", "all"):
+        seen.clear()
+        page = read(system, "tools.get", {"client_session_id": "s", "occurrences": mode, "limit": 1},
+                    {"id": call["tool_call_id"]})
+        result, = page["data"]["results"]
+        assert page["data"]["call"]["visible_result_count"] == 4
+        assert bool(page["next"]["page"]) == (mode == "all")
+        assert result["content"]["text"] == "a😀"
+        assert result["read_link"] == link(result["step_id"], result["content_ref"], page["snapshot_id"])
+        assert seen == {first.step_id, result["step_id"]}
+
+
 def test_tools_full_scope_counts_and_paginated_result_occurrences(system):
     first = repeated_tool_result(system)
     calls = read(system, "tools.list")
