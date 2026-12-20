@@ -380,17 +380,25 @@ def test_desktop_startup_hands_recovery_to_helper_before_attaching(monkeypatch):
     assert desktop.run_desktop(config) == 0
 
 
-def test_only_trusted_loaded_native_page_marks_update_ready(monkeypatch):
+def test_update_waits_for_trusted_workspace_instead_of_page_load(monkeypatch):
     from ccwa.app.desktop import DesktopBridge
     events = []
     config = SimpleNamespace()
     session = SimpleNamespace(config=config, trusted=lambda url: url == "local", close=lambda: events.append("closed"))
+    def bootstrap(url):
+        if not session.trusted(url):
+            raise AppError("capability_required")
+    session.bootstrap = bootstrap
     bridge = DesktopBridge(session)
     bridge._window = SimpleNamespace(get_current_url=lambda: "local", destroy=lambda: events.append("destroyed"))
     monkeypatch.setattr(desktop_update, "mark_desktop_ready", lambda value: events.append(value))
     bridge._loaded()
+    assert not events
+    bridge.workspace_ready()
     assert events == [config]
     bridge._window.get_current_url = lambda: "external"
+    with pytest.raises(AppError):
+        bridge.workspace_ready()
     bridge._loaded()
     assert events == [config, "closed", "destroyed"]
 

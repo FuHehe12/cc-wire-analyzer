@@ -1,9 +1,11 @@
 """Closing coordination with real threads/Event; native WebView is tested separately."""
+import json
 import threading
 from types import SimpleNamespace
 
 import pytest
 from webview.event import Event
+from webview.state import State
 
 from ccwa.app.desktop import DesktopBridge
 
@@ -15,7 +17,7 @@ def setup_bridge(*, state=None, trusted=True, confirm=True):
     bridge = DesktopBridge(session)
     def evaluate(script):
         calls.append(("evaluate", threading.get_ident()))
-        return state if state is not None else {"dirty": False, "lang": "zh"}
+        return json.dumps(state if state is not None else {"dirty": False, "lang": "zh"})
     def confirmation(title, message):
         calls.append(("confirm", threading.get_ident()))
         return confirm
@@ -24,7 +26,7 @@ def setup_bridge(*, state=None, trusted=True, confirm=True):
         assert bridge._closing() is True
         session.close()  # Simulate the existing window.events.closed subscriber.
     bridge._window = SimpleNamespace(get_current_url=lambda: "http://local/",
-        evaluate_js=evaluate, create_confirmation_dialog=confirmation, destroy=destroy)
+        run_js=evaluate, create_confirmation_dialog=confirmation, destroy=destroy)
     return bridge, calls
 
 
@@ -41,8 +43,8 @@ def test_blocking_webview_closing_event_returns_while_one_worker_checks_state():
         calls.append(("evaluate", threading.get_ident()))
         entered.set()
         assert release.wait(2), "GUI caller must remain free to service JS completion"
-        return {"dirty": False, "lang": "zh"}
-    bridge._window.evaluate_js = evaluate
+        return json.dumps({"dirty": False, "lang": "zh"})
+    bridge._window.run_js = evaluate
     closing = Event(None, True)  # Installed pywebview uses this synchronous event.
     closing += bridge._closing
     try:
@@ -73,18 +75,18 @@ def test_dirty_confirmation_runs_off_closing_thread_and_keeps_owner_on_cancel(co
     assert bridge._close_approved is confirm
 
 
-@pytest.mark.parametrize("failure", ["exception", "none", "missing_dirty", "non_boolean"])
+@pytest.mark.parametrize("failure", ["exception", "none", "invalid_json", "missing_dirty", "non_boolean"])
 def test_unreadable_draft_keeps_owner_and_can_retry(failure):
     bridge, calls = setup_bridge()
     def unreadable(script):
         if failure == "exception":
             raise RuntimeError("synthetic JS failure")
-        return {"none": None, "missing_dirty": {}, "non_boolean": {"dirty": "false"}}[failure]
-    bridge._window.evaluate_js = unreadable
+        return {"none": None, "invalid_json": "{", "missing_dirty": "{}", "non_boolean": '{"dirty":"false"}'}[failure]
+    bridge._window.run_js = unreadable
     assert bridge._closing() is False
     finish(bridge)
     assert not calls and bridge._close_approved is False
-    bridge._window.evaluate_js = lambda script: {"dirty": False, "lang": "en"}
+    bridge._window.run_js = lambda script: '{"dirty":false,"lang":"en"}'
     assert bridge._closing() is False
     finish(bridge)
     assert [kind for kind, _ in calls] == ["destroy", "detach"]
@@ -128,10 +130,14 @@ def test_registered_closed_event_ignores_cleanup_result_and_repeats_safely(monke
     session.start = lambda: session
     window = SimpleNamespace(events=SimpleNamespace(
         loaded=Event(None), closing=Event(None, True), closed=Event(None)))
+    window.state = State(window)
     monkeypatch.setattr(desktop_update, "recover_pending", lambda config: False)
     monkeypatch.setattr(desktop, "attach_or_start", lambda config: {})
     monkeypatch.setattr(desktop, "DesktopSession", lambda config, runtime: session)
-    monkeypatch.setattr(webview, "create_window", lambda *args, **kwargs: window)
+    def create_window(*args, **kwargs):
+        assert kwargs.get("js_api") is None, "generated pywebview methods require dynamic code execution"
+        return window
+    monkeypatch.setattr(webview, "create_window", create_window)
     def start(**kwargs):
         # Run the subscriber registered by run_desktop through the installed
         # asynchronous closed Event, including its return-value set handling.

@@ -2,6 +2,39 @@
 import {createContracts} from './contracts.mjs';
 import {ContractError} from './schema.mjs';
 
+// pywebview's generated proxies and result callbacks require dynamic code.
+// Only a fresh ID crosses its shared state, which survives page navigation.
+// Requests, file chunks and credentials stay in the requesting page.
+function connectDesktop(bridge) {
+  if (!bridge?.state || !bridge.api || typeof bridge.api.bootstrap === 'function') return;
+  const pending = new Map();
+  bridge.ccwa = {
+    take(id) {
+      const entry = pending.get(id);
+      if (!entry?.request) return null;
+      const request = entry.request;
+      entry.request = null;
+      return request;
+    },
+    reply(id, ok, value) {
+      const entry = pending.get(id);
+      if (!entry || entry.request !== null) return;
+      pending.delete(id);
+      if (ok) entry.resolve(value);
+      else entry.reject(new Error('Native operation failed'));
+    },
+  };
+  for (const method of ['bootstrap', 'workspace_ready', 'choose_directory', 'open_releases',
+    'install_update', 'save_begin', 'save_write', 'save_commit', 'save_abort']) {
+    bridge.api[method] = (...args) => new Promise((resolve, reject) => {
+      const id = crypto.randomUUID();
+      pending.set(id, {request: JSON.stringify([method, ...args]), resolve, reject});
+      try { bridge.state.ccwaRequest = id; }
+      catch (error) { pending.delete(id); reject(error); }
+    });
+  }
+}
+
 function validateBootstrap(value) {
   if (!value || typeof value !== 'object' || typeof value.ui_token !== 'string' ||
       !/^[\x21-\x7e]{1,4096}$/.test(value.ui_token) || typeof value.control_session_id !== 'string' ||
@@ -26,6 +59,7 @@ export async function loadUiBootstrap({host = globalThis, document = host.docume
       if (error) reject(error); else resolve(value);
     };
     const ready = () => {
+      if (marked) connectDesktop(host.pywebview);
       if (started || typeof host.pywebview?.api?.bootstrap !== 'function') return;
       started = true;
       Promise.resolve().then(() => host.pywebview.api.bootstrap()).then(value => {

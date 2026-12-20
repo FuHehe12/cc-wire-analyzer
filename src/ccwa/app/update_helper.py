@@ -221,7 +221,7 @@ def _recover_pending(config, journal):
 
 
 def mark_desktop_ready(config):
-    """Called only after the trusted native page loaded, not when Popen returns."""
+    """The trusted workspace completed startup through the native channel."""
     ticket = os.environ.get("CCWA_V05_UPDATE_TICKET")
     if not ticket or install_status(config.home)["install_phase"] == "recovery_required":
         return

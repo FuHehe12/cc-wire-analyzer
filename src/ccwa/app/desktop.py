@@ -1,6 +1,8 @@
 # feature_ids: APP-02, APP-03, CON-05, NFR-02, NFR-05, NFR-07
 """Small native shell: the service owns transport; this window owns one lease."""
+import json
 from pathlib import Path
+import re
 import sys
 import threading
 
@@ -18,6 +20,60 @@ class DesktopBridge:
         self._close_check = threading.Lock()
         self._close_thread = None
         self._saves = NativeSaves(lambda: self._session.trusted(self._window.get_current_url()), self._choose_save)
+
+    def _request(self, event, key, identity):
+        # State notifications run off the GUI thread. Never put payloads or
+        # replies in shared state: pywebview replays it into subsequent pages.
+        if (event != "change" or key != "ccwaRequest" or not isinstance(identity, str)
+                or not re.fullmatch(r"[0-9a-f-]{36}", identity)):
+            return
+        # Never tear down the view while another native call awaits WebKit.
+        with self._close_check:
+            if not self._close_approved and not self._update_completed:
+                self._dispatch(identity)
+
+    def _dispatch(self, identity):
+        url = self._window.get_current_url()
+        if not self._session.trusted(url):
+            return
+        # Also check at execution time, in case navigation raced the native read.
+        page = json.dumps(url.split("#", 1)[0])
+        channel = f'location.href.split("#")[0] === {page} && window.pywebview?.ccwa'
+        raw = self._window.run_js(f'{channel}?.take("{identity}")')
+        if not isinstance(raw, str):
+            return
+        actions = {method.__name__: method for method in (
+            self.bootstrap, self.workspace_ready, self.choose_directory, self.open_releases,
+            self.install_update, self.save_begin, self.save_write, self.save_commit, self.save_abort)}
+        handoff = False
+        try:
+            request = json.loads(raw)
+            if not isinstance(request, list):
+                raise ValueError("Expected a native call")
+            name, *args = request
+            result = actions[name](*args)
+            handoff = name == "install_update" and result["ok"]
+            reply = json.dumps([identity, True, result])
+        except Exception:
+            # File paths, native exceptions and session credentials are private.
+            reply = json.dumps([identity, False, None])
+        try:
+            if self._session.trusted(self._window.get_current_url()):
+                self._window.run_js(f"{channel}?.reply(...{reply})")
+        finally:
+            # Closing before the synchronous JS completion leaves WebKit
+            # waiting forever on a callback from an already destroyed view.
+            if handoff:
+                self._update_completed = True
+                self._window.destroy()
+
+    def _draft_state(self):
+        raw = self._window.run_js(
+            "JSON.stringify({dirty:window.__CCWA_HAS_UNSAVED_CHANGES__,lang:document.documentElement.lang})")
+        if not isinstance(raw, str):
+            return None
+        state = json.loads(raw)
+        return state if isinstance(state, dict) and type(state.get("dirty")) is bool else None
 
     def _choose_save(self, name):
         import webview
@@ -52,13 +108,11 @@ class DesktopBridge:
         from ccwa.core.errors import AppError
         try:
             self._session.bootstrap(self._window.get_current_url())
-            if self._window.evaluate_js("window.__CCWA_HAS_UNSAVED_CHANGES__===true"):
+            state = self._draft_state()
+            if state is None or state["dirty"]:
                 raise AppError("busy", details={"reason": "unsaved_changes"})
             from ccwa.app.desktop_update import apply
             result = apply(self._session, args)
-            self._update_completed = True
-            self._saves.close()
-            self._window.destroy()
             return {"ok": True, **result}
         except AppError as error:
             return {"ok": False, "code": error.code, "details": dict(error.details)}
@@ -83,9 +137,11 @@ class DesktopBridge:
                 self._session.close()
             finally:
                 self._window.destroy()
-        else:
-            from ccwa.app.desktop_update import mark_desktop_ready
-            mark_desktop_ready(self._session.config)
+
+    def workspace_ready(self):
+        self._session.bootstrap(self._window.get_current_url())
+        from ccwa.app.desktop_update import mark_desktop_ready
+        mark_desktop_ready(self._session.config)
 
     def _closed(self):
         # pywebview collects callback results in a set; the session's cleanup
@@ -96,7 +152,7 @@ class DesktopBridge:
         if self._update_completed or self._close_approved:
             return True
         # pywebview closing runs synchronously on the GUI thread. Even a clean
-        # page's evaluate_js needs that thread for its completion callback.
+        # page's run_js needs that thread for its completion callback.
         if self._close_check.acquire(blocking=False):
             try:
                 self._close_thread = threading.Thread(target=self._check_close,
@@ -109,8 +165,8 @@ class DesktopBridge:
     def _check_close(self):
         try:
             if self._session.trusted(self._window.get_current_url()):
-                state = self._window.evaluate_js("({dirty:window.__CCWA_HAS_UNSAVED_CHANGES__===true,lang:document.documentElement.lang})")
-                if not isinstance(state, dict) or type(state.get("dirty")) is not bool:
+                state = self._draft_state()
+                if state is None:
                     return  # An unreadable draft state must not discard it.
                 if state["dirty"]:
                     messages = {"zh": "有尚未保存的修改。关闭窗口并放弃这些修改？", "en": "Discard unsaved changes and close this window?",
@@ -137,9 +193,10 @@ def run_desktop(config):
     runtime = attach_or_start(config)
     session = DesktopSession(config, runtime).start()
     bridge = DesktopBridge(session)
-    window = webview.create_window("CC Wire Analyzer", session.origin+"/v05/?desktop=1", js_api=bridge,
+    window = webview.create_window("CC Wire Analyzer", session.origin+"/v05/?desktop=1",
         width=1440, height=900, min_size=(800, 600), text_select=True)
     bridge._window = window
+    window.state += bridge._request
     window.events.loaded += bridge._loaded
     window.events.closing += bridge._closing
     window.events.closed += bridge._closed
