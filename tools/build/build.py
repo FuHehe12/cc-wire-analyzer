@@ -150,6 +150,11 @@ def build(version: str, sync: bool) -> int:
     if sync:
         if sync_version_file(version):
             print(f"[build] 已同步 src/_version.py → {version}")
+    embedded = VR.read_version()
+    if version != embedded:
+        hint = "请去掉 --no-sync 以同步版本。" if not sync else "请检查 src/_version.py 的版本格式。"
+        print(f"[build] 目标版本 {version} 与打包配置读到的版本 {embedded} 不一致。{hint}", file=sys.stderr)
+        return 2
     print(f"[build] 版本: {version}  平台: {PLATFORM}  spec: {SPEC}")
     rc = run_pyinstaller()
     if rc != 0:
@@ -229,7 +234,7 @@ def main() -> int:
     src.add_argument("--from-git", action="store_true",
                      help="从 git describe --tags 取版本（版本真源是 tag）")
     ap.add_argument("--no-sync", action="store_true",
-                    help="不把版本写回 src/_version.py（默认写，与 CI 的 Inject version 对称）")
+                    help="不写回 src/_version.py，所选版本与已有版本不一致时停止打包")
     ap.add_argument("--self-test", action="store_true", help="验规则不真打包")
     args = ap.parse_args()
 
