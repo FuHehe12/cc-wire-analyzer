@@ -8,9 +8,8 @@ import pytest
 
 from ccwa.app import update_helper
 from ccwa.app.files import HomeLock
-from ccwa.app.update_install import install_plan
 from ccwa.app.update_journal import install_status
-from test_update_transaction import install_fixture
+from test_update_transaction import install_fixture, install_prepared, packaged_install
 
 
 @pytest.mark.parametrize("damage", ["missing_helper", "changed_helper", "copy_failure", "launch_failure"])
@@ -53,16 +52,15 @@ def test_repeated_pre_worker_crashes_have_persistent_start_limit(install_fixture
 
 
 @pytest.mark.parametrize("damage", ["missing", "invalid"])
-def test_completed_cleanup_without_plan_does_not_invalidate_install(install_fixture, monkeypatch, damage):
-    config, journal, old, new = install_fixture
-    install_plan(config.home, journal.ticket, "previous-boot", executable=journal.target, frozen=True, journal=journal)
+def test_completed_cleanup_without_plan_does_not_invalidate_install(packaged_install, damage):
+    config, journal, old, new = packaged_install
+    install_prepared(config, journal)
     journal.mark("completed")
     plan = journal.root / "install.json"
     if damage == "missing":
         plan.unlink()
     else:
         plan.write_text("{")
-    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
     for _ in range(3):
         assert update_helper.recover_pending(config) is False
         state = json.loads(journal.path.read_bytes())
@@ -71,7 +69,7 @@ def test_completed_cleanup_without_plan_does_not_invalidate_install(install_fixt
         assert status["install_phase"] == "completed"
         assert status["recovery_required"] and status["install_error"] == state["cleanup_error"]
     assert journal.target.read_bytes() == new
-    assert journal.sibling("old").read_bytes() == old
+    assert journal.binary(journal.sibling("old")).read_bytes() == old
 
 
 @pytest.mark.parametrize("exc", [subprocess.CalledProcessError(1, "private"), subprocess.TimeoutExpired("private", 5)])

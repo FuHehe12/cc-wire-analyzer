@@ -1,24 +1,45 @@
 """Install invariants use synthetic bytes; process launch/health is injected."""
 import hashlib
-import subprocess
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
-from ccwa.app import update_journal, desktop_update, update_helper
+from ccwa.app import desktop_update, update_helper, update_install, update_journal
 from ccwa.app.files import HomeLock
 from ccwa.app.update_install import install_plan, recover_files
 from ccwa.app.update_journal import InstallJournal, install_status
 from ccwa.core.errors import AppError
 
 
+def install_prepared(config, journal):
+    install_plan(config.home, journal.ticket, "previous-boot", executable=journal.target,
+                 platform=journal.plan["platform"], frozen=True, journal=journal)
+
+
+def bundle_command(command, **kwargs):
+    """Simulate only macOS tools, keeping file copies, digests and renames real."""
+    if command[0] == "/usr/bin/codesign":
+        assert command[1:-1] == ["--verify", "--deep", "--strict"]
+        assert (Path(command[-1]) / "Contents/MacOS/application").is_file()
+    elif command[:3] == ["/usr/bin/ditto", "-x", "-k"]:
+        extracted = Path(command[-1]) / "Incoming.app/Contents/MacOS/application"
+        extracted.parent.mkdir(parents=True)
+        shutil.copyfile(command[-2], extracted)
+    elif command[0] == "/usr/bin/ditto":
+        shutil.copytree(command[1], command[2], dirs_exist_ok=True)
+    else:
+        raise AssertionError(command)
+
+
 @pytest.mark.parametrize("failure_at", [1, 2])
-def test_production_replace_failure_preserves_old_and_removes_stage(install_fixture, monkeypatch, failure_at):
+def test_production_replace_failure_preserves_old_and_removes_stage(packaged_install, monkeypatch, failure_at):
     import os
-    config, journal, old, _ = install_fixture
+    config, journal, old, _ = packaged_install
     real_replace = os.replace
     calls = 0
     def replace(source, target):
@@ -29,34 +50,20 @@ def test_production_replace_failure_preserves_old_and_removes_stage(install_fixt
         return real_replace(source, target)
     monkeypatch.setattr("ccwa.app.update_install.os.replace", replace)
     with pytest.raises(PermissionError):
-        install_plan(config.home, journal.ticket, "previous-boot", executable=journal.target, frozen=True, journal=journal)
+        install_prepared(config, journal)
     assert journal.target.read_bytes() == old
     assert not journal.sibling("new").exists()
 
 
-def test_macos_failed_stage_is_cleaned_and_failed_bundle_is_not_launchable(install_fixture, tmp_path, monkeypatch):
-    import shutil
-    from ccwa.app.update_install import _stage
-    _, journal, old, _ = install_fixture
-    bundle = tmp_path / "Application.app"
-    target = bundle / "Contents/MacOS/application"
-    target.parent.mkdir(parents=True); target.write_bytes(old)
-    journal.target = target
-    journal.plan.update(platform="darwin", target=str(target))
-    def run(command, **kwargs):
-        if command[0] == "/usr/bin/codesign":
-            if Path(command[-1]) == journal.sibling("new"):
-                raise OSError("synthetic final staged signature failure")
-        elif command[0] == "/usr/bin/ditto" and "-x" in command:
-            extracted = Path(command[-1]) / "Incoming.app/Contents/MacOS/application"
-            extracted.parent.mkdir(parents=True); extracted.write_bytes(b"new")
-        elif command[0] == "/usr/bin/ditto":
-            shutil.copytree(command[1], command[2])
-        else:
-            raise AssertionError(command)
-    monkeypatch.setattr("ccwa.app.update_install.subprocess.run", run)
-    with pytest.raises(OSError):
-        _stage(journal, journal.root / "unused-fixture-archive")
+def test_macos_failed_stage_is_cleaned_and_failed_bundle_is_not_launchable(tmp_path, monkeypatch):
+    _, journal, old, _ = make_install(tmp_path, monkeypatch, "darwin")
+    def reject_signature(command, **kwargs):
+        if command[0] == "/usr/bin/codesign" and Path(command[-1]) == journal.sibling("new"):
+            raise OSError("synthetic final staged signature failure")
+        bundle_command(command, **kwargs)
+    monkeypatch.setattr(update_install.subprocess, "run", reject_signature)
+    with pytest.raises(OSError, match="signature failure"):
+        update_install._stage(journal, journal.root / (journal.plan["download_id"] + ".verified"))
     assert not journal.sibling("new").exists()
     assert not (journal.root / ("unpack-" + journal.ticket)).exists()
     assert journal.target.read_bytes() == old
@@ -74,16 +81,34 @@ def test_recovery_before_rename_removes_abandoned_stage(install_fixture):
 
 @pytest.fixture
 def install_fixture(tmp_path, monkeypatch):
+    return make_install(tmp_path, monkeypatch, "win32")
+
+
+@pytest.fixture(params=["win32", "darwin"])
+def packaged_install(tmp_path, monkeypatch, request):
+    config, journal, old, new = make_install(tmp_path, monkeypatch, request.param)
+    monkeypatch.setattr(update_helper, "sys", SimpleNamespace(
+        platform=request.param, frozen=True, executable=str(journal.target)))
+    return config, journal, old, new
+
+
+def make_install(tmp_path, monkeypatch, platform):
     monkeypatch.setattr(update_journal, "write_json", lambda path, data, sid: path.write_text(json.dumps(data)))
     monkeypatch.setattr(update_journal, "write_bytes", lambda path, data, sid: path.write_bytes(data))
     root = tmp_path/"home"/"updates"
     root.mkdir(parents=True)
     target = tmp_path/"application.exe"
+    if platform == "darwin":
+        target = tmp_path / "Application.app/Contents/MacOS/application"
+        target.parent.mkdir(parents=True)
+        commands = SimpleNamespace(run=bundle_command)
+        monkeypatch.setattr(update_install, "subprocess", commands)
+        monkeypatch.setattr(update_helper, "subprocess", commands)
     target.write_bytes(b"old installed synthetic executable")
     source = root/(str(uuid4())+".verified")
     source.write_bytes(b"new verified synthetic executable")
     plan = {"ticket": str(uuid4()), "boot_id": "previous-boot", "download_id": source.stem,
-        "target": str(target), "platform": "win32", "version": "9.1.0", "previous_version": "9.0.0",
+        "target": str(target), "platform": platform, "version": "9.1.0", "previous_version": "9.0.0",
         "target_sha256": hashlib.sha256(target.read_bytes()).hexdigest(), "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
     (root/"install.json").write_text(json.dumps(plan))
     journal = InstallJournal(root.parent, plan["ticket"], sid="synthetic")
@@ -184,14 +209,14 @@ def test_failed_stop_keeps_backup_and_new_file_until_safe_retry(install_fixture)
     assert journal.target.read_bytes() == old and journal.state["phase"] == "rolled_back"
 
 
-def test_recovery_rejects_unknown_current_bytes_without_overwriting(install_fixture):
-    config, journal, old, _ = install_fixture
-    install_plan(config.home, journal.ticket, "previous-boot", executable=journal.target, frozen=True, journal=journal)
+def test_recovery_rejects_unknown_current_bytes_without_overwriting(packaged_install):
+    config, journal, old, _ = packaged_install
+    install_prepared(config, journal)
     journal.target.write_bytes(b"unrelated local change")
     with pytest.raises(AppError):
         recover_files(journal)
     assert journal.target.read_bytes() == b"unrelated local change"
-    assert journal.sibling("old").read_bytes() == old
+    assert journal.binary(journal.sibling("old")).read_bytes() == old
     assert journal.state["phase"] == "recovery_required"
 
 
@@ -268,13 +293,10 @@ def test_gui_bridge_reports_handoff_and_recovers_failed_helper_launch(install_fi
         assert native.events == [("service", "9.0.0", True), ("gui", 1)]
 
 
-def test_new_gui_startup_and_loaded_are_distinct_private_receipts(install_fixture, monkeypatch):
-    config, journal, _, _ = install_fixture
-    import sys
-    install_plan(config.home, journal.ticket, "previous-boot", executable=journal.target, frozen=True, journal=journal)
+def test_new_gui_startup_and_loaded_are_distinct_private_receipts(packaged_install, monkeypatch):
+    config, journal, _, _ = packaged_install
+    install_prepared(config, journal)
     journal.mark("starting_gui")
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", str(journal.target))
     monkeypatch.setenv("CCWA_V05_UPDATE_TICKET", journal.ticket)
     assert update_helper.recover_pending(config) is False
     assert (journal.root/("gui-started-"+journal.ticket+".json")).is_file()
@@ -373,15 +395,14 @@ def test_only_trusted_loaded_native_page_marks_update_ready(monkeypatch):
     assert events == [config, "closed", "destroyed"]
 
 
-def test_completed_startup_cleans_verified_helper_and_backup(install_fixture, monkeypatch):
-    config, journal, old, new = install_fixture
-    install_plan(config.home, journal.ticket, "previous-boot", executable=journal.target, frozen=True, journal=journal)
-    helper = journal.root / ("helper-" + str(uuid4()) + ".exe")
-    helper.write_bytes(old)
-    journal.mark("completed", helper={"path": str(helper), "sha256": journal.plan["target_sha256"]})
-    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
+def test_completed_startup_cleans_verified_helper_and_backup(packaged_install):
+    config, journal, old, new = packaged_install
+    helper = update_helper.prepare_helper(config)
+    assert Path(helper["path"]).read_bytes() == old
+    install_prepared(config, journal)
+    journal.mark("completed", helper=helper)
     assert update_helper.recover_pending(config) is False
-    assert not helper.exists() and not journal.sibling("old").exists()
+    assert not list(journal.root.glob("helper-*")) and not journal.sibling("old").exists()
     assert journal.target.read_bytes() == new
 
 
@@ -404,18 +425,24 @@ def test_completed_cleanup_defers_locked_helper_and_preserves_changed_backup(ins
     assert journal.refresh().get("cleanup_error") == "update_cleanup_changed"
 
 
-def test_helper_copy_failure_removes_only_created_partial(install_fixture, monkeypatch):
-    config, journal, _, _ = install_fixture
-    monkeypatch.setattr(update_helper.sys, "frozen", True, raising=False)
-    monkeypatch.setattr(update_helper.sys, "executable", str(journal.target))
-    monkeypatch.setattr(update_helper, "private_file", lambda *args: None)
+def test_helper_copy_failure_removes_only_created_partial(packaged_install, monkeypatch):
+    config, journal, old, _ = packaged_install
     def failed_copy(source, target, *args):
         target.write(b"partial")
         raise OSError("injected copy failure")
-    monkeypatch.setattr(update_helper.shutil, "copyfileobj", failed_copy)
-    with pytest.raises(OSError):
+    def failed_ditto(command, **kwargs):
+        assert command[:2] == ["/usr/bin/ditto", str(journal.current)]
+        (Path(command[-1]) / "partial").write_bytes(b"partial")
+        raise OSError("injected copy failure")
+    if journal.plan["platform"] == "darwin":
+        monkeypatch.setattr(update_helper.subprocess, "run", failed_ditto)
+    else:
+        monkeypatch.setattr(update_helper, "private_file", lambda *args: None)
+        monkeypatch.setattr(update_helper.shutil, "copyfileobj", failed_copy)
+    with pytest.raises(OSError, match="injected copy failure"):
         update_helper.prepare_helper(config)
     assert list(journal.root.glob("helper-*")) == []
+    assert journal.target.read_bytes() == old
 
 
 def test_cleanup_failure_does_not_rollback_healthy_new_version(install_fixture, monkeypatch):
