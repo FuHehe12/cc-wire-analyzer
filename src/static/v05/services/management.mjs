@@ -14,7 +14,7 @@ export function reviewPreview(domain,kind,preview) {
   if(!Array.isArray(objects))throw new ContractError('Preview has no frozen object list');
   return freezeJson({domain,kind,...preview,bytes:preview.bytes??null,object_ids:objects,count:preview.count??objects.length});
 }
-export function createManagementController({api,contracts,write,watchJob,onChange=()=>{},onFinished=()=>{},host=globalThis,now=()=>Date.now()*1000}) {
+export function createManagementController({api,contracts,write,watchJob,onChange=()=>{},onFinished=()=>{},refreshSources=()=>{},host=globalThis,now=()=>Date.now()*1000}) {
   let disposed=false,upload=null,downloadAbort=null,pendingDownload=null,importEpoch=0,downloadEpoch=0;
   let state=freezeJson({upload:null,uploadDomain:null,phase:'idle',preview:null,previewJob:null,download:null,exportState:'idle',exportFile:null,error:null});
   const publish=patch=>{if(disposed)return;state=freezeJson({...state,...patch});onChange(state);};
@@ -81,7 +81,14 @@ export function createManagementController({api,contracts,write,watchJob,onChang
       if(preview.kind==='import'&&!preview.can_commit)throw new ContractError('Conflicting import cannot commit');
       if(state.phase==='committing')return;
       publish({phase:'committing',error:null});
-      try{const page=await write(`ui.${preview.domain}.${preview.kind}`,{preview_token:preview.preview_token});if(page)observe(page.data,async job=>{publish({phase:'complete',preview:null});await onFinished(preview.domain,preview.kind,job);});}catch(error){fail(error);throw error;}
+      try{
+        const page=await write(`ui.${preview.domain}.${preview.kind}`,{preview_token:preview.preview_token});
+        if(page)observe(page.data,async job=>{
+          publish({phase:'complete',preview:null});
+          if(preview.domain==='storage'&&preview.kind==='import')await refreshSources();
+          if(!disposed)await onFinished(preview.domain,preview.kind,job);
+        });
+      }catch(error){fail(error);throw error;}
     },
     dismissPreview(){if(state.phase!=='committing')publish({preview:null,phase:'idle'});},
     openPreview(job){const domain=job.result_ref?.kind==='snapshot_import_preview'?'snapshots':job.result_ref?.kind==='storage_import_preview'?'storage':null;if(!domain||job.state!=='succeeded')throw new ContractError('Job has no completed preview');publish({phase:'review',preview:reviewPreview(domain,'import',job.result_ref.preview),error:null});},

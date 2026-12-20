@@ -10,6 +10,23 @@ import {deferred} from './support.mjs';
 const token='11111111-1111-4111-8111-111111111111';
 const preview=()=>({preview_token:token,object_ids:['original'],count:1,bytes:42,expires_at:1000000,can_commit:true,validation:{state:'verified'},conflicts:[]});
 
+test('only a completed recording import refreshes the source selector',async()=>{
+  for(const [domain,succeeded] of [['storage',true],['storage',false],['snapshots',true]]){
+    let complete,fail,refreshes=0;
+    const manager=createManagementController({
+      api:{},contracts:{},now:()=>0,write:async()=>({data:{job_id:'import'}}),
+      watchJob:(_,done,error)=>{complete=done;fail=error;},refreshSources:async()=>{refreshes++;},
+    });
+    const kind=domain==='storage'?'storage_import_preview':'snapshot_import_preview';
+    manager.openPreview({state:'succeeded',result_ref:{kind,preview:{...preview(),days:['2026-09-28']}}});
+    await manager.confirmPreview(token);
+    assert.equal(refreshes,0);
+    if(succeeded)await complete({state:'succeeded'});else fail({state:'failed'});
+    assert.equal(refreshes,domain==='storage'&&succeeded?1:0);
+    manager.dispose();
+  }
+});
+
 test('delete preview shows frozen source name and origin, safely in every language',()=>{
   const data={...preview(),kind:'delete',domain:'storage',object_ids:[{source_id:token,day:'2026-09-28',source_name:'Lab <img>',storage_class:'imported'}]};
   for(const language of ['zh','en','ja']){
