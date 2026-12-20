@@ -54,7 +54,8 @@ class Services:
         self.management_active = 0
         self.usage = None
         self.updating = False
-        self.maintenance_active = False
+        self._maintenance_done = asyncio.Event()
+        self._maintenance_done.set()
         self.on_shutdown = None
 
     def report_error(self, request_id: str) -> None:
@@ -170,20 +171,35 @@ class Services:
             self.auth.expire()
             await asyncio.to_thread(self.capture.refresh_listeners)
             if not self.updating:
-                self.maintenance_active = True
+                self._maintenance_done.clear()
                 try:
                     await self.capture.maintain()
                 finally:
-                    self.maintenance_active = False
+                    self._maintenance_done.set()
+
+    async def _check_drain_revision(self, expected):
+        self.capture.recording.check_revision(expected)
+        if not self._maintenance_done.is_set():
+            # A periodic tick can overlap an otherwise idle stop or update.
+            # Only the wait is bounded. Never interrupt the maintenance work.
+            try:
+                await asyncio.wait_for(self._maintenance_done.wait(), .25)
+            except TimeoutError:
+                pass
+            self.capture.recording.check_revision(expected)
+
+    def _in_use(self):
+        return (self.updating or not self._maintenance_done.is_set() or self.capture.forwarder.active
+                or self.capture.jobs.busy() or self.management_active > 1
+                or (self.capture.guard and self.capture.guard.lease) or self.on_shutdown is None
+                or sum(not item.detached for item in self.auth.sessions.values()) > 1)
 
     async def prepare_update(self, arguments):
         body = arguments["_body"]
-        self.capture.recording.check_revision(body["expected_runtime_revision"])
+        await self._check_drain_revision(body["expected_runtime_revision"])
         if self.capture.recording.active():
             raise AppError("recording_active")
-        if (self.updating or self.maintenance_active or self.capture.forwarder.active or self.capture.jobs.busy()
-                or self.management_active > 1 or (self.capture.guard and self.capture.guard.lease) or self.on_shutdown is None
-                or sum(not item.detached for item in self.auth.sessions.values()) > 1
+        if (self._in_use()
                 or any(line.state == "active" and line.origin_kind == "launch" for line in self.capture.routes.lines.values())):
             raise AppError("busy", details={"reason": "update_requires_idle_service"})
         self.updating = True
@@ -201,14 +217,12 @@ class Services:
         return await inspect(self.config, self.runtime)
 
     async def stop_service(self, arguments):
-        self.capture.recording.check_revision(arguments["_body"]["expected_runtime_revision"])
+        await self._check_drain_revision(arguments["_body"]["expected_runtime_revision"])
         if self.capture.recording.active():
             raise AppError("recording_active")
         if any(line.state == "active" for line in self.capture.routes.lines.values()):
             raise AppError("busy", details={"reason": "release_forwarding_lines_first"})
-        if (self.updating or self.maintenance_active or self.capture.forwarder.active or self.capture.jobs.busy()
-                or self.management_active > 1 or (self.capture.guard and self.capture.guard.lease) or self.on_shutdown is None
-                or sum(not item.detached for item in self.auth.sessions.values()) > 1):
+        if self._in_use():
             raise AppError("busy", details={"reason": "stop_requires_idle_service"})
         # Stop accepting mutations/forwarding before yielding for the durable
         # command response. The HTTP runner drains existing replies on close.

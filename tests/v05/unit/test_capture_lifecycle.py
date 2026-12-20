@@ -40,6 +40,56 @@ def test_first_idle_maintenance_preserves_the_confirmed_runtime_revision(isolate
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("command", ["stop_service", "prepare_update"])
+@pytest.mark.parametrize("changed", [False, True])
+def test_idle_command_during_maintenance_rechecks_the_confirmation(tmp_path, command, changed):
+    from ccwa.app.services import Services
+
+    async def run():
+        entered, release = asyncio.Event(), asyncio.Event()
+        transitions = []
+        config = SimpleNamespace(home=tmp_path, discovery_home=tmp_path)
+        service = Services(config, None)
+        service.runtime = SimpleNamespace(boot_id="boot", revision=7, transition=transitions.append)
+        service.auth = SimpleNamespace(sessions={}, expire=lambda: None)
+        service.on_shutdown = lambda: None
+        capture = service.capture = Capture(config, service.runtime, None)
+        capture.forwarder = SimpleNamespace(active=0)
+        capture.jobs = SimpleNamespace(busy=lambda: False)
+        capture.updates = SimpleNamespace(prepare_install=lambda download, boot: {"state": "prepared"})
+
+        async def maintain():
+            entered.set()
+            await release.wait()
+            if changed:
+                service.runtime.revision += 1
+
+        capture.maintain = maintain
+        sweeper = asyncio.create_task(service._expire_sessions())
+        issue = getattr(service, command)
+        args = {"_body": {"expected_runtime_revision": 7, "download_id": "local"}}
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            # A blocked maintenance pass must still reject the command.
+            with pytest.raises(AppError) as busy:
+                await asyncio.wait_for(issue(args), 2)
+            assert busy.value.code == "busy" and not service.updating and not transitions
+            release.set()
+            if changed:
+                with pytest.raises(AppError) as stale:
+                    await issue(args)
+                assert stale.value.code == "revision_conflict" and not service.updating and not transitions
+            else:
+                result = await issue(args)
+                assert result["state"] == ("draining" if command == "stop_service" else "prepared")
+                assert service.updating and transitions == ["draining"]
+        finally:
+            sweeper.cancel()
+            await asyncio.gather(sweeper, return_exceptions=True)
+
+    asyncio.run(run())
+
+
 def test_close_drains_every_resource_after_restore_failure():
     events = []
     subject = Capture(None, SimpleNamespace(changed=lambda: None), None)
