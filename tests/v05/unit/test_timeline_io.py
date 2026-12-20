@@ -62,25 +62,32 @@ def test_timeline_value_cache_is_bounded_local_and_still_checks_for_cancellation
     assert stopped.value.details["reason"] == "timeline_cancelled"
 
 
-@pytest.mark.parametrize("operation", ["sessions.list", "search.list", "sources.dates"])
+@pytest.mark.parametrize("operation", ["sessions.list", "threads.list", "search.list", "sources.dates"])
 def test_query_checkpoints_reuse_writers_but_commit_each_change(system, monkeypatch, operation):
     from threading import get_ident
     from ccwa.query.analysis_service import AnalysisService
     from ccwa.query.discovery_service import DiscoveryService
     from ccwa.query.jobs import JobManager
     from ccwa.query.timeline_jobs import TimelineQueries
-    from ccwa.store import db
+    from ccwa.store import db, derived_io
     from test_timeline_store import publish
 
     record(system)
     publish(system)
     raw, artifacts, derived, *_ = system
     writers = {raw.catalog.path: [], artifacts.path: []}
-    service = {"search.list": AnalysisService, "sources.dates": DiscoveryService, "sessions.list": TimelineQueries}[operation]
+    service = {"search.list": AnalysisService, "sources.dates": DiscoveryService}.get(operation, TimelineQueries)
     original, connect = service.run, db.connect
+    readers, open_reader = [], derived_io.open_reader
 
     def measured(self, job, args):
         worker = get_ident()
+        def track_reader(store, day):
+            reader = open_reader(store, day)
+            if store is derived and get_ident() == worker:
+                readers.append(reader)
+            return reader
+
         def count(path, *, readonly=False):
             connection = connect(path, readonly=readonly)
             if get_ident() == worker and not readonly and path in writers:
@@ -89,8 +96,18 @@ def test_query_checkpoints_reuse_writers_but_commit_each_change(system, monkeypa
                 writers[path].append((connection, commits))
             return connection
         with monkeypatch.context() as scope:
+            if service is TimelineQueries:
+                save = job.save_part
+                def checked_save(*args):
+                    assert getattr(derived._io, "reader", None) is None
+                    return save(*args)
+                scope.setattr(job, "save_part", checked_save)
             scope.setattr(db, "connect", count)
+            scope.setattr(derived_io, "open_reader", track_reader)
             value = original(self, job, args)
+        for connection in readers:
+            with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+                connection.execute("SELECT 1")
         for entries in writers.values():
             for connection, _ in entries:
                 with pytest.raises(sqlite3.ProgrammingError, match="closed"):
@@ -101,7 +118,7 @@ def test_query_checkpoints_reuse_writers_but_commit_each_change(system, monkeypa
     monkeypatch.setattr(service, "should_defer", lambda *args: True)
     jobs = JobManager(artifacts)
     reads = ReadService(raw, derived, artifacts, jobs=jobs)
-    analysis = service(reads, jobs).start() if operation != "sessions.list" else reads
+    analysis = reads if service is TimelineQueries else service(reads, jobs).start()
     jobs.start()
     try:
         args = {"since": "2026-01-01T00:00:00Z", "until": "2027-01-01T00:00:00Z"}
@@ -114,6 +131,8 @@ def test_query_checkpoints_reuse_writers_but_commit_each_change(system, monkeypa
         assert jobs.get(page["data"]["job"]["job_id"])["state"] == "succeeded"
         assert [len(entries) for entries in writers.values()] == [1, 1]
         assert all(len(entries[0][1]) >= 2 for entries in writers.values())
+        # Timeline checks at admission, the data batch and the final empty batch.
+        assert len(readers) == (3 if service is TimelineQueries else 1)
     finally:
         jobs.close()
 

@@ -12,7 +12,8 @@ class ReadSession:
     def __init__(self, store, maximum=8):
         self.store, self.maximum = store, maximum
         self.connections = OrderedDict()
-        self.validated = set()
+        # A verified revision may also have a known set of enabled capabilities.
+        self.validated = {}
 
     def connection(self, day):
         if day in self.connections:
@@ -21,7 +22,7 @@ class ReadSession:
         if len(self.connections) == self.maximum:
             old_day, old = self.connections.popitem(last=False)
             old.close()
-            self.validated = {key for key in self.validated if key[0] != old_day}
+            self.validated = {k: v for k, v in self.validated.items() if k[0] != old_day}
         connection = open_reader(self.store, day)
         self.connections[day] = connection
         return connection

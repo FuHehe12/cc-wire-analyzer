@@ -240,11 +240,11 @@ class AnalysisService:
         from ccwa.query.analysis_compare import comparison
         run = self.cache.get(args["run_id"])
         check_run_version(run)
-        context = self.derived.get_snapshot(args["snapshot_id"])
         if run["options"]["operation"] == "compare.get":
-            comparison(self, job, run, context, projections)
+            comparison(self, job, run, self.derived.get_snapshot(args["snapshot_id"]), projections)
         else:
-            scan(self, job, run, context)
+            with self.derived.read_session():
+                scan(self, job, run, self.derived.get_snapshot(args["snapshot_id"]))
         options, operation, path = (run["options"][key] for key in ("options", "operation", "path"))
         params = {key: str(value).lower() if type(value) is bool else value for key, value in options.items()}
         params["snapshot_id"] = args["snapshot_id"]

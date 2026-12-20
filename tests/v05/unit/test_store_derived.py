@@ -91,6 +91,58 @@ def test_protocol_only_ready_without_fake_timeline(setup_store):
     assert error.value.code == "capability_unavailable"
 
 
+def test_capabilities_are_reused_only_for_the_same_validated_revision(setup_store, monkeypatch):
+    recorder, _, derived, handles = setup_store
+    days = [DayRef(recorder.source_id, handle.day) for handle in handles]
+    roots = []
+    for day in days:
+        generation = derived.create_generation(day, VERSIONS | {"search": "test1"}, ("protocol", "search"))
+        roots.append(derived.publish_revision(day, generation, entities=[], raw_watermarks=recorder.get_watermarks([day])))
+    calls, original = [], derived.generation_info
+
+    def count(day, root):
+        result = original(day, root)
+        calls.append(day)
+        return result
+
+    monkeypatch.setattr(derived, "generation_info", count)
+    first, second = days
+    with derived.read_session() as reader:
+        reader.maximum = 1
+        for _ in range(4):
+            derived.require_capability(first, "search", dict(roots[0]))
+        with pytest.raises(AppError) as wrong:
+            derived.require_capability(first, "timeline", roots[0])
+        assert wrong.value.code == "capability_unavailable"
+        with pytest.raises(AppError) as stale:
+            derived.require_capability(first, "search", roots[0] | {"raw_watermarks": []})
+        assert stale.value.code == "source_unavailable"
+        derived.require_capability(second, "search", roots[1])
+        derived.require_capability(first, "search", roots[0])
+    derived.require_capability(first, "search", roots[0])
+    assert calls == [first, second, first, first]
+
+
+def test_snapshot_rechecks_a_changed_revision_inside_a_read_session(setup_store):
+    from ccwa.store.db import opened, transaction
+
+    recorder, _, derived, handles = setup_store
+    day = DayRef(recorder.source_id, handles[0].day)
+    generation = derived.create_generation(day, VERSIONS)
+    root = derived.publish_revision(day, generation, entities=[], raw_watermarks=recorder.get_watermarks([day]))
+    snapshot = derived.freeze({}, "steps.list", "ingest_desc", [day])
+    with derived.read_session():
+        derived.require_capability(day, "protocol", root)
+        with opened(derived._path(day)) as writer, transaction(writer):
+            writer.execute("UPDATE revisions SET raw_watermarks_json='[]' WHERE generation_id=?", (generation,))
+        with pytest.raises(AppError) as expired:
+            derived.get_snapshot(snapshot["snapshot_id"])
+        assert expired.value.code == "cursor_expired" and expired.value.details["reason"] == "generation_removed"
+        with pytest.raises(AppError) as stale:
+            derived.require_capability(day, "protocol", root)
+        assert stale.value.code == "source_unavailable"
+
+
 def test_same_generation_cross_day_correction_preserves_pages(setup_store):
     recorder, _, derived, handles = setup_store
     days = [DayRef(recorder.source_id, handle.day) for handle in handles]

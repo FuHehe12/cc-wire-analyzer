@@ -105,8 +105,16 @@ class TimelineQueries:
         before, stats = (previous["before"], previous["stats"]) if previous else (None, coverage([]))
         job.checkpoint("scan", stats["scanned"], unit="steps")
         if previous is None or not previous["finished"]:
-            for batch, stats, before, finished in self.service.scan(context, scope, before=before, previous=stats, extras=args["extras"], operation=args["operation"]):
-                self.service.derived.get_snapshot(context["snapshot_id"])
+            batches = self.service.scan(context, scope, before=before, previous=stats,
+                extras=args["extras"], operation=args["operation"])
+            while True:
+                # Recheck with the batch's readers, then release them before saving.
+                with self.service.derived.read_session():
+                    current = next(batches, None)
+                    if current is None:
+                        break
+                    self.service.derived.get_snapshot(context["snapshot_id"])
+                batch, stats, before, finished = current
                 part = {"kind": "scan", "entries": batch, "stats": stats, "before": before, "finished": finished}
                 job.save_part(len(scans)*2, hashlib.sha256(canonical({"snapshot": context["snapshot_id"], "number": len(scans)})).hexdigest(), part)
                 scans.append(part)

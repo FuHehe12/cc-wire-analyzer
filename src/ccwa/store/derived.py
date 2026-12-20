@@ -273,8 +273,11 @@ class DerivedStore:
     def validate_ref(self, day, generation_ref, *, fresh=False):
         session = getattr(self._io, "reader", None)
         key = (day, canonical(generation_ref))
-        if not fresh and session is not None and key in session.validated:
-            return generation_ref
+        if session is not None:
+            if fresh:
+                session.validated.pop(key, None)
+            elif key in session.validated:
+                return generation_ref
         with self._read_connection(day) as connection:
             entity_codec.schema(connection)
             row = connection.execute("SELECT raw_watermarks_json FROM revisions WHERE generation_id=? AND cache_revision=?",
@@ -282,7 +285,7 @@ class DerivedStore:
             if row is None or json.loads(row[0]) != generation_ref["raw_watermarks"]:
                 raise AppError("source_unavailable", details={"reason": "derived_revision_missing"})
         if session is not None:
-            session.validated.add(key)
+            session.validated[key] = None
         return generation_ref
 
     def publish_roots(self, refs, *, members=None):
@@ -319,8 +322,17 @@ class DerivedStore:
 
     def require_capability(self, day, capability, generation_ref=None):
         reference = generation_ref or self.get_generation(day)
-        if reference is None or capability not in self.generation_info(day, reference)["capabilities"]:
-            raise AppError("capability_unavailable", details={"capability": capability, "state": "not_enabled"})
+        if reference is not None:
+            session = getattr(self._io, "reader", None)
+            key = (day, canonical(reference)) if session is not None else None
+            enabled = session.validated.get(key) if session is not None else None
+            if enabled is None:
+                enabled = self.generation_info(day, reference)["capabilities"]
+                if session is not None:
+                    session.validated[key] = frozenset(enabled)
+            if capability in enabled:
+                return
+        raise AppError("capability_unavailable", details={"capability": capability, "state": "not_enabled"})
 
     def read_entity(self, day, kind, entity_id, generation_ref):
         self.validate_ref(day, generation_ref)

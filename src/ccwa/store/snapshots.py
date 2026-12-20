@@ -163,7 +163,7 @@ def get_snapshot(store, snapshot_id):
             checked.add(key)
         for item in context["cache_generation"]:
             try:
-                store.validate_ref(DayRef(item["source_id"], item["day"]), item["generation_ref"])
+                store.validate_ref(DayRef(item["source_id"], item["day"]), item["generation_ref"], fresh=True)
             except AppError:
                 raise AppError("cursor_expired", details={"reason": "generation_removed"}) from None
         connection.execute("UPDATE query_snapshots SET last_used_at=? WHERE snapshot_id=?", (stamp, snapshot_id))
