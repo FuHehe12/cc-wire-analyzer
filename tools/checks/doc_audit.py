@@ -23,7 +23,8 @@ REQUIRED_DOCS = (
 )
 CONTENT_MARKERS = {
     "docs/操作/开发与验证.md": ("verify_all.py", "隔离", "浏览器", "未"),
-    "docs/操作/发布与恢复.md": ("build.spec", "RELEASE_NOTES.md", "校验", "恢复"),
+    "docs/操作/发布与恢复.md": ("build.spec", "RELEASE_NOTES.md", "校验", "恢复",
+                        "uv --version", "runtime_audit.py", "SQLite", "WAL"),
     "docs/操作/维护记录.md": ("CHANGELOG", "git", "issue"),
     "docs/使用/0.5快速上手.md": ("录制", "src/main.py", "停止"),
     "docs/使用/0.5Agent使用.md": ("help --json", "next.page", "Idempotency-Key"),
