@@ -138,6 +138,14 @@ class Capture:
         self.clients = Clients(self)
         self.forwarder = Forwarder(self.routes, self.store, self.listeners, self.runtime.changed, tls=tls, observed=self.clients.observe)
         await self.forwarder.start()
+        # The first idle maintenance tick must not invalidate a confirmation
+        # issued against the same health and catalog state at startup.
+        self.last_health = self._health_summary()
+
+    def _health_summary(self):
+        health = self.store.health() if self.store else {}
+        return (health.get("failed_count"), health.get("dropped_count"), health.get("last_error"),
+                health.get("catalog_revision"))
 
     async def configure(self, operation, arguments):
         return await self.settings.execute(operation, arguments)
@@ -274,8 +282,7 @@ class Capture:
             await self.clients.auto_start(owner)
         if self.clients is not None:
             await self.clients.maintain()
-        health = self.store.health() if self.store else {}
-        summary = (health.get("failed_count"), health.get("dropped_count"), health.get("last_error"), health.get("catalog_revision"))
+        summary = self._health_summary()
         if summary != self.last_health:
             self.last_health = summary
             self.runtime.changed()
