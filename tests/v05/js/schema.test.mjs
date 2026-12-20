@@ -9,6 +9,8 @@ import {mkdtempSync, rmSync, mkdirSync, writeFileSync} from 'node:fs';
 import {compileSchema} from '../../../src/static/v05/services/schema.mjs';
 import {createContracts, normalizeParams, operationPath, validateEnvelope} from '../../../src/static/v05/services/contracts.mjs';
 import {copyJson} from '../../../src/static/v05/core/json.mjs';
+import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
+import {renderAnalysis} from '../../../src/static/v05/views/analysis.mjs';
 import {guide, operation, envelope} from './support.mjs';
 
 test('schema adapter accepts actual generated Python contracts, not a copied route table', () => {
@@ -26,6 +28,14 @@ test('schema adapter accepts actual generated Python contracts, not a copied rou
     const document = run(['schema']);
     const help = run(['help', 'contracts', '--json']);
     const registry = createContracts(help, {definitions: document.$defs});
+    const dimensions = registry.get('stats.get').spec.params_schema.properties.group_by.items.enum;
+    assert.ok(dimensions.includes('thread_id'));
+    const state = {view: 'stats', contracts: registry, analysisDrafts: {stats: {group_by: ['thread_id']}}};
+    for (const language of ['zh', 'en', 'ja']) {
+      const page = renderAnalysis(state, key => ui(key, language));
+      assert.deepEqual([...page.matchAll(/data-stat-dimension="([^"]+)"/g)].map(m => m[1]), dimensions);
+      for (const dimension of dimensions) assert.ok(ui(dimension, language).trim(), language + ': ' + dimension);
+    }
     assert.ok(registry.has('runtime.get'));
     assert.ok(registry.has('recording.stop'));
     assert.equal(registry.list().length, document['x-ccwa-operations'].length);
