@@ -246,6 +246,46 @@ def test_batch_rollback_and_scoped_visibility(system, monkeypatch):
     assert derived.read_content(day, "bad", ref)["text"] == "bad"
 
 
+def test_timeline_staging_releases_its_readers_before_the_day_is_committed(system, monkeypatch):
+    from contextlib import contextmanager
+    from ccwa.store import derived_io
+    from test_timeline_store import publish
+
+    readers, checked = [], []
+    open_reader, writer = derived_io.open_reader, derived_io.revision_writer
+
+    def track(*args):
+        connection = open_reader(*args)
+        readers.append(connection)
+        return connection
+
+    @contextmanager
+    def inspect(connection, generation, revision, staged):
+        with writer(connection, generation, revision, staged):
+            if staged is not None:
+                assert readers
+                for reader in readers:
+                    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+                        reader.execute("SELECT 1")
+                checked.append(generation)
+                readers.clear()
+            yield
+
+    monkeypatch.setattr(derived_io, "open_reader", track)
+    monkeypatch.setattr(derived_io, "revision_writer", inspect)
+    first = record(system, stamp=1780185500000000)
+    publish(system)
+    raw, _, derived, service, _ = system
+    day = DayRef(raw.source_id, first.day)
+    root = derived.get_generation(day)
+    snapshot = service.read("sessions.list", {"client_session_id": "s"})["snapshot_id"]
+    record(system, stamp=1780185500000001)
+    publish(system)
+    assert checked == [root["generation_id"]] * 2
+    assert derived.get_snapshot(snapshot)["cache_generation"][0]["generation_ref"] == root
+    assert derived.get_generation(day)["cache_revision"] > root["cache_revision"]
+
+
 def test_48_step_cumulative_histories_publish_with_batch_io(system, monkeypatch):
     # Synthetic Claude header/message shape; no saved private wire content.
     for session in range(8):

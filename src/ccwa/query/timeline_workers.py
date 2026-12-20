@@ -39,7 +39,7 @@ class TimelinePublisher:
     def refresh(self, staged_roots=(), *, source_ids=None):
         created = []
         try:
-            with self.derived.read_session(), FactReadSession(self.raw) as facts:
+            with FactReadSession(self.raw) as facts:
                 return self._refresh(staged_roots, created, facts, source_ids)
         finally:
             # Active roots and leased snapshots refuse retirement. Only private
@@ -92,9 +92,10 @@ class TimelinePublisher:
         # Positional DTO fields are private to this checkpoint format.
         identity = {"work_format": 4, "rule_version": RULE_VERSION, "roots": [day.to_dict() | {"generation_ref": root} for day, root in roots.items()]}
         with timeline_spool(self.derived, encode, decode, self.check, identity) as work:
-            count = work.phase("stage", lambda: stage(self, work, roots, facts))
-            reader = self._reader(work, roots)
-            rebuild(work, reader)
+            with self.derived.read_session():
+                count = work.phase("stage", lambda: stage(self, work, roots, facts))
+                reader = self._reader(work, roots)
+                rebuild(work, reader)
             published = publish(self, work, roots, versions, capabilities, created, reader, initial, revisable)
             self.check()
             if any(self.derived.get_generation(day) != old for day, old in originals.items()):

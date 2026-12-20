@@ -90,15 +90,18 @@ def timeline_entity(publisher, work, roots, step, reader):
 
 
 def initial_batches(publisher, work, roots, day, reader):
-    for ids in batched(work.linked("day_steps", (str(day.source_id), day.day.isoformat())), BATCH_SIZE):
-        entities = []
-        for sid in ids:
-            publisher.check()
-            # Reusing the protocol must retain the validation done by a fresh copy.
-            protocol = publisher.derived.read_entity(day, "protocol", sid, roots[day])
-            publisher.derived.verify_contents(day, roots[day], refs(protocol), publisher.check)
-            entities.append(timeline_entity(publisher, work, roots, work.step(sid), reader))
-        yield entities
+    # Exhausting the staging generator releases its readers before the writer
+    # commits, so SQLite can finish the WAL when that last writer closes.
+    with publisher.derived.read_session():
+        for ids in batched(work.linked("day_steps", (str(day.source_id), day.day.isoformat())), BATCH_SIZE):
+            entities = []
+            for sid in ids:
+                publisher.check()
+                # Reusing the protocol must retain the validation done by a fresh copy.
+                protocol = publisher.derived.read_entity(day, "protocol", sid, roots[day])
+                publisher.derived.verify_contents(day, roots[day], refs(protocol), publisher.check)
+                entities.append(timeline_entity(publisher, work, roots, work.step(sid), reader))
+            yield entities
 
 
 def publish(publisher, work, roots, versions, capabilities, created, reader, initial, revisable):
@@ -123,7 +126,7 @@ def publish(publisher, work, roots, versions, capabilities, created, reader, ini
             entities.clear()
             return value
         for ids in batched(work.linked("day_steps", (str(day.source_id), day.day.isoformat())), BATCH_SIZE):
-            with publisher.derived.content_batch(day, generation) as batch:
+            with publisher.derived.content_batch(day, generation) as batch, publisher.derived.read_session():
                 for sid in ids:
                     publisher.check()
                     step = work.step(sid)
