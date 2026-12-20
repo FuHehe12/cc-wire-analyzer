@@ -50,7 +50,12 @@ test('transfer details scroll separately from preview actions for both import an
     const actions=html.split('</div><div class="transfer-actions">')[1];
     assert.ok(actions&&actions.includes('management-dismiss'));
     assert.equal(actions.match(/data-action="management-confirm"[^>]+/)[0].includes('disabled'),!can_commit);
-    assert.ok(actions.includes(ui(kind==='delete'?'delete_warning':'import_verified','zh')));
+    const expected=kind==='delete'?'delete_warning':can_commit?'import_verified':'conflicts';
+    assert.ok(actions.includes(ui(expected,'zh')));
+    if(!can_commit){
+      assert.ok(actions.includes(ui('conflicts','zh')+' 1'));
+      assert.ok(!actions.includes(ui('import_verified','zh')));
+    }
   }
   assert.match(css,/\.transfer-details\s*\{[^}]*overflow:\s*auto/);
   assert.match(css,/\.transfer-actions\s*\{[^}]*flex:\s*none/);

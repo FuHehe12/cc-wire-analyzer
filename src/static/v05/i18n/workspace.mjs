@@ -172,7 +172,7 @@ const rows = {
   failed: ['读取或操作未完成', 'The request did not complete', '処理が完了しませんでした'],
   range_limit: ['已达到当前窗口的读取预算，请缩小时间范围后继续', 'This window reached its read budget; narrow the time range to continue', 'この画面の読み込み上限に達しました。期間を絞ってください'],
   preparation_failed: ['查询准备未完成，请在任务页查看原因', 'Query preparation did not complete; see Jobs', 'クエリ準備が完了しませんでした。タスクを確認してください'],
-  cancel: ['取消读取', 'Cancel reading', '読み込みをキャンセル'],
+  cancel: ['取消', 'Cancel', 'キャンセル'],
   raw_more: ['继续读取原文', 'Read more raw bytes', '元データをさらに読む'],
   continuous_reading: ['连续阅读', 'Continuous reading', '連続表示'],
   read_block: ['读取正文', 'Read content', '本文を読む'],

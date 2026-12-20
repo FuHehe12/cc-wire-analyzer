@@ -4,6 +4,15 @@ import {createReview} from '../../../src/static/v05/services/review.mjs';
 import {renderReview} from '../../../src/static/v05/views/review.mjs';
 import {hasUnsavedChanges} from '../../../src/static/v05/core/drafts.mjs';
 import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
+test('cancelling a draft confirmation is not labelled as reading or previewing',()=>{
+  for(const [language,label] of [['zh','取消'],['en','Cancel'],['ja','キャンセル']]){
+    const t=key=>ui(key,language);
+    assert.equal(t('cancel'),label);
+    const html=renderReview({message:'Discard draft?'},t);
+    assert.ok(html.includes('id="action-review-cancel">'+label+'</button>'));
+    assert.ok(!html.includes(t('dismiss')));
+  }
+});
 test('page review resolves only explicit confirmation, dismissals never approve, and duplicate prompts are rejected',async()=>{
   const review=createReview(),first=review.ask('Stop the reviewed recording owners?');let resolved=false;first.then(()=>resolved=true);await Promise.resolve();assert.equal(resolved,false);assert.throws(()=>review.ask('replace it'));review.dismiss();assert.equal(await first,false);
   const second=review.ask('Retry the reviewed job?');review.accept();assert.equal(await second,true);review.accept();assert.equal(review.snapshot(),null);
