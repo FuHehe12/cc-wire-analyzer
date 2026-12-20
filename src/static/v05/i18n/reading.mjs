@@ -15,6 +15,8 @@ export const readingRows = {
   client_client_version_unverified:['本次已确认使用未验证的客户端组合','Unverified client combination acknowledged for this launch','この起動では未検証の組み合わせを確認済み'],
   client_running_no_traffic:['启动后两分钟未收到流量；请在客户端发起请求并核对接入地址。转发线路仍保留。','No traffic within two minutes. Send a client request and check its endpoint. Routes remain available.','起動後 2 分間通信がありません。クライアントでリクエストを送り、接続先を確認してください。経路は維持されます。'],
   client_running_mismatch:['已收到流量，但客户端身份、版本或协议与计划不一致；请核对配置。','Traffic arrived, but client identity, version, or protocol differs from the plan. Check configuration.','通信は届きましたが、クライアント・バージョン・プロトコルが計画と異なります。設定を確認してください。'],
+  client_launcher_pid:['启动器 PID','Launcher PID','ランチャーの PID'],
+  client_release_after_exit:['无法自动检测客户端退出。确认客户端已断开且录制已停止后，请在下方释放对应的转发线路。','Client exit cannot be detected automatically. Once the client disconnects and recording stops, release its forwarding route below.','クライアントの終了は自動検出できません。切断と記録の停止を確認したら、下の一覧で該当する転送経路を解放してください。'],
   client_running_identity_unknown:['已收到流量，但缺少可核对的客户端身份或协议证据','Traffic arrived without enough evidence to verify client identity or protocol','通信は届きましたが、クライアントやプロトコルを確認できる証拠が不足しています'],
   client_settings_changes_are_private_to_this_launch:['设置改动只作用于本次启动的私有副本','Settings changes affect this launch’s private copy only','設定変更は今回の起動専用コピーだけに適用されます'],
 

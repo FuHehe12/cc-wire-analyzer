@@ -14,7 +14,9 @@ test('client profiles expose only registered identities and array arguments, pre
   const draft=clientDraft(profile);draft.resume='session & test';draft.continue=true;draft.upstreams_text='entry:provider=https://example.invalid/v1?a=b';const value=clientProfile(draft);assert.deepEqual(value.argv,['--continue','--resume','session & test']);assert.equal(value.upstreams['entry:provider'],'https://example.invalid/v1?a=b');assert.equal(Object.hasOwn(value,'command'),false);draft.upstreams_text+='\nentry:provider=https://other.invalid';assert.throws(()=>clientProfile(draft));assert.equal(hasUnsavedChanges({clients:{dirty:true}}),true);
 });
 test('launch review freezes runtime revision and conflicts never silently retry with a new revision',async()=>{
-  const {controller,writes,setRuntime}=setup();await controller.load();await controller.prepare('p');assert.equal(controller.snapshot().review.revision,8);setRuntime({runtime_revision:9,recording_sessions:[]});await controller.start();assert.equal(writes.filter(row=>row.op==='ui.clients.start').length,1);assert.equal(writes.at(-1).body.expected_runtime_revision,8);assert.equal(controller.snapshot().review.kind,'start');assert.equal(controller.snapshot().error.code,'runtime_changed');controller.dispose();
+  let refreshes=0;
+  const {controller,writes,setRuntime}=setup({refreshLines:()=>refreshes++});await controller.load();await controller.prepare('p');assert.equal(controller.snapshot().review.revision,8);setRuntime({runtime_revision:9,recording_sessions:[]});await controller.start();assert.equal(writes.filter(row=>row.op==='ui.clients.start').length,1);assert.equal(writes.at(-1).body.expected_runtime_revision,8);assert.equal(controller.snapshot().review.kind,'start');assert.equal(controller.snapshot().error.code,'runtime_changed');controller.dispose();
+  assert.equal(refreshes,0);
 });
 
 test('client preparation surfaces real configuration failures directly without a version gate',async()=>{
@@ -29,11 +31,36 @@ test('client preparation surfaces real configuration failures directly without a
 });
 
 test('launch result follows fresh server verification rather than retaining waiting forever',async()=>{
-  const {controller}=setup({api:{read:async op=>envelope(op==='clients.list'?{...list,launches:[{launch_id:'launch',state:'running_no_traffic'}]}:{items:[]})},
+  let refreshes=0;
+  const {controller}=setup({refreshLines:()=>refreshes++,api:{read:async op=>envelope(op==='clients.list'?{...list,launches:[{launch_id:'launch',state:'running_no_traffic'}]}:{items:[]})},
     write:async op=>envelope(op==='ui.clients.prepare'?{plan_id:'p',expires_at:9999999999}:{launch_id:'launch',state:'running_unobserved'})});
   await controller.prepare('p');await controller.start();
   assert.equal(controller.snapshot().result.data.state,'running_no_traffic');
+  assert.equal(refreshes,1);
   controller.dispose();
+});
+test('Mac launchers cannot prove exit, even after traffic is matched, and only active routes need release',()=>{
+  const launch={client:'claude',client_version:'one',state:'running_observed',pid:37,exit_code:null,launch_id:'started',line_ids:['one']};
+  const active={origin_kind:'launch',line_id:'one',state:'active'};
+  for(const language of ['zh','en','ja']){
+    const t=key=>ui(key,language);
+    function render(platform,route,item=launch,authorized=true){
+      const clients={...list,items:[{...list.items[0],platform}],profiles:[],launches:[item]};
+      return renderClients({clients,authorized,connections:{lines:[route]},contracts:{has:()=>true}},t);
+    }
+    const mac=render('darwin',active);
+    assert.ok(mac.includes(t('client_launcher_pid')+' 37'));
+    const hint=t('client_release_after_exit');
+    assert.ok(mac.includes(hint));
+    assert.ok(render('darwin',active,{...launch,state:'running_identity_unknown'}).includes(hint));
+    for(const other of [{...active,line_id:'other'},{...active,state:'released'},{...active,origin_kind:'manual'}])
+      assert.ok(!render('darwin',other).includes(hint));
+    for(const state of ['prepared','failed','exited'])
+      assert.ok(!render('darwin',active,{...launch,state}).includes(hint));
+    assert.ok(!render('darwin',active,launch,false).includes(hint));
+    const windows=render('win32',active);
+    assert.ok(!windows.includes(hint)&&!windows.includes(t('client_launcher_pid'))&&windows.includes('PID 37'));
+  }
 });
 test('editing while save is in flight retains the newer draft and native directory cancellation is a no-op',async()=>{
   const wait=deferred(),fixture=setup({write:()=>wait.promise,native:()=>({choose_directory:async()=>null})}),{controller}=fixture;await controller.load();controller.edit('p');controller.change('resume','first');const saving=controller.save();controller.change('resume','newer');wait.resolve(envelope({revision:2,client_profiles:[{...profile,argv:['--resume','first']}]}));await saving;assert.equal(controller.snapshot().draft.resume,'newer');assert.equal(controller.snapshot().dirty,true);const before=controller.snapshot();await controller.chooseDirectory();assert.equal(controller.snapshot(),before);controller.dispose();
