@@ -46,7 +46,10 @@ export function createManagementController({api,contracts,write,watchJob,onChang
         const options={signal,first,onProgress:progress=>report({download:{...state.download,...progress,state:'saving'}})};
         started=true;report({download:{...state.download,state:'saving'}});
         const result=await (rawOptions?rawTo(api,rawOptions,sink,options):downloadTo(api,descriptor,sink,options));
-        report({download:{...state.download,state:'saved',received:result.size,total:result.size}});return result;
+        if(!rawOptions&&descriptor.download_id===state.exportFile?.download_id){
+          report({exportState:'saved',download:null});
+        }else report({download:{...state.download,state:'saved',received:result.size,total:result.size}});
+        return result;
       } catch(error) {
         if(sink&&!started)try{await sink.abort();}catch{error.cleanupFailed=true;}
         report({download:{...state.download,state:signal.aborted||error.name==='AbortError'?'cancelled':'error'},error:signal.aborted||error.name==='AbortError'?null:{code:error.code||error.name}});
@@ -94,7 +97,8 @@ export function createManagementController({api,contracts,write,watchJob,onChang
     openPreview(job){const domain=job.result_ref?.kind==='snapshot_import_preview'?'snapshots':job.result_ref?.kind==='storage_import_preview'?'storage':null;if(!domain||job.state!=='succeeded')throw new ContractError('Job has no completed preview');publish({phase:'review',preview:reviewPreview(domain,'import',job.result_ref.preview),error:null});},
     async export(domain,body){
       if(state.exportState==='preparing')return;
-      publish({exportState:'preparing',exportFile:null,error:null});
+      // A prior save receipt or cancellation must not describe the next file.
+      publish({exportState:'preparing',exportFile:null,download:pendingDownload?state.download:null,error:null});
       try { const page=await write(`ui.${domain}.export`,body);if(!page){publish({exportState:'idle'});return;}
         watchJob(page.data,job=>{if(disposed)return;if(job.result_ref?.kind!=='download'){publish({exportState:'error'});fail(new ContractError('Export has no downloadable result'));return;}publish({exportState:'ready',exportFile:job.result_ref});},()=>publish({exportState:'error',error:{code:'preparation_failed'}}));
       } catch(error){publish({exportState:'error'});fail(error);throw error;}

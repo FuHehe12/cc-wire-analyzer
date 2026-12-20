@@ -75,6 +75,7 @@ export const readingRows = {
   export_preparing:['正在准备导出文件，可到任务页查看或取消。','Preparing the export. Open Jobs to inspect or cancel it.','エクスポートを準備中です。タスク画面で確認・取消できます。'],
   export_ready:['导出文件已准备好，尚未保存到电脑。','Export prepared; it has not been saved to your computer.','エクスポートを準備しました。PCにはまだ保存していません。'],
   save_export:['保存导出文件','Save exported file','エクスポートファイルを保存'],
+  save_export_copy:['另存一份','Save another copy','別名で保存'],
   directory_count:['已加载目录项','Loaded content entries','読み込み済みの目次項目'],
   directory_partial:['目录尚未读完；搜索只覆盖已加载条目。','The directory is incomplete; search covers loaded entries only.','目次は一部のみです。検索は読み込み済み項目が対象です。'],
   directory_complete:['目录已全部加载','Complete content directory','目次をすべて読み込みました'],

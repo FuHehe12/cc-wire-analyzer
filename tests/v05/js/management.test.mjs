@@ -78,6 +78,38 @@ test('export reports preparation and preserves a verified descriptor for a separ
   for(const language of ['zh','en','ja']){const t=key=>ui(key,language),html=renderTransfers({management:manager.snapshot()},t);assert.ok(html.includes(t('export_ready')));assert.ok(html.includes('data-action="export-save"'));assert.ok(!html.includes(t('download_saved')));}
   manager.dispose();
 });
+test('only a committed save of the current export replaces its unsaved notice',async()=>{
+  const bytes=Uint8Array.of(1,2,3);
+  const descriptor={kind:'download',download_id:'current',filename:'recordings.ccwa',
+    size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),expires_at:100};
+  let outcome='cancel',finish;
+  const host={async showSaveFilePicker(){
+    if(outcome==='cancel')throw new DOMException('Cancel','AbortError');
+    return {async createWritable(){return {async write(){},async abort(){},async close(){if(outcome==='error')throw Error('Disk full');}};}};
+  }};
+  const manager=createManagementController({host,now:()=>0,contracts:{},api:{async readRaw(){return {bytes,range:{total:bytes.length}};}},
+    write:async()=>({data:{job_id:'job'}}),watchJob:(job,done)=>{finish=done;}});
+  const prepare=async file=>{await manager.export('storage',{});finish({result_ref:file});};
+  function check(saved){
+    for(const language of ['zh','en','ja']){
+      const t=key=>ui(key,language),html=renderTransfers({management:manager.snapshot()},t);
+      assert.equal(html.includes(t('export_ready')),!saved);
+      assert.ok(html.includes('data-action="export-save"'));
+      assert.ok(html.includes(t(saved?'save_export_copy':'save_export')));
+      if(saved)assert.equal(html.split(t('download_saved')).length,2);
+    }
+  }
+  await prepare(descriptor);
+  await manager.download(descriptor);check(false);
+  outcome='error';await assert.rejects(manager.download(descriptor),/Disk full/);check(false);
+  outcome='saved';await manager.download({...descriptor,download_id:'same-name'});check(false);
+  await manager.download(descriptor);check(true);
+  outcome='cancel';await manager.download(descriptor);check(true);
+  await prepare({...descriptor,download_id:'next'});check(false);
+  assert.equal(manager.snapshot().exportFile.download_id,'next');
+  assert.equal(manager.snapshot().download,null);
+  manager.dispose();
+});
 test('review freezes delete targets; confirmation checks original token, expiry and conflicts',async()=>{
   let clock=0;const writes=[],watched=[];
   const value=preview();const manager=createManagementController({contracts:{},api:{},now:()=>clock,write:async(op,body)=>{writes.push({op,body});return {data:op.endsWith('preview')?value:{job_id:'job'}};},watchJob:(job,done)=>watched.push(done)});
