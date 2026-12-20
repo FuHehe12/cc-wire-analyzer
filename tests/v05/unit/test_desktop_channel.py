@@ -1,12 +1,14 @@
 """The state signal carries only an ID. The native page owns the request."""
 import json
+from pathlib import Path
+import subprocess
 import threading
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from webview.state import State
-from webview.util import js_bridge_call
+from webview.util import get_js_dir, js_bridge_call
 
 from ccwa.app import desktop_update
 from ccwa.app.desktop import DesktopBridge
@@ -47,6 +49,60 @@ def test_installed_webview_dispatches_only_a_signal_without_generated_api():
     assert window.state == {"ccwaRequest": identity}
     assert len(calls) == 2 and calls[0] == "read"
     assert identity in calls[1] and "synthetic-only" in calls[1]
+
+
+@pytest.mark.parametrize("platform", ["cocoa", "edgechromium"])
+def test_installed_scripts_bootstrap_without_dynamic_code(tmp_path, platform):
+    """Run both platform message formats with the library's actual JS, without a GUI."""
+    bridge, window, _ = channel(["bootstrap"])
+    identity = str(uuid4())
+    scripts = []
+    run = window.run_js
+
+    def record(script):
+        scripts.append(script)
+        return run(script)
+
+    window.run_js = record
+    bridge._request("change", "ccwaRequest", identity)
+    take, reply = scripts
+    js = Path(get_js_dir())
+    app = Path(__file__).resolve().parents[3] / "src/static/v05/services/bootstrap.mjs"
+    probe = tmp_path / "bridge.mjs"
+    probe.write_text("""
+import assert from 'node:assert/strict';
+import {loadUiBootstrap} from '%s';
+globalThis.Window = class extends EventTarget {};
+globalThis.Node = class {};
+globalThis.window = globalThis;
+const events = new EventTarget();
+for (const key of ['addEventListener','removeEventListener','dispatchEvent'])
+  globalThis[key] = events[key].bind(events);
+globalThis.location = new URL('%s#/settings');
+const sent = [];
+globalThis.webkit = {messageHandlers:{jsBridge:{postMessage:raw => sent.push(JSON.parse(raw))}}};
+globalThis.chrome = {webview:{postMessage:([funcName,raw]) => sent.push({funcName,params:JSON.parse(raw)})}};
+crypto.randomUUID = () => '%s';
+const result = loadUiBootstrap();
+%s
+%s
+%s
+await Promise.resolve();
+assert.equal(sent.length, 1);
+assert.equal(sent[0].funcName, 'pywebviewStateUpdate');
+assert.deepEqual(sent[0].params, {key:'ccwaRequest',value:'%s'});
+assert.equal((%s), '["bootstrap"]');
+%s;
+assert.deepEqual(await result, {ui_token:'synthetic-only',control_session_id:'owner'});
+assert.deepEqual(Object.keys(pywebview.state), ['ccwaRequest']);
+assert.throws(() => Function('return 1'), EvalError);
+""" % (app.as_uri(), window.get_current_url(), identity,
+       (js / "api.js").read_text(encoding="utf-8") % dict(token="token", uid="test", platform=platform, js_api_endpoint=""),
+       (js / "state.js").read_text(encoding="utf-8") % dict(state="{}"),
+       (js / "finish.js").read_text(encoding="utf-8") % dict(functions="[]"),
+       identity, take, reply), encoding="utf-8")
+    subprocess.run(["node", "--disallow-code-generation-from-strings", str(probe)],
+                   cwd=tmp_path, check=True, timeout=15)
 
 
 def test_invalid_events_foreign_page_and_unlisted_methods_never_dispatch():

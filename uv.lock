@@ -309,7 +309,7 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.23,<5" },
     { name = "pyinstaller", specifier = ">=6.0" },
     { name = "pyobjc", marker = "extra == 'mac'", specifier = ">=10.0" },
-    { name = "pywebview", specifier = ">=5.0" },
+    { name = "pywebview", specifier = ">=6.2.1" },
     { name = "regex", specifier = ">=2025.7.34,<2027" },
     { name = "tzdata", specifier = ">=2025.2" },
     { name = "zstandard", specifier = ">=0.22" },

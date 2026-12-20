@@ -10,7 +10,7 @@ dependencies = [
     "aiohttp==3.14.3",  # 0.5 async HTTP server
     "jsonschema>=4.23,<5",  # shared 0.5 input/output contracts
     "httpx>=0.27",
-    "pywebview>=5.0",
+    "pywebview>=6.2.1",  # desktop bridge uses Window.state without generated JS proxies
     "pyinstaller>=6.0",   # bundling tool kept in main deps so CI/build machines get it on `uv sync`
     # 录制侧解压必须覆盖 CC 声明的全部 Accept-Encoding（gzip/deflate/br/zstd）：
     # gzip/deflate 用标准库，br/zstd 依赖这两个 C 扩展；打包时由
