@@ -191,6 +191,33 @@ def test_claude_effort_beta_is_known_without_suppressing_unknown_betas():
     assert parse_exchange(replace(exchange(), request_headers=(("anthropic-beta", "effort-2025-11-24"),))).coverage.state == "complete"
 
 
+def test_claude_task_and_cron_tools_and_thinking_count_beta_are_known_by_exact_name():
+    names = ["TaskCreate", "TaskGet", "TaskUpdate", "CronCreate", "CronDelete", "ReportFindings"]
+    tools = [{"name": name, "input_schema": {"type": "object"}} for name in names]
+    request = {"model": "synthetic", "max_tokens": 8, "tools": tools,
+               "messages": [{"role": "user", "content": "test"}]}
+    beta = "thinking-token-count-2026-05-13"
+    headers = (("x-claude-code-session-id", "synthetic"), ("anthropic-beta", beta))
+    sample = exchange(request=request, request_headers=headers)
+    out = parse_exchange(sample)
+    assert [u.preview for u in out.unknowns] == []
+    assert out.coverage.state == "complete"
+    assert [(tool.name, tool.source_ref.json_pointer) for tool in out.request.tools] == [
+        (name, f"/tools/{i}") for i, name in enumerate(names)]
+    assert parse_exchange(replace(sample, response_complete=False)).coverage.state == "partial"
+
+    other = {"name": "TaskCreateNext", "input_schema": {"type": "object"}}
+    extended = request | {"tools": tools + [other], "new_field": 3}
+    mixed = parse_exchange(exchange(request=extended, request_headers=(
+        headers[0], ("anthropic-beta", beta + ", " + beta + "-next"))))
+    assert mixed.coverage.state == "partial"
+    assert {(u.protocol_path, u.reason_code) for u in mixed.unknowns} == {
+        ("/tools/6/name", "unknown_builtin_tool"), ("/new_field", "unknown_field"),
+        ("/headers/anthropic-beta", "unknown_beta_feature")}
+    custom = parse_exchange(exchange(request=request | {"tools": [other]}))
+    assert custom.coverage.state == "complete" and custom.request.tools[0].name == other["name"]
+
+
 def test_domain_spoof_and_plain_tags_never_identify_vendor():
     response = complete_body("chat")
     response["choices"][0]["message"]["content"] = "<think>literal</think> answer"
