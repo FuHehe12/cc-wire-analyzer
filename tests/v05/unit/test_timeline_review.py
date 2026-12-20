@@ -153,6 +153,32 @@ def test_claude_auto_resume_only_when_no_fresh_instruction(run):
         assert run([step])[0]["turn"]["origin"] == expected
 
 
+def test_opencode_midnight_notice_after_tool_does_not_start_a_turn(run):
+    from support.protocol_samples import complete_body
+    notice = "<system-update>\nToday's date is now: Sun Dec 20 2026\n</system-update>"
+    question = {"role": "user", "content": "Inspect this file."}
+    call = {"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}
+    assistant = {"role": "assistant", "tool_calls": [call]}
+    reply = complete_body("chat") | {"choices": [{"index": 0, "message": assistant, "finish_reason": "tool_calls"}]}
+    messages = [question, assistant, {"role": "tool", "tool_call_id": "c1", "content": "fixture"}]
+
+    def chat(index, history, **kwargs):
+        return make_step(index, protocol="chat", client="opencode", version="2.6.1", messages=history,
+                         headers=[("x-opencode-session-id", "one")], **kwargs)
+
+    first = chat(1, [question], response=reply)
+    second = chat(2, messages + [{"role": "user", "content": notice}])
+    rows = run([first, second])
+    assert rows[1]["context"]["reason"] is None
+    assert all(r["turn"] for r in rows) and len(turn_ids(rows)) == 1
+    assert rows[0]["turn"]["origin"] == "human"
+    assert len(turn_ids(run([first, replace(second, client_version=None)]))) == 2
+    assert run([chat(3, [{"role": "user", "content": notice}])])[0]["turn"]["origin"] == "human"
+    for text in (notice + " Read more.", "Explain " + notice, notice[:-3], notice.replace("Dec", "text")):
+        mixed = chat(2, messages + [{"role": "user", "content": text}])
+        assert len(turn_ids(run([first, mixed]))) == 2
+
+
 def test_dsh_notices_and_separate_session_reminders(run):
     def dsh(messages, version="0.3.0-rc.4"):
         return make_step(35, protocol="chat", client="dsh", version=version,

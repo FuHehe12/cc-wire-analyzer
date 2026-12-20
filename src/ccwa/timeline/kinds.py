@@ -20,6 +20,11 @@ CLIENT_TITLES = {
                  "You name conversations so the user can find them later in a list of past sessions."),
     "dsh": ("Create a concise title for an AI coding-assistant session from the supplied human messages.",),
 }
+_OPENCODE_DATE = re.compile(
+    r"<system-update>\nToday's date is now: (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) "
+    r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
+    r"(?:0[1-9]|[12][0-9]|3[01]) [0-9]{4}\n</system-update>"
+)
 DSH_REMINDERS = ("<system-reminder>\nThe following information describes your current session",
                  "<system-reminder>\nA skill is a reusable set of task-specific instructions.",
                  "<system-reminder>\nThe available skill catalog changed.")
@@ -155,6 +160,13 @@ def input_text(step, part, reader):
     Unknown versions and malformed/nested wrappers remain visible input.
     """
     text = read_text(part.payload.get("content"), reader).strip()
+    if (step.client == "opencode" and step.client_version and step.parsed.protocol == "chat"
+            and _OPENCODE_DATE.fullmatch(text)):
+        # OpenCode appends the date as a separate user message after a tool result.
+        boxes = step.parsed.request.containers
+        if any(prev.role == "tool" and box.role == "user" and box.part_ids == (part.part_id,)
+               for prev, box in zip(boxes, boxes[1:])):
+            return ""
     if step.client == "dsh" and step.client_version:
         if text.startswith(DSH_REMINDERS) and _REMINDER.fullmatch(text):
             return ""
