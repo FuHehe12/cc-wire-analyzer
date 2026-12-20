@@ -103,6 +103,12 @@ def test_comparison_reads_both_sides_on_its_own_writer(analysis, legacy_run, mon
     _, context, _, _, options, *_ = legacy_run
     original = storage.opened
     opens = []
+    project = analysis.reads.project
+    projections = []
+
+    def trace_input(record, *args, **kwargs):
+        projections.append(record["step_id"])
+        return project(record, *args, **kwargs)
 
     def track(path, **kwargs):
         if path != analysis.cache.path:
@@ -110,7 +116,9 @@ def test_comparison_reads_both_sides_on_its_own_writer(analysis, legacy_run, mon
         return original(path, **kwargs)
 
     monkeypatch.setattr(storage, "opened", track)
+    monkeypatch.setattr(analysis.reads, "project", trace_input)
     result = checked(analysis, "compare.get", options | {"snapshot_id": context["snapshot_id"]})
+    assert "job" not in result["data"], result["coverage"]
     assert result["data"]["algorithm"] == ALGORITHM
     assert result["data"]["changes"] and not result["data"]["raw_equal"]
     assert result["snapshot_id"] == context["snapshot_id"]
@@ -118,3 +126,4 @@ def test_comparison_reads_both_sides_on_its_own_writer(analysis, legacy_run, mon
     # the number of text windows and the number of passes over the sections.
     assert opens.count(False) == 2
     assert opens.count(True) <= 7
+    assert projections == [options["a"], options["b"]]

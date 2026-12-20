@@ -65,10 +65,15 @@ def definition_parts(parsed):
     return selected
 
 
-def selected_parts(service, reference, part, context):
+def selected_parts(service, reference, part, context, projections=None):
     if reference.startswith("st_"):
-        record = service.raw.project_at(decode_step_id(reference), context)
-        row, predicate, parsed, root = service.reads.project(record, context)
+        cached = projections.get(reference) if projections is not None else None
+        if cached is None:
+            record = service.raw.project_at(decode_step_id(reference), context)
+            cached = record, service.reads.project(record, context)
+            if projections is not None:
+                projections[reference] = cached
+        record, (row, predicate, parsed, root) = cached
         if not matches(predicate, restored_scope(context["scope"]), str(service.raw.catalog.source_id)):
             raise AppError("not_found")
         if parsed is None:
@@ -142,7 +147,7 @@ def selected_parts(service, reference, part, context):
                     "read_link": f"/api/snapshots/{snapshot_id}/parts/{section['section_id']}"}, chunks(), coverage([])
 
 
-def materialize(service, run, context, state, side, reference, part, check, writer):
+def materialize(service, state, side, part, sections, check, writer):
     if side in state.get("inputs", {}):
         return
     offset, count, shape, counted = 0, 0, hashlib.sha256(), False
@@ -151,7 +156,7 @@ def materialize(service, run, context, state, side, reference, part, check, writ
         batch.clear_text(side)
         batch.clear("sections_"+side)
         with service.derived.read_session():
-            for section, chunks, stats in selected_parts(service, reference, part, context):
+            for section, chunks, stats in sections:
                 if not counted:
                     for name in ("selected", "scanned", "parsed", "partial", "unavailable", "pending"):
                         state["coverage"][name] += stats[name]
@@ -216,12 +221,12 @@ def normalized_equal(reader, state, check, enabled):
     return same_shape, equal if enabled else state["raw_equal"] and same_shape
 
 
-def comparison(service, job, run, context):
+def comparison(service, job, run, context, projections=None):
     with service.cache.writer(run["id"]) as writer:
-        _comparison(service, job, run, context, writer)
+        _comparison(service, job, run, context, writer, projections)
 
 
-def _comparison(service, job, run, context, writer):
+def _comparison(service, job, run, context, writer, projections):
     if run["done"]:
         return
     state, options = run["state"], run["options"]["options"]
@@ -232,7 +237,8 @@ def _comparison(service, job, run, context, writer):
             batch.save(state)
     check = Checkpoint(service, job, context, state, "compare")
     for side in ("a", "b"):
-        materialize(service, run, context, state, side, options[side], options["part"], check, writer)
+        sections = selected_parts(service, options[side], options["part"], context, projections)
+        materialize(service, state, side, options["part"], sections, check, writer)
     state['raw_equal'] = state['inputs']['a']['digest'] == state['inputs']['b']['digest']
     if not state.get('aligned_done'):
         with writer.batch() as batch:

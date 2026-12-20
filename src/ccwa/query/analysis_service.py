@@ -185,9 +185,12 @@ class AnalysisService:
             run = self.cache.get(run_id)
             if not run["done"]:
                 with self.derived.read_session():
-                    if not self.should_defer(operation, context, options):
+                    # Only the two frozen step projections, never text chunks.
+                    # A deferred job reopens its own snapshot and has no such inputs.
+                    projections = {} if operation == "compare.get" else None
+                    if not self.should_defer(operation, context, options, projections):
                         try:
-                            self.run(Trial(), args)
+                            self.run(Trial(), args, projections=projections)
                         except DeferAnalysis:
                             pass
                         run = self.cache.get(run_id)
@@ -216,13 +219,13 @@ class AnalysisService:
         from ccwa.query.analysis_pages import result_page
         return result_page(self, operation, context, scope, page, options, path, position, run)
 
-    def should_defer(self, operation, context, options):
+    def should_defer(self, operation, context, options, projections=None):
         if operation == "compare.get":
             from ccwa.query.analysis_compare import selected_parts
             # Conservative UTF-8 bound. Admission reads references, not bodies.
             characters = 0
             for side in ("a", "b"):
-                for section, _, _ in selected_parts(self, options[side], options["part"], context):
+                for section, _, _ in selected_parts(self, options[side], options["part"], context, projections):
                     characters += section["length"] if section else 0
                     if characters*4 > 2*1024*1024:
                         return True
@@ -230,14 +233,14 @@ class AnalysisService:
         return len(self.raw.catalog.list_locations(limit=33, catalog_revision=context["catalog_revision"],
             resolved_days=context["resolved_days"])) > 32
 
-    def run(self, job, args):
+    def run(self, job, args, *, projections=None):
         from ccwa.query.analysis_scan import scan
         from ccwa.query.analysis_compare import comparison
         run = self.cache.get(args["run_id"])
         check_run_version(run)
         context = self.derived.get_snapshot(args["snapshot_id"])
         if run["options"]["operation"] == "compare.get":
-            comparison(self, job, run, context)
+            comparison(self, job, run, context, projections)
         else:
             scan(self, job, run, context)
         options, operation, path = (run["options"][key] for key in ("options", "operation", "path"))

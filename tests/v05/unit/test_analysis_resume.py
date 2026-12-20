@@ -133,6 +133,32 @@ def test_completed_job_link_reopens_without_previous_cursor_signing_key(system, 
         "path": {}, "snapshot_id": result["snapshot_id"]}) == job["result_ref"]["run_id"]
 
 
+def test_expired_comparison_trial_resumes_from_the_same_frozen_inputs(system, analysis, monkeypatch):
+    from ccwa.query.analysis_service import Trial
+
+    first = record(system, request=request(system="before"))
+    second = record(system, request=request(system="after"))
+    publish(system)
+    original = Trial.checkpoint
+
+    def expire(trial, *args, **kwargs):
+        trial.deadline = 0
+        return original(trial, *args, **kwargs)
+
+    monkeypatch.setattr(Trial, "checkpoint", expire)
+    args = {"a": first.step_id, "b": second.step_id, "part": "system"}
+    pending = checked(analysis, "compare.get", RANGE | args)
+    assert pending["coverage"]["reasons"] == ["scan_pending"]
+    assert analysis.jobs.wait_idle(20)
+    job = analysis.jobs.get(pending["data"]["job"]["job_id"])
+    assert job["state"] == "succeeded"
+    assert job["result_ref"]["snapshot_id"] == pending["snapshot_id"]
+    result = checked(analysis, "compare.get", {"cursor": cursor(pending["next"]["page"])})
+    assert result["snapshot_id"] == pending["snapshot_id"]
+    assert result["data"]["a_ref"] == first.step_id and result["data"]["b_ref"] == second.step_id
+    assert result["data"]["changes"] and not result["data"]["raw_equal"]
+
+
 def test_small_q11_q12_q13_q14_responses_fit_one_call_budget(system, analysis):
     step = record(system, request=request("search target", system="unchanged", extension={"new": True}),
         response={"type": "error", "error": {"type": "overloaded_error", "message": "synthetic failure"}})
