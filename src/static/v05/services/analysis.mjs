@@ -39,7 +39,9 @@ export function createAnalysisController({api,contracts,operation,origin,watchJo
     async run({scope={},params={},path={},link=null,expectedSnapshot=null}={}) {
       if(!contracts.has(operation))throw new ContractError('Analysis operation is not registered');
       initial=freezeJson({scope,params,path,link,expectedSnapshot});channel.cancel();publish({...empty(),scope});
-      const options=link?continuation(contracts,operation,link,origin):{path,params:{...scope,limit:50,max_bytes:262144,...params}};
+      // Keep the parent scope for display. Its snapshot already fixes the query bounds.
+      const filters=params.snapshot_id?{}:scope;
+      const options=link?continuation(contracts,operation,link,origin):{path,params:{...filters,limit:50,max_bytes:262144,...params}};
       expectedPath=options.path||{};await read(options,{expectedSnapshot});
     },
     async more(){if(!state.next||['loading','preparing'].includes(state.status))return;await read(continuation(contracts,operation,state.next,origin),{append:true,expectedSnapshot:state.snapshotId});},

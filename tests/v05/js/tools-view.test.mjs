@@ -32,6 +32,10 @@ test('tool detail, source and result stay on the list snapshot without resending
   assert.deepEqual(reads.map(row=>row.name),['tools.get','steps.part','tools.result']);
   assert.deepEqual(reads.map(row=>row.path.id),['call','step','call']);
   assert.equal(reads[2].params.occurrence_id,'result');
+  for(const key of ['tool-detail','branch','tool-result']){
+    assert.deepEqual(state.analysis[key].scope,scope);
+    assert.equal(state.analysis[key].snapshotId,'qs_sample');
+  }
   for(const {name,params} of reads){
     assert.equal(params.snapshot_id,'qs_sample');
     assert.deepEqual(Object.keys(scope).filter(key=>key in params),[],name);
