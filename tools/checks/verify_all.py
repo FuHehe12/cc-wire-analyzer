@@ -173,16 +173,54 @@ def _parse_shard(spec: str | None) -> tuple[int, int] | None:
     return index, total
 
 
+# Windows 单进程计时结合 CI 慢段估算的相对权重。新文件按合约 3、单元 1 分配。
+# 使用固定的仓库路径，让独立检出的机器不受换行、文件大小和本地历史影响。
+_SHARD_WEIGHTS = {
+    "contract/test_control_session.py": 80, "contract/test_runtime_process.py": 70,
+    "contract/test_models_http.py": 45, "contract/test_clients_http.py": 40,
+    "contract/test_trial_reading.py": 30, "contract/test_capture_http.py": 25,
+    "contract/test_question_budgets_http.py": 25, "contract/test_startup_isolation.py": 20,
+    "contract/test_update_http.py": 20, "contract/test_analysis_http.py": 15,
+    "contract/test_interrupted_http.py": 15, "contract/test_query_http.py": 15,
+    "contract/test_system_http.py": 15, "contract/test_html_http.py": 10,
+    "contract/test_threads_http.py": 10,
+    "unit/test_review_scale.py": 165, "unit/test_thread_scopes.py": 110,
+    "unit/test_analysis_queries.py": 45, "unit/test_thread_bundle.py": 45,
+    "unit/test_comparison_cache_version.py": 35, "unit/test_cache_jobs.py": 30,
+    "unit/test_analysis_resume.py": 20, "unit/test_timeline_indexed.py": 20,
+    "unit/test_contract_generator.py": 15, "unit/test_thread_queries.py": 15,
+    "unit/test_delete_pending_capture.py": 10, "unit/test_discovery.py": 10,
+    "unit/test_help_review.py": 10, "unit/test_session_counts.py": 10,
+    "unit/test_store_bundle.py": 10, "unit/test_streamed_part_budgets.py": 10,
+    "unit/test_thread_history.py": 10, "unit/test_timeline_publication.py": 10,
+    "unit/test_timeline_store.py": 10, "unit/test_user_config_permissions.py": 10,
+    "unit/test_discovery_boundaries.py": 5, "unit/test_models.py": 5,
+    "unit/test_response_tool_groups.py": 5, "unit/test_retention_policy.py": 5,
+    "unit/test_timeline_incremental.py": 5, "unit/test_timeline_io.py": 5,
+    "unit/test_timeline_jobs.py": 5,
+}
+
+
 def _select_shard_files(files: list[str], shard: tuple[int, int] | None) -> list[str]:
     if not shard or shard[1] == 1:
         return files
     index, total = shard
-    contracts = sorted((f for f in files if "/contract/" in f"/{f}"),
-                       key=lambda p: (-(ROOT / p).stat().st_size, p))
-    units = sorted((f for f in files if "/contract/" not in f"/{f}"),
-                   key=lambda p: (-(ROOT / p).stat().st_size, p))
-    ordered = contracts + units
-    return ordered[index - 1 :: total]
+    # 先分配会启动服务的合约测试，再用单元测试补齐。每类从最耗时的文件开始。
+    jobs = []
+    for path in files:
+        key = path.removeprefix("tests/v05/")
+        contract = key.startswith("contract/")
+        weight = _SHARD_WEIGHTS.get(key, 3 if contract else 1)
+        jobs.append((not contract, -weight, path))
+
+    loads = [0] * min(total, len(files))
+    selected = []
+    for _, negative_weight, path in sorted(jobs):
+        lightest = min(range(len(loads)), key=loads.__getitem__)
+        loads[lightest] -= negative_weight
+        if lightest + 1 == index:
+            selected.append(path)
+    return selected
 
 
 def _run_pytest_sharded(
@@ -191,10 +229,13 @@ def _run_pytest_sharded(
     all_files, flags = _split_pytest_targets(cmd[3:])
     files = _select_shard_files(all_files, shard)
     if shard:
+        if not files:
+            raise ValueError(f"分片 {shard[0]}/{shard[1]} 未分配到测试文件")
         print(f"分片 {shard[0]}/{shard[1]}：执行 {len(files)}/{len(all_files)} 个测试文件（单进程隔离）...", flush=True)
     if workers <= 1 or len(files) < workers * 2:
         report = folder / "tests.xml"
-        run_cmd = [PY, "-m", "pytest", *files, *flags, "-rs", f"--junitxml={report}"] if shard else [*cmd, "-rs", f"--junitxml={report}"]
+        targets = [PY, "-m", "pytest", *files, *flags, "--durations=10"] if shard else cmd
+        run_cmd = [*targets, "-rs", f"--junitxml={report}"]
         code = subprocess.call(run_cmd, cwd=ROOT, env=env)
         if code:
             return code, 0

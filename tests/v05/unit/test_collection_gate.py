@@ -27,6 +27,45 @@ def test_registered_recursive_pytest_suites_are_accepted(gate):
     assert gate.unregistered_v05_tests() == []
 
 
+def test_shards_are_complete_and_independent_of_file_size(gate):
+    nested = gate.ROOT / "tests/v05/unit/more"
+    nested.mkdir()
+    for i in range(9):
+        (nested / f"new_{i}_test.py").write_bytes(b"#" * (i + 1))
+    files, flags = gate._split_pytest_targets(["tests/v05/unit", "tests/v05/contract", "-m", "not manual"])
+    assert flags == ["-m", "not manual"] and len(files) == 11
+    assert gate._select_shard_files(files, None) == gate._select_shard_files(files, (1, 1)) == files
+
+    def split(items, n):
+        buckets = [gate._select_shard_files(items, (k, n)) for k in range(1, n + 1)]
+        assert sorted(f for bucket in buckets for f in bucket) == sorted(files)
+        assert all(buckets)
+        return buckets
+
+    original = [split(files, n) for n in (2, 3, 4)]
+    for i, file in enumerate(files):
+        (gate.ROOT / file).write_bytes(b"#" * (100 - i))
+    assert [split(files[::-1], n) for n in (2, 3, 4)] == original
+
+
+def test_shards_assign_slow_files_first_and_keep_contract_cost(gate, monkeypatch):
+    weights = {"contract/test_a.py": 12, "contract/test_b.py": 8,
+               "unit/test_a.py": 2, "unit/test_b.py": 3, "unit/test_c.py": 9}
+    monkeypatch.setattr(gate, "_SHARD_WEIGHTS", weights)
+    files = ["tests/v05/" + key for key in weights]
+    for f in files:
+        (gate.ROOT / f).touch()
+    parts = [gate._select_shard_files(files, (k, 2)) for k in (1, 2)]
+    assert parts == [[files[0], files[3], files[2]], [files[1], files[4]]]
+
+
+def test_empty_shard_never_falls_back_to_collecting_everything(gate, tmp_path, monkeypatch):
+    command = [gate.PY, "-m", "pytest", "tests/v05/unit"]
+    monkeypatch.setattr(gate.subprocess, "call", lambda *a, **kw: pytest.fail("empty shard ran pytest"))
+    with pytest.raises(ValueError, match="分片"):
+        gate._run_pytest_sharded(command, {}, tmp_path, 1, (2, 2))
+
+
 def test_unknown_python_suite_and_unregistered_js_fail(gate):
     for relative in ("mystery/test_added.py", "mystery/added_test.py", "e2e/test_added.py", "unregistered/services.test.mjs"):
         target = gate.ROOT / "tests/v05" / relative
