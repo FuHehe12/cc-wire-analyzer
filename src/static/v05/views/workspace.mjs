@@ -80,6 +80,20 @@ function topbar(state,t){
   const control=state.authorized?(recording?button(t('stop'),'stop','','class="danger-btn"'):`${button(state.lines?.length?t('start_recording'):t('quick_connect'),state.lines?.length?'quick-start-recording':'view',state.lines?.length?'':'connect','class="primary"')}${button(t('stop'),'stop','','class="subtle-btn"')}`):`<small class="chip">${t('read_only')}</small>`;
   return `<header class="topbar"><div class="brand"><span class="brandmark">≋</span><strong>CC Wire Analyzer</strong></div><nav class="navigation" aria-label="${t('navigation')}">${button('‹','history-back','',`class="icon" aria-label="${t('history_back')}" title="${t('history_back')}" ${state.historyInfo?.back?'':'disabled'}`)}${button('›','history-forward','',`class="icon" aria-label="${t('history_forward')}" title="${t('history_forward')}" ${state.historyInfo?.forward?'':'disabled'}`)}${navGroups.map(name=>button(t('nav_'+name),'view',name,`aria-current="${group===name?'page':'false'}"`)).join('')}</nav><div class="runtime-status"><span class="runtime-pill ${recording?'is-recording':''}"><span data-runtime-dot class="dot ${recording?'recording':''}"></span><span data-runtime-label>${recordingLabel(state.runtime,t)}</span></span><div data-recording-owners>${recordingOwners(state)}</div>${control}</div></header>`;
 }
+// Replacing a focused number input can select its entire value in WebKit.
+// Update only the draft feedback and any affected install controls.
+export function refreshRetentionEdit(root,state) {
+  const status=root.querySelector('#retention-form [role="status"]');
+  if(!status)return false;
+  const t=key=>ui(key,state.language);
+  status.textContent=state.retention.dirty?t('dirty'):'';
+  root.querySelector('#retention-preview')?.remove();
+  if(state.updates?.data?.sha256_verified){
+    const panel=root.querySelector('[data-action="update-review"]')?.closest('.form-sheet');
+    if(panel)panel.outerHTML=renderUpdates(state,t);
+  }
+  return true;
+}
 export function renderWorkspace(state) {
   const t=key=>ui(key,state.language),group=navGroup(state.view); const content=state.full?panorama(state,t):state.view==='compare'?renderCompare(state,t):state.view==='tools'?renderTools(state,t):analysisViews.includes(state.view)?renderAnalysis(state,t):state.view==='model-result'?renderModelResults(state,t):state.view==='data'?`<section class="page">${renderStorage(state,t)}${renderUsage(state,t)}</section>`:state.view==='connect'?connect(state,t):state.view==='settings'?settings(state,t):state.view==='jobs'?jobs(state,t):state.view==='snapshots'?renderSnapshots(state,t):state.view==='sessions'?renderSessions(state,t,coverage):requests(state,t);
   const head=state.full?'':`${scopedViews.includes(state.view)?renderScope(state,t):''}${group==='analysis'?subnav(analysisTabs(state.contracts),state,t,t('nav_analysis')):group==='setup'?subnav(setupViews,state,t,t('nav_setup')):''}`;
