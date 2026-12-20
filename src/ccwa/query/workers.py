@@ -83,6 +83,17 @@ class ReplayWorkers:
                     break
                 await asyncio.sleep(.1)
 
+    def _published_commit(self, day):
+        root = self.derived.get_generation(day)
+        if root is None:
+            return None
+        versions = self.derived.generation_info(day, root)["versions"]
+        if ({k: v for k, v in versions.items() if k != "timeline"} != VERSIONS
+                or versions.get("timeline") not in (None, RULE_VERSION)):
+            return None
+        return next(v["commit_seq"] for v in root["raw_watermarks"]
+                    if v["source_id"] == str(day.source_id) and v["day"] == day.day.isoformat())
+
     async def _cycle(self, loop):
         await asyncio.to_thread(self.cache_jobs.tick)
         days, published = await asyncio.to_thread(self.derived.cache.replay_catalog)
@@ -95,13 +106,9 @@ class ReplayWorkers:
                 self.completed.pop(key, None)
                 continue
             if key not in self.completed:
-                root = await asyncio.to_thread(self.derived.get_generation, DayRef(*key))
-                if root:
-                    info = await asyncio.to_thread(self.derived.generation_info, DayRef(*key), root)
-                    if ({k: v for k, v in info["versions"].items() if k != "timeline"} == VERSIONS
-                            and info["versions"].get("timeline") in (None, RULE_VERSION)):
-                        self.completed[key] = next(v["commit_seq"] for v in root["raw_watermarks"]
-                            if (v["source_id"], v["day"]) == key)
+                commit = await asyncio.to_thread(self._published_commit, DayRef(*key))
+                if commit is not None:
+                    self.completed[key] = commit
         pending = await asyncio.to_thread(self.changed_days, watermarks)
         self.health["pending_days"] = len(pending)
         staged, failed = [], False
@@ -297,8 +304,16 @@ class ReplayWorkers:
                         and self.derived.get_generation(DayRef(r["source_id"], r["day"])) is None))]
                 watermarks = self.raw.get_watermarks(selected)
                 job.save_part(0, hashlib.sha256(canonical([day.to_dict() for day in days])).hexdigest(), {"watermarks": watermarks})
+            completed = {}
             for index, item in enumerate(watermarks):
                 job.checkpoint("process", index, len(watermarks), unit="items")
+                key = item["source_id"], item["day"]
+                if not timeline:
+                    # A session query may have rebuilt this day while we waited.
+                    # Publishing a protocol-only root would invalidate its timeline.
+                    current = self._published_commit(DayRef(*key))
+                    if current is not None and current >= item["commit_seq"]:
+                        continue
                 last_check = [0.0]
                 def progress():
                     if time.monotonic()-last_check[0] >= .1:
@@ -328,6 +343,7 @@ class ReplayWorkers:
                     input_hash = part_hashes.get(index+1) or hashlib.sha256(canonical(item | {"versions": VERSIONS})).hexdigest()
                     job.save_part(index+1, input_hash, {"root": root})
                 staged.append(root)
+                completed[key] = item["commit_seq"]
             last = [0.0]
             self.local.checkpoint = None
             def checkpoint():
@@ -344,10 +360,10 @@ class ReplayWorkers:
                 result = publisher.refresh(staged, source_ids={str(day.source_id) for day in days})
             else:
                 job.checkpoint("publish", 0, 1, unit="items", cancellable=False)
-                self.derived.publish_roots(staged)
+                if staged:
+                    self.derived.publish_roots(staged)
                 result = {"steps": None, "roots": staged}
-            for item in watermarks:
-                self.completed[item["source_id"], item["day"]] = item["commit_seq"]
+            self.completed.update(completed)
             job.checkpoint("publish", 1, 1, unit="items", cancellable=False)
             self.discard(staged)
             self.changed()

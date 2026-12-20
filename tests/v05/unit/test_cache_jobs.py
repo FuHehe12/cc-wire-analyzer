@@ -113,6 +113,52 @@ def test_object_read_rebuilds_one_day_and_full_timeline_waits_for_history(system
         jobs.close()
 
 
+def test_late_protocol_rebuild_preserves_a_newer_complete_timeline(system):
+    from uuid import uuid4
+    _, days = two_cold_days(system)
+    raw, artifacts, store = system[:3]
+    jobs = JobManager(artifacts)
+    workers = ReplayWorkers(raw, store, lambda: None, jobs=jobs)
+    # The request query saw a cold day. The session query won the publication lock.
+    args = {"days": [days[0].to_dict()], "timeline": False}
+    reservation = artifacts.idem_begin("shared", workers.cache_jobs.OPERATION, str(uuid4()), args)
+    publish(system)
+    roots = [store.get_generation(day) for day in days]
+    source = {str(raw.source_id)}
+    assert store.cache.timeline_ready(source)
+    jobs.start()
+    try:
+        late = jobs.submit(reservation, args_safe=args, object_ref={"type": "cache"})
+        assert jobs.wait_idle(30)
+        assert jobs.get(late["job_id"])["state"] == "succeeded"
+        assert store.cache.timeline_ready(source)
+        assert [store.get_generation(day) for day in days] == roots
+        sessions = ReadService(raw, store, artifacts).read("sessions.list", {"client_session_id": "s"})
+        assert sessions["data"]["items"][0]["step_count"] == 2
+        assert not jobs.busy()
+    finally:
+        jobs.close()
+
+
+def test_queued_protocol_batch_still_rebuilds_missing_and_outdated_days(system):
+    from unittest.mock import Mock
+    raw, _, store = system[:3]
+    stamps = [1780185599999999, 1780271999999999, 1780358399999999]
+    days = [DayRef(raw.source_id, record(system, stamp=stamp).day) for stamp in stamps]
+    publish(system)
+    first = store.get_generation(days[0])
+    assert store.cache.evict(raw, days[1])
+    record(system, stamp=stamps[2])
+    worker = ReplayWorkers(raw, store, lambda: None)
+    job = Mock()
+    job.parts.return_value = []
+    result = worker.rebuild(days, job, timeline=False)
+    assert store.get_generation(days[0]) == first
+    assert {root["day"] for root in result["roots"]} == {day.day.isoformat() for day in days[1:]}
+    for day in days[1:]:
+        assert store.get_generation(day)["raw_watermarks"] == raw.get_watermarks([day])
+
+
 def test_new_hot_day_can_publish_without_warming_unrelated_cold_history(system):
     _, days = two_cold_days(system)
     raw, _, store = system[:3]
