@@ -99,7 +99,7 @@ class DesktopSession:
                     self.client.close()
 
     def service_stopped(self):
-        """Release local handles after the updater has acquired the service lock."""
+        """Release local handles when shutdown is already under way."""
         with self.lock:
             self.stop.set()
             if self.thread:

@@ -77,7 +77,12 @@ class DesktopBridge:
             # waiting forever on a callback from an already destroyed view.
             if handoff:
                 self._update_completed = True
-                self._window.destroy()
+                # The updater owns shutdown now. A late detach could reach
+                # the replacement service or stall the old window's exit.
+                try:
+                    self._session.service_stopped()
+                finally:
+                    self._window.destroy()
 
     def _draft_state(self):
         raw = self._window.run_js(

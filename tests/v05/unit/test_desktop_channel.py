@@ -87,6 +87,11 @@ def test_window_handoff_finishes_reply_before_destroy_and_blocks_unknown_drafts(
         assert calls[:3] == ["read", "draft", "apply"]
         assert '"scheduled"' in calls[3] and calls[4:] == ["destroy"]
         assert bridge._closing() is True
+        session = bridge._session
+        session._post = lambda action: pytest.fail(f"Old service already draining: {action}")
+        bridge._closed()
+        assert session.detached and session.stop.is_set() and session.session is None
     else:
         assert calls[:2] == ["read", "draft"] and len(calls) == 3
         assert "unsaved_changes" in calls[2] and not bridge._update_completed
+        assert bridge._session.bootstrap(window.get_current_url())["control_session_id"] == "owner"
