@@ -42,13 +42,21 @@ def test_parent_call_projection_includes_its_reported_trigger(tmp_path):
     assert triggers[0]["evidence"]
 
 
-def test_relation_projection_reports_unresolved_and_omits_ordinary_graph(system):
+def test_relation_projection_reports_unresolved_and_omits_ordinary_graph(system, monkeypatch):
+    from ccwa.store import query_projection
+
     record(system)
     record(system, actor="child", request={"model":"synthetic", "max_tokens":20,
         "system":"x-anthropic-billing-header: cc_version=2.1.280; cc_is_subagent=true;",
         "messages":[{"role":"user","content":"task"}]})
     publish(system)
     sid = read(system)["data"]["items"][0]["session_id"]
+    full = []
+    original = system[2].read_entity
+    def track(day, kind, identity, root):
+        full.append((kind, identity))
+        return original(day, kind, identity, root)
+    monkeypatch.setattr(system[2], "read_entity", track)
     page = read(system,"sessions.timeline",{"fields":"relations","max_bytes":16384},{"id":sid})
     data = page["data"]
     assert data["fields"] == "relations" and "nodes" not in data
@@ -56,6 +64,31 @@ def test_relation_projection_reports_unresolved_and_omits_ordinary_graph(system)
     assert any(i["kind"] == "unresolved" and i["reason"] == "trigger_not_recorded" for i in data["items"])
     assert page["coverage"]["complete"] and not page["next"]["page"]
     assert len(json.dumps(page).encode()) < 16384
+    assert not full
+
+    # A summary without edge types cannot establish the absence of a trigger.
+    summary = query_projection.timeline_summary
+    monkeypatch.setattr(query_projection, "timeline_summary", lambda *args: {
+        k: v for k, v in summary(*args).items() if k != "edge_types"})
+    legacy = read(system, "sessions.timeline", {"fields": "relations"}, {"id": sid})
+    assert legacy["data"] == data and legacy["coverage"] == page["coverage"]
+    assert len(full) == 2 and all(kind == "timeline" for kind, _ in full)
+
+
+def test_relation_projection_keeps_reported_parent_evidence(system):
+    from test_thread_scopes import emit
+
+    question = [{"role": "user", "content": "check"}]
+    reply = {"id": "r", "type": "message", "role": "assistant", "model": "synthetic",
+        "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn"}
+    for actor, parent in (("main", None), ("worker", "main")):
+        emit(system, actor, parent, None, "line", question, reply)
+    publish(system)
+    rows = read(system, params={"client_session_id": "scope-shared"})["data"]["items"]
+    items = [item for row in rows for item in read(system, "sessions.timeline", {"fields": "relations"},
+        {"id": row["session_id"]})["data"]["items"]]
+    assert any(i["kind"] == "relation" and i["relation"]["type"] == "parent_executor"
+               and i["relation"]["evidence"] for i in items)
 
 
 def test_actorless_subagent_steps_do_not_borrow_or_merge_on_main_session_identity():

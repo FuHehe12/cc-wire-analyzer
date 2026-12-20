@@ -5,6 +5,7 @@ from itertools import islice
 from ccwa.core.client_identity import wire_client
 from ccwa.protocol.types import ContentRef, to_dict
 from ccwa.timeline.content import parameters, system_texts, read_text, parts_in
+from ccwa.timeline.threads import RELATION_TYPES
 from ccwa.timeline.types import Step, TimePoint, identity
 from ccwa.query.projections import response_status
 
@@ -226,7 +227,6 @@ def graph_page(items, selected, *, total):
         "coverage": {"total_steps": total, "shown_steps": len(selected)}}
 
 
-RELATION_TYPES = frozenset({"trigger", "parent_session", "parent_executor"})
 UNRESOLVED_STEP_SAMPLE = 16
 
 

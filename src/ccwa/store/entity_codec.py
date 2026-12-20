@@ -59,4 +59,5 @@ def timeline_summary(value):
         "thread": value.get("thread"),
         "turn_ordinal": value["turn_ordinal"],
         "calls": [{"tool_call_id": call["tool_call_id"]} for call in value["calls"]],
+        "edge_types": sorted({edge["type"] for edge in value["edges"]}),
         "changes": {"parameter_changes": value["changes"]["parameter_changes"]}}

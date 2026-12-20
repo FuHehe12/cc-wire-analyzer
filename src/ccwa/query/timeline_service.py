@@ -14,6 +14,7 @@ from ccwa.query.reads import ReadService, restored_scope
 from ccwa.query.filtering import matches, coverage
 from ccwa.query.timeline_projection import summary_membership, timing_table, changes_table, graph_page, subagent_relations
 from ccwa.query.timeline_projection import grouped_results, result_order
+from ccwa.timeline.threads import RELATION_TYPES
 from ccwa.timeline.timing import difference
 from ccwa.timeline.types import TimePoint
 from ccwa.protocol.types import to_dict
@@ -132,8 +133,9 @@ class TimelineService:
         stats = dict(previous) if previous else coverage([])
         stats["reasons"] = list(stats["reasons"])
         directory = operation in {"sessions.list", "sessions.get", "sessions.turns"}
+        relations = operation == "sessions.timeline" and (extras or {}).get("fields") == "relations"
         # Keyword matches still need the full input references, beyond previews.
-        compact = directory and not (extras or {}).get("q")
+        compact = (directory or relations) and not (extras or {}).get("q")
         while True:
             batch = read_records(self.raw, context, limit=100, before_ingest_seq=before)
             if not batch:
@@ -147,9 +149,13 @@ class TimelineService:
                 row, predicate, normalized, generation = self.reads.project(record, context, True,
                     annotation=annotations[record["step_id"]], membership=False)
                 item = self.entity(record, context, compact=True) if compact else self.entity(record, context)
-                if compact and item is not None and not ("calls" in item and "turn_ordinal" in item):
-                    # Older immutable summaries lack call IDs and turn positions.
-                    item = self.entity(record, context)
+                if compact and item is not None:
+                    # An unresolved subagent still needs its membership and classification.
+                    if relations and "edge_types" in item and RELATION_TYPES.isdisjoint(item["edge_types"]):
+                        item = item | {"step_id": record["step_id"], "edges": []}
+                    elif relations or "calls" not in item or "turn_ordinal" not in item:
+                        # Read the evidence for actual relations and any missing legacy fields.
+                        item = self.entity(record, context)
                 if item is None:
                     # No false zero: unavailable membership may affect every predicate.
                     stats["pending"] += 1
@@ -186,7 +192,7 @@ class TimelineService:
                         if not calls and not results:
                             continue
                         entry["timeline"] = {"calls": calls, "results": results, "history_only": []}
-                    elif operation == "sessions.timeline" and (extras or {}).get("fields") == "relations":
+                    elif relations:
                         entry["timeline"] = {key: item[key] for key in ("step_id", "edges", "classification", "membership")}
                     elif operation == "steps.list" and (extras or {}).get("fields") == "changes":
                         entry["timeline"] = {"changes": item["changes"]}
