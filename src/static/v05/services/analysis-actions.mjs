@@ -41,11 +41,11 @@ export function createAnalysisActions({state,getApi,watchJob,fail,scheduleRender
   async function openTool(id) {
     const parent=state.analysis.tools;if(!parent?.snapshotId||!available('tools.get'))return;
     state.analysisControllers['tool-result']?.clear();delete state.analysis['tool-result'];
-    await controller('tool-detail','tools.get').run({scope:parent.scope,path:{id},params:{snapshot_id:parent.snapshotId},expectedSnapshot:parent.snapshotId});
+    await controller('tool-detail','tools.get').run({path:{id},params:{snapshot_id:parent.snapshotId},expectedSnapshot:parent.snapshotId});
   }
   async function openToolResult(occurrence) {
-    const parent=state.analysis['tool-detail'],call=parent?.pages[0]?.data.call;if(!call||!available('tools.result'))return;
-    await controller('tool-result','tools.result').run({scope:parent.scope,path:{id:call.tool_call_id},params:{occurrence_id:occurrence,snapshot_id:parent.snapshotId,length_chars:65536},expectedSnapshot:parent.snapshotId});
+    const parent=state.analysis['tool-detail'],call=parent?.pages[0]?.data.call;if(!call||!parent.snapshotId||!available('tools.result'))return;
+    await controller('tool-result','tools.result').run({path:{id:call.tool_call_id},params:{occurrence_id:occurrence,snapshot_id:parent.snapshotId,length_chars:65536},expectedSnapshot:parent.snapshotId});
   }
   return {controller,run,branch,clearComparison,compareSections,comparePart,openTool,openToolResult};
 }
