@@ -135,21 +135,30 @@ def test_partial_external_json_is_retried_without_manual_stop(server, fake_upstr
     owned = path.read_bytes()
     try:
         path.write_bytes(b'{"env":')
+        try:
+            until = time.monotonic() + 8
+            state = runtime(server)
+            while state["recording_state"] != "stopped" and time.monotonic() < until:
+                time.sleep(.1)
+                state = runtime(server)
+            assert state["recording_state"] == "stopped"
+            pending = state["health"]["restore"]
+            assert pending["status"] == "retry_required" and pending["lease_id"]
+            assert (isolated_env.home / "takeover/lease.json").exists()
+        finally:
+            # Complete only this simulated editor's unfinished write.
+            if path.read_bytes() == b'{"env":':
+                path.write_bytes(owned)
+        # Reading during ReplaceFileW can race both replacement and lease cleanup.
         until = time.monotonic() + 8
-        while runtime(server)["recording_state"] != "stopped" and time.monotonic() < until:
+        result = runtime(server)["health"]["restore"]
+        while result["status"] == "retry_required" and time.monotonic() < until:
             time.sleep(.1)
-        assert runtime(server)["recording_state"] == "stopped"
-        assert (isolated_env.home / "takeover/lease.json").exists()
-        path.write_bytes(owned)  # External editor completes its still-owned value.
-        until = time.monotonic() + 8
-        while path.read_bytes() != original and time.monotonic() < until:
-            time.sleep(.1)
+            result = runtime(server)["health"]["restore"]
+        assert result["status"] == "restored" and result["lease_id"] == pending["lease_id"], result
         assert path.read_bytes() == original
         assert not (isolated_env.home / "takeover/lease.json").exists()
         response = begin()
         assert response.status_code == 200, response.text
     finally:
-        # Only this test's synthetic file is ever repaired by the fixture.
-        if path.read_bytes() == b'{"env":':
-            path.write_bytes(owned)
         server.request("POST", "/internal/ui-session/detach", json={}, headers={"X-CCWA-UI-Token": token})
