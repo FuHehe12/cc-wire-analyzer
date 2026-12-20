@@ -195,7 +195,7 @@ def test_rare_search_reads_only_possible_occurrences_but_counts_every_step(syste
     result = completed(analysis, "search.list", {"q": "斑马线", "zone": ["request", "request.text"]})
     assert [(i["step_id"], i["start_char"]) for i in result["data"]["items"]] == [(chosen.step_id, 4095)]
     assert result["coverage"]["scanned"] == 4
-    assert result["data"]["index_coverage"]["indexed_parts"] == 12  # text, model and max_tokens, once each
+    assert result["data"]["index_coverage"]["indexed_parts"] == 12  # text and two parameters, once each
     assert len(queries) == 1 and chosen.step_id in queries[0]
     queries.clear()
     missing = completed(analysis, "search.list", {"q": "稀有字", "zone": ["request.text"]})

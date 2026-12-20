@@ -209,11 +209,13 @@ def test_incremental_protocol_reads_changed_exchanges_including_late_response(sy
     assert index.indexed_parts(day, new, step_id=pending.step_id, zones=["response.text"]) == 1
 
     # An older program can update this step without publishing its new summary.
-    from ccwa.store.db import opened
     with opened(store._path(day)) as db:
-        db.execute("""DELETE FROM search_steps WHERE generation_id=? AND step_id=? AND revision=(
+        key = new["generation_id"], pending.step_id
+        removed = db.execute("""DELETE FROM search_steps WHERE generation_id=? AND step_id=? AND revision=(
             SELECT max(revision) FROM search_steps WHERE generation_id=? AND step_id=?)""",
-            (new["generation_id"], pending.step_id)*2)
+            key*2)
+        assert removed.rowcount == 1
+        assert db.execute("SELECT 1 FROM search_steps WHERE generation_id=? AND step_id=?", key).fetchone()
     index = SearchIndex(store)
     assert index.indexed_parts(day, new, step_id=pending.step_id, zones=["response.text"]) == 1
     assert list(index.candidates(day, new, ["late response"], step_id=pending.step_id))
