@@ -50,6 +50,14 @@ class FakeUpstream:
                         assert self.rfile.read(2) == b"\r\n"
                 return self.rfile.read(int(self.headers.get("Content-Length", "0")))
 
+            def do_HEAD(self):
+                owner.received.put({"method": self.command, "target": self.path,
+                                    "headers": list(self.headers.raw_items()), "body": self._body()})
+                self.send_response(200 if urlsplit(self.path).path == "/api/hello" else 404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
             def do_POST(self):
                 raw = self._body()
                 owner.received.put({"target": self.path, "headers": list(self.headers.raw_items()), "body": raw})

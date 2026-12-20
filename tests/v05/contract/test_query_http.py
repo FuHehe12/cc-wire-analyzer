@@ -46,6 +46,25 @@ def all_steps(server, timeout=15):
     raise AssertionError("Two frozen steps were not ready")
 
 
+def test_head_probe_preserves_upstream_status_without_guessing_client_from_bun(server, fake_upstream):
+    token = server.exchange()["ui_token"]
+    selected = line(server, fake_upstream.url, token)
+    assert start(server, [selected["line_id"]], token).status_code == 200
+    with httpx.Client(trust_env=False) as client:
+        for count, (path, status) in enumerate((("/api/hello", 200), ("/missing", 404)), 1):
+            response = client.head(selected["proxy_url"] + path, headers={"User-Agent": "Bun/1.4.4"})
+            assert response.status_code == status and response.content == b""
+            assert response.headers["Content-Type"] == "application/json"
+            seen = fake_upstream.received.get(timeout=3)
+            assert (seen["method"], seen["target"], seen["body"]) == ("HEAD", path, b"")
+            assert httpx.Headers(seen["headers"])["User-Agent"] == "Bun/1.4.4"
+            page = eventually(server, "/api/steps?limit=5", lambda p: len(p["data"]["items"]) == count
+                              and all(row["parse_state"] != "pending" for row in p["data"]["items"]))
+            row = page["data"]["items"][0]
+            assert row["client"] == "unknown"
+            assert (row["status"] == "upstream_error") == (status == 404)
+
+
 def test_record_replay_detail_raw_and_read_formats(server, fake_upstream):
     token = server.exchange()["ui_token"]
     selected = line(server, fake_upstream.url, token)
