@@ -1,11 +1,70 @@
 """Native transfers never replace the user's destination before verification."""
 import base64
 import hashlib
+from types import SimpleNamespace
 
 import pytest
 
+from ccwa.app.desktop import DesktopBridge
 from ccwa.app.desktop_saves import NativeSaves
 from ccwa.core.errors import AppError
+
+
+def save_bridge(selection):
+    bridge = DesktopBridge(SimpleNamespace(trusted=lambda url: True))
+    bridge._window = SimpleNamespace(get_current_url=lambda: "local",
+        create_file_dialog=lambda *args, **kwargs: selection)
+    return bridge
+
+
+@pytest.mark.parametrize("shape", [str, list, tuple])
+def test_native_save_preserves_complete_dialog_path_and_file_bytes(tmp_path, shape):
+    target = tmp_path / "本地 保存.ccwa"
+    bridge = save_bridge(str(target) if shape is str else shape([str(target)]))
+    assert bridge._choose_save(target.name) == str(target)
+    sink = bridge.save_begin({"filename": target.name})
+    data = bytes(range(256))*695 + b"!"
+    assert bridge.save_write(sink | {"offset": 0, "bytes_base64": base64.b64encode(data).decode()}) == {
+        "offset": len(data)}
+    assert not target.exists()
+    assert bridge.save_commit(sink | {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}) == {"saved": True}
+    assert target.read_bytes() == data
+    assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("cancelled", [None, "", (), []])
+def test_cancelled_native_save_has_no_sink(cancelled):
+    bridge = save_bridge(cancelled)
+    assert bridge.save_begin({"filename": "sample"}) is None
+    assert not bridge._saves.sinks
+
+
+@pytest.mark.parametrize("sequence", [False, True])
+def test_directory_dialog_enrolls_the_whole_selection(tmp_path, sequence):
+    from ccwa.app.directories import Directories
+    from ccwa.app.files import current_user_sid
+
+    target = tmp_path/"picked"
+    target.mkdir()
+    bridge = save_bridge([str(target)] if sequence else str(target))
+    checked = []
+    bridge._session.bootstrap = checked.append
+    bridge._session.config = SimpleNamespace(home=tmp_path, test_root=tmp_path)
+    result = bridge.choose_directory()
+    assert checked == ["local", "local"]
+    assert result["label"] == "picked"
+    assert Directories(tmp_path, current_user_sid(), test_root=tmp_path).resolve(result["cwd_token"]) == target
+
+
+def test_invalid_dialog_target_never_opens_a_temporary_file(tmp_path, monkeypatch):
+    def unexpected(**kwargs):
+        pytest.fail("invalid destination reached file creation")
+    monkeypatch.setattr("ccwa.app.desktop_saves.tempfile.mkstemp", unexpected)
+    for target in ("C", ".", str(tmp_path.anchor), str(tmp_path), str(tmp_path/"missing"/"out"),
+                   [str(tmp_path/"one"), str(tmp_path/"two")], [None]):
+        with pytest.raises(AppError) as error:
+            save_bridge(target).save_begin({"filename": "out"})
+        assert error.value.code == "bad_parameter"
 
 
 def test_native_stream_hash_abort_and_changed_destination(tmp_path):

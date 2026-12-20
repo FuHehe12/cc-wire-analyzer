@@ -9,6 +9,18 @@ import threading
 from ccwa.app.desktop_launcher import attach_or_start
 from ccwa.app.desktop_session import DesktopSession
 from ccwa.app.desktop_saves import NativeSaves
+from ccwa.core.errors import AppError
+
+
+def _dialog_path(selection):
+    # A single selection can be a path string (Cocoa save) or a sequence.
+    if selection is None or selection in ("", (), []):
+        return None
+    if isinstance(selection, (list, tuple)) and len(selection) == 1:
+        selection = selection[0]
+    if not isinstance(selection, str) or not Path(selection).is_absolute():
+        raise AppError("bad_parameter", details={"field": "path"})
+    return selection
 
 
 class DesktopBridge:
@@ -78,7 +90,7 @@ class DesktopBridge:
     def _choose_save(self, name):
         import webview
         result = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename=name)
-        return result[0] if result else None
+        return _dialog_path(result)
 
     def save_begin(self, args):
         return self._saves.begin(args)
@@ -95,17 +107,16 @@ class DesktopBridge:
     def choose_directory(self):
         self._session.bootstrap(self._window.get_current_url())
         import webview
-        selected = self._window.create_file_dialog(webview.FileDialog.FOLDER)
+        selected = _dialog_path(self._window.create_file_dialog(webview.FileDialog.FOLDER))
         if not selected:
             return None
         self._session.bootstrap(self._window.get_current_url())
         from ccwa.app.directories import Directories
         from ccwa.app.files import current_user_sid
         config = self._session.config
-        return Directories(config.home, current_user_sid(), test_root=config.test_root).enroll(selected[0])
+        return Directories(config.home, current_user_sid(), test_root=config.test_root).enroll(selected)
 
     def install_update(self, args):
-        from ccwa.core.errors import AppError
         try:
             self._session.bootstrap(self._window.get_current_url())
             state = self._draft_state()

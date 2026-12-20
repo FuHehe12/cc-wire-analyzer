@@ -43,7 +43,10 @@ class NativeSaves:
             if not selected:
                 return None
             self.check()  # Navigation can occur while the native dialog is open.
-            target = Path(selected).resolve()
+            target = Path(selected)
+            if not target.is_absolute() or not target.parent.is_dir() or target.is_dir():
+                raise AppError("bad_parameter", details={"field": "path"})
+            target = target.resolve()
             before = stamp(target)
             descriptor, temporary = tempfile.mkstemp(prefix=".ccwa-download-", dir=target.parent)
             sid = str(uuid4())
