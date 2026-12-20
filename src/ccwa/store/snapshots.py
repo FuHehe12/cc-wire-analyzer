@@ -2,15 +2,35 @@
 """Bounded persistent query leases, with no long-lived SQLite read transaction."""
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import json
+import sqlite3
 from uuid import uuid4
 
 from ccwa.core.errors import AppError
 from ccwa.core.ids import DayRef
 from ccwa.store.db import opened, transaction, canonical
 from ccwa.store.cache_policy import touch, timeline_ready
+from ccwa.store.capture_recovery import failure_reason
+
+
+_SNAPSHOT_WAIT_MS = 2000
+
+
+@contextmanager
+def _snapshot_transaction(store):
+    # Opening the workspace starts several reads together. Each pins its own
+    # snapshot in the catalog. Give only these connections time to queue.
+    try:
+        with opened(store.catalog.path) as connection:
+            connection.execute(f"PRAGMA busy_timeout={_SNAPSHOT_WAIT_MS}")
+            with transaction(connection):
+                yield connection
+    except sqlite3.OperationalError as error:
+        if failure_reason(error) == "database_busy":
+            raise AppError("busy") from error
+        raise
 
 
 def _prune(connection, stamp):
@@ -21,11 +41,11 @@ def _prune(connection, stamp):
 
 def freeze(store, scope, operation, ordering, resolved_days, *, session_id=None, exclude_session=None,
            lifetime_seconds=600, max_snapshots=128, max_metadata_bytes=256*1024*1024):
-    stamp = store.clock_us()
     references = sorted(set(resolved_days), key=lambda ref: (str(ref.source_id), ref.day))
     if store.before_freeze:
         store.before_freeze(scope, operation, ordering, references)
-    with opened(store.catalog.path) as connection, transaction(connection):
+    with _snapshot_transaction(store) as connection:
+        stamp = store.clock_us()
         for ref in references:
             state = connection.execute("SELECT state FROM cache_days WHERE source_id=? AND day=?",
                 (str(ref.source_id), ref.day.isoformat())).fetchone()
@@ -122,8 +142,8 @@ def uses_days(context, keys):
 
 
 def get_snapshot(store, snapshot_id):
-    stamp = store.clock_us()
-    with opened(store.catalog.path) as connection, transaction(connection):
+    with _snapshot_transaction(store) as connection:
+        stamp = store.clock_us()
         row = connection.execute("SELECT * FROM query_snapshots WHERE snapshot_id=?", (snapshot_id,)).fetchone()
         if row is None or row["invalidated"]:
             raise AppError("cursor_expired")
@@ -176,7 +196,7 @@ def narrow_snapshot(store, snapshot_id, scope):
         narrowed["member_predicate"] = context["member_predicate"] | {
             "thread_id": scope["thread_id"], "include_descendants": scope.get("include_descendants", False)}
     encoded = canonical(narrowed)
-    with opened(store.catalog.path) as connection, transaction(connection):
+    with _snapshot_transaction(store) as connection:
         # Removal, eviction or expiry can race the earlier read of the parent.
         # Validate it under the same write lock that creates the narrower lease.
         stamp = store.clock_us()

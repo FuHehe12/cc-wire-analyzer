@@ -29,6 +29,52 @@ def setup_store(tmp_path):
     recorder.close()
 
 
+def test_concurrent_snapshot_creation_waits_for_a_slow_catalog_writer(setup_store, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+    import threading
+    from ccwa.store import snapshots
+    from ccwa.store.db import opened, transaction
+
+    _, _, derived, _ = setup_store
+    trying = threading.Event()
+    def traced(connection):
+        connection.set_trace_callback(lambda sql: trying.set() if sql == "BEGIN IMMEDIATE" else None)
+        return transaction(connection)
+
+    monkeypatch.setattr(snapshots, "transaction", traced)
+    with ThreadPoolExecutor(1) as pool:
+        with opened(derived.catalog.path) as writer, transaction(writer):
+            assert writer.execute("PRAGMA busy_timeout").fetchone()[0] == 250
+            pending = pool.submit(derived.freeze, {}, "steps.list", "ingest_seq_desc", [])
+            assert trying.wait(5)
+            # Hold the competing writer beyond the regular recorder timeout.
+            with pytest.raises(TimeoutError):
+                pending.result(timeout=.4)
+        context = pending.result(timeout=5)
+    assert derived.get_snapshot(context["snapshot_id"]) == context
+
+
+def test_snapshot_contention_is_bounded_and_does_not_swallow_other_errors(setup_store, monkeypatch):
+    import sqlite3
+    from ccwa.store import snapshots
+    from ccwa.store.db import opened, transaction
+
+    _, _, derived, _ = setup_store
+    context = derived.freeze({}, "sources.list", "discovery_stable", [])
+    monkeypatch.setattr(snapshots, "_SNAPSHOT_WAIT_MS", 40)
+    with opened(derived.catalog.path) as writer, transaction(writer):
+        with pytest.raises(AppError) as busy:
+            derived.get_snapshot(context["snapshot_id"])
+        assert busy.value.code == "busy"
+
+    def broken(connection):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(snapshots, "transaction", broken)
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
+        derived.get_snapshot(context["snapshot_id"])
+
+
 def test_protocol_only_ready_without_fake_timeline(setup_store):
     recorder, _, derived, handles = setup_store
     day = DayRef(recorder.source_id, handles[0].day)
