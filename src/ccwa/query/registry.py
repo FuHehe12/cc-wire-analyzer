@@ -85,7 +85,7 @@ class OperationSpec:
             raise ValueError("Invalid operation budget")
         for schema in (self.params_schema, self.output_schema, self.input_schema):
             if schema is not None:
-                check_schema(json_value(schema))
+                check_schema(schema)
         if self.params_schema.get("type") != "object" or self.params_schema.get("additionalProperties") is not False:
             raise ValueError("Parameter schema must explicitly reject unknown fields")
         format_schema = self.params_schema.get("properties", {}).get("format")

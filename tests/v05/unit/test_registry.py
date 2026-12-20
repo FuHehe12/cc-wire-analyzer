@@ -94,6 +94,40 @@ def test_schemas_are_defensively_frozen_and_export_mutation_cannot_change_valida
     assert registry.execute("runtime.get") == {"ok": True}
 
 
+def test_registry_reuses_only_valid_identical_schemas_and_checks_each_result(monkeypatch):
+    from uuid import uuid4
+    from jsonschema import SchemaError
+
+    name = str(uuid4())
+    seen, check = [], Draft202012Validator.check_schema
+
+    def track(schema):
+        if schema.get("title") == name:
+            seen.append(schema["properties"]["text"]["minLength"])
+        check(schema)
+
+    monkeypatch.setattr(Draft202012Validator, "check_schema", staticmethod(track))
+    schema = {"title": name, "type": "object", "required": ["text"],
+              "properties": {"text": {"type": "string", "minLength": 1}}}
+    first = build_registry(lambda: {"text": "a"}, runtime_schema=schema)
+    second = build_registry(lambda: {"text": ""}, runtime_schema=json.loads(json.dumps(schema)))
+    assert first.execute("runtime.get") == {"text": "a"}
+    with pytest.raises(AppError) as error:
+        second.execute("runtime.get")
+    assert error.value.code == "internal"
+    schema["properties"]["text"]["minLength"] = 2
+    third = build_registry(lambda: {"text": "a"}, runtime_schema=schema)
+    with pytest.raises(AppError) as error:
+        third.execute("runtime.get")
+    assert error.value.code == "internal"
+    assert first.execute("runtime.get") == {"text": "a"}
+    schema["properties"]["text"]["minLength"] = True
+    for _ in range(2):
+        with pytest.raises(SchemaError):
+            build_registry(lambda: {}, runtime_schema=schema)
+    assert seen == [1, 2, True, True]
+
+
 def test_invalid_output_is_safe_internal_error_not_exception_dump():
     registry = build_registry(lambda: {"secret": "do-not-echo"}, runtime_schema={"type": "string"})
     with pytest.raises(AppError) as caught:

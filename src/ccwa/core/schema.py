@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from typing import Any
 
 from ccwa.core.errors import ACTION_PARAMETERS, ERROR_CATALOG, _freeze_containers, _json_copy
@@ -97,5 +98,12 @@ def validate_json(schema: dict[str, Any], instance: Any) -> None:
 
 
 def check_schema(schema: dict[str, Any]) -> None:
+    # Only operation definitions are shared. A mutated input gets a new key,
+    # exceptions are never cached and validate_json still checks every value.
+    _check_definition(dumps(schema))
+
+
+@lru_cache(maxsize=128)
+def _check_definition(document: str) -> None:
     from jsonschema import Draft202012Validator
-    Draft202012Validator.check_schema(schema)
+    Draft202012Validator.check_schema(json.loads(document))
