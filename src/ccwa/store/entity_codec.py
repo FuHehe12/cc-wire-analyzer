@@ -57,4 +57,6 @@ def protocol_summary(value):
 def timeline_summary(value):
     return {key: value[key] for key in ("membership", "turn", "client", "input_preview", "preview_basis", "classification")} | {
         "thread": value.get("thread"),
+        "turn_ordinal": value["turn_ordinal"],
+        "calls": [{"tool_call_id": call["tool_call_id"]} for call in value["calls"]],
         "changes": {"parameter_changes": value["changes"]["parameter_changes"]}}

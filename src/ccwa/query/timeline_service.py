@@ -130,6 +130,9 @@ class TimelineService:
                 "enabled_capabilities": context["capabilities"], "state": "not_enabled"})
         stats = dict(previous) if previous else coverage([])
         stats["reasons"] = list(stats["reasons"])
+        directory = operation in {"sessions.list", "sessions.get", "sessions.turns"}
+        # Keyword matches still need the full input references, beyond previews.
+        compact = directory and not (extras or {}).get("q")
         while True:
             batch = read_records(self.raw, context, limit=100, before_ingest_seq=before)
             if not batch:
@@ -142,7 +145,10 @@ class TimelineService:
                 stats["scanned"] += 1
                 row, predicate, normalized, generation = self.reads.project(record, context, True,
                     annotation=annotations[record["step_id"]], membership=False)
-                item = self.entity(record, context)
+                item = self.entity(record, context, compact=True) if compact else self.entity(record, context)
+                if compact and item is not None and not ("calls" in item and "turn_ordinal" in item):
+                    # Older immutable summaries lack call IDs and turn positions.
+                    item = self.entity(record, context)
                 if item is None:
                     # No false zero: unavailable membership may affect every predicate.
                     stats["pending"] += 1
@@ -167,7 +173,7 @@ class TimelineService:
                              "termination": normalized["response"]["termination"]["reason"]}
                     if extras and extras.get("q"):
                         entry["keyword_match"] = self.keyword(record, generation, item, extras["q"])
-                    if operation in {"sessions.list", "sessions.get", "sessions.turns"}:
+                    if directory:
                         # Directory jobs do not need cumulative result histories.
                         entry["timeline"] = {key: item[key] for key in
                             ("turn", "turn_ordinal", "input_preview", "preview_basis")}

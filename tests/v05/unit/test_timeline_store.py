@@ -163,7 +163,7 @@ def test_query_scope_and_page_budget_are_enforced(system):
     assert exc.value.code == "input_too_large"
 
 
-def test_tools_full_scope_counts_and_paginated_result_occurrences(system):
+def repeated_tool_result(system):
     answer = {"id": "r", "type": "message", "role": "assistant", "model": "synthetic", "content": [
         {"type": "tool_use", "id": "call", "name": "Read", "input": {"file_path": "synthetic.txt"}}],
         "stop_reason": "tool_use", "usage": {"input_tokens": 4, "output_tokens": 8}}
@@ -174,6 +174,42 @@ def test_tools_full_scope_counts_and_paginated_result_occurrences(system):
     record(system, stamp=1780185600000000, request=history, actor="a")
     record(system, stamp=1780185600000001, request=history, actor="a")
     publish(system)
+    return first
+
+
+def test_session_directory_uses_summaries_and_keeps_old_generations_readable(system, monkeypatch):
+    from ccwa.store import query_projection
+
+    repeated_tool_result(system)
+    scope = {"since": "2026-01-01T00:00:00Z", "until": "2027-01-01T00:00:00Z"}
+    call = read(system, "tools.list", scope)["data"]["items"][0]
+    original = system[2].read_entity
+    full = []
+
+    def track(day, kind, identity, ref):
+        full.append((kind, identity))
+        return original(day, kind, identity, ref)
+
+    monkeypatch.setattr(system[2], "read_entity", track)
+    rows = read(system, params=scope)["data"]["items"]
+    assert len(rows) == 1 and rows[0]["step_count"] == 3 and rows[0]["tool_count"] == 1
+    path = {"id": rows[0]["session_id"]}
+    turns = read(system, "sessions.get", scope, path)["data"]["turns"]
+    assert [cid for t in turns for cid in t["tool_call_ids"]] == [call["tool_call_id"]]
+    assert read(system, "sessions.turns", scope, path)["data"]["items"] == turns
+    assert not full
+
+    # An older summary has no tool identifiers or turn position.
+    summary = query_projection.timeline_summary
+    monkeypatch.setattr(query_projection, "timeline_summary", lambda *args: {
+        k: v for k, v in summary(*args).items() if k not in {"calls", "turn_ordinal"}})
+    assert read(system, params=scope)["data"]["items"] == rows
+    assert read(system, "sessions.get", scope, path)["data"]["turns"] == turns
+    assert len(full) == 6
+
+
+def test_tools_full_scope_counts_and_paginated_result_occurrences(system):
+    first = repeated_tool_result(system)
     calls = read(system, "tools.list")
     call = calls["data"]["items"][0]
     assert call["step_id"] == first.step_id and call["visible_result_count"] == 2
