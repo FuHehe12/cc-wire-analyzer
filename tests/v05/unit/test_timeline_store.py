@@ -208,6 +208,39 @@ def test_session_directory_uses_summaries_and_keeps_old_generations_readable(sys
     assert len(full) == 6
 
 
+def test_grouped_tools_read_only_summaries_and_keep_older_steps(system, monkeypatch):
+    from ccwa.store import query_projection
+
+    first = repeated_tool_result(system, copies=4, is_error=True)
+    full = []
+    original, summary = system[2].read_entity, query_projection.timeline_summary
+
+    def track(day, kind, identity, ref):
+        full.append((kind, identity))
+        return original(day, kind, identity, ref)
+
+    monkeypatch.setattr(system[2], "read_entity", track)
+    params = {"client_session_id": "s", "group_by": "tool"}
+    page = read(system, "tools.list", params)
+    group, = page["data"]["items"]
+    assert group["name"] == "Read" and group["observed_calls"] == 1
+    assert group["reported_error_results"] == group["result_occurrences"] == 4
+    assert group["distinct_results"] == 1 and group["result_bytes"]["sum"] == 5
+    assert not full
+
+    def mixed(store, day, sid, ref):
+        value = summary(store, day, sid, ref)
+        if sid == first.step_id:
+            value.pop("tool_groups", None)
+            value["calls"] = [{"tool_call_id": c["tool_call_id"]} for c in value["calls"]]
+        return value
+
+    monkeypatch.setattr(query_projection, "timeline_summary", mixed)
+    resumed = read(system, "tools.list", {"snapshot_id": page["snapshot_id"], "group_by": "tool"})
+    assert resumed["data"] == page["data"] and resumed["coverage"] == page["coverage"]
+    assert full == [("timeline", first.step_id)]
+
+
 def test_tool_groups_count_repeated_results_once_per_batch_without_hiding_occurrences(system):
     repeated_tool_result(system, copies=4, is_error=True)
     service = system[3]

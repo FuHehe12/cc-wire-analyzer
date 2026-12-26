@@ -13,7 +13,7 @@ from ccwa.query.cursors import Cursors, canonical
 from ccwa.query.reads import ReadService, restored_scope
 from ccwa.query.filtering import matches, coverage
 from ccwa.query.timeline_projection import summary_membership, timing_table, changes_table, graph_page, subagent_relations
-from ccwa.query.timeline_projection import grouped_results, result_order
+from ccwa.query.timeline_projection import tool_group_entry, result_order
 from ccwa.timeline.threads import RELATION_TYPES
 from ccwa.timeline.timing import difference
 from ccwa.timeline.types import TimePoint
@@ -134,8 +134,9 @@ class TimelineService:
         stats["reasons"] = list(stats["reasons"])
         directory = operation in {"sessions.list", "sessions.get", "sessions.turns"}
         relations = operation == "sessions.timeline" and (extras or {}).get("fields") == "relations"
+        grouped = operation == "tools.list" and (extras or {}).get("group_by") == "tool"
         # Keyword matches still need the full input references, beyond previews.
-        compact = (directory or relations) and not (extras or {}).get("q")
+        compact = (directory or relations or grouped) and not (extras or {}).get("q")
         while True:
             batch = read_records(self.raw, context, limit=100, before_ingest_seq=before)
             if not batch:
@@ -153,8 +154,9 @@ class TimelineService:
                     # An unresolved subagent still needs its membership and classification.
                     if relations and "edge_types" in item and RELATION_TYPES.isdisjoint(item["edge_types"]):
                         item = item | {"step_id": record["step_id"], "edges": []}
-                    elif relations or "calls" not in item or "turn_ordinal" not in item:
-                        # Read the evidence for actual relations and any missing legacy fields.
+                    elif (relations or "calls" not in item or "turn_ordinal" not in item
+                          or (grouped and item.get("tool_groups") is None)):
+                        # Read actual relations, ambiguous results and missing legacy fields from the full step.
                         item = self.entity(record, context)
                 if item is None:
                     # No false zero: unavailable membership may affect every predicate.
@@ -201,10 +203,8 @@ class TimelineService:
                             "calls": [{k: c[k] for k in ("step_id", "result_occurrences", "parameters_ready_at")} for c in item["calls"]],
                             "results": [{k: r[k] for k in ("occurrence_id", "first_seen", "duplicate_of")}
                                         for r in item["results"] if r["duplicate_of"] is None]}
-                    elif operation == "tools.list" and (extras or {}).get("group_by") == "tool":
-                        entry["timeline"] = {
-                            "calls": [{k: c.get(k) for k in ("tool_call_id", "name", "namespace", "state")} for c in item["calls"]],
-                            "results": list(grouped_results(item["results"], duplicates)), "history_only": item["history_only"]}
+                    elif grouped:
+                        entry = {"timeline": tool_group_entry(item, duplicates)}
                     entries.append(entry)
             before = batch[-1]["ingest_seq"]
             yield entries, dict(stats), before, False

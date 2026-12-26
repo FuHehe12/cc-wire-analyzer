@@ -114,6 +114,20 @@ def result_order(result):
     return seen.get("utc_us") or 0, seen.get("mono_ns") or 0, result["occurrence_id"]
 
 
+def tool_group_entry(item, duplicates):
+    groups = item.get("tool_groups")
+    if groups is None:
+        results, history = item["results"], item["history_only"]
+    else:
+        history = groups["history_only"]
+        results = ({"paired_tool_call_ids": [cid], "occurrence_id": oid, "duplicate_of": duplicate,
+                    "error_marker": error, "content_ref": {"utf8_bytes": size}, "first_seen": groups["first_seen"],
+                    "pairing_state": "paired", "candidate_tool_call_ids": []}
+                   for cid, oid, duplicate, error, size in groups["paired"])
+    return {"calls": [{k: c.get(k) for k in ("tool_call_id", "name", "namespace", "state")} for c in item["calls"]],
+            "results": list(grouped_results(results, duplicates)), "history_only": history}
+
+
 def grouped_results(results, duplicates):
     """Fold confirmed repeats within one filtered batch, only for tool totals."""
     for result in results:

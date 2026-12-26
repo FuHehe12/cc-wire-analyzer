@@ -62,10 +62,27 @@ def protocol_summary(value):
         "parts": tools, "_search_excluded": dict(excluded)}
 
 
+def _tool_groups(value):
+    # Results from one step share its observation time. Keep the grouping
+    # inputs in order, without content references or per-occurrence evidence.
+    results = value["results"]
+    seen = results[0]["first_seen"] if results else None
+    paired = []
+    for result in results:
+        ids = result["paired_tool_call_ids"]
+        if result["pairing_state"] != "paired" or len(ids) != 1 or result["first_seen"] != seen:
+            return None  # The full timeline retains ambiguous and unmatched cases.
+        paired.append([ids[0], result["occurrence_id"], result["duplicate_of"], result["error_marker"],
+                       result["content_ref"]["utf8_bytes"]])
+    return {"first_seen": seen, "paired": paired,
+            "history_only": [{k: h.get(k) for k in ("name", "namespace")} for h in value["history_only"]]}
+
+
 def timeline_summary(value):
     return {key: value[key] for key in ("membership", "turn", "client", "input_preview", "preview_basis", "classification")} | {
         "thread": value.get("thread"),
         "turn_ordinal": value["turn_ordinal"],
-        "calls": [{"tool_call_id": call["tool_call_id"]} for call in value["calls"]],
+        "calls": [{k: c.get(k) for k in ("tool_call_id", "name", "namespace", "state")} for c in value["calls"]],
+        "tool_groups": _tool_groups(value),
         "edge_types": sorted({edge["type"] for edge in value["edges"]}),
         "changes": {"parameter_changes": value["changes"]["parameter_changes"]}}
