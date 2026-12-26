@@ -7,6 +7,14 @@ DATA_FILES = [("src/templates/v05", "templates/v05"), ("src/static/v05", "static
 HIDDEN_IMPORTS = ["brotli", "zstandard", "sqlite3", "regex", "regex._regex"]
 
 
+def entry_script(options):
+    if not options:
+        return "src/main.py"
+    if options == ["--isolated-test"]:
+        return "tools/build/isolated_main.py"
+    raise SystemExit("Unknown package entry option")
+
+
 def payload(root):
     from PyInstaller.utils.hooks import collect_submodules, copy_metadata, collect_data_files
     root = Path(root)

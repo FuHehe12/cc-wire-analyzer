@@ -14,14 +14,14 @@ sys.path.insert(0, os.path.join(SPECPATH, 'tools', 'build'))
 from version_res import windows_version_info  # noqa: E402
 
 # 打包资源与 hiddenimports 清单统一由 tools/build/package_inputs.py 提供。
-from package_inputs import payload
+from package_inputs import payload, entry_script
 
 datas, hiddenimports = payload(SPECPATH)
 hiddenimports += collect_submodules('webview.platforms.edgechromium')
 
 
 a = Analysis(
-    ['src/main.py'],
+    [entry_script(sys.argv[1:])],
     pathex=['src'],
     binaries=[],
     datas=datas,

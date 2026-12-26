@@ -5,6 +5,7 @@
   uv run python tools/build/build.py                    # 读 src/_version.py，没有就是 "dev"
   uv run python tools/build/build.py --version 0.4.11   # 显式版本（也会写回 _version.py）
   uv run python tools/build/build.py --from-git         # 从 git describe --tags 推（版本真源是 tag）
+  uv run python tools/build/build.py --from-git --isolated-test  # 仅供隔离实测
   uv run python tools/build/build.py --self-test        # 验命名与同步规则，不真打包
 
 资产名带版本、`SHA256SUMS.txt` 与 CI 的发布步骤使用同一套命名和校验和规则，
@@ -34,6 +35,7 @@ import version_res as VR   # noqa: E402
 PLATFORM = "windows" if sys.platform == "win32" else "macos"
 SPEC = "build.spec" if PLATFORM == "windows" else "build-mac.spec"
 SUMS_NAME = "SHA256SUMS.txt"
+ISOLATED_DIST = "build/isolated-test/dist"
 
 
 # ===== 版本 =====
@@ -110,9 +112,12 @@ def write_sha256sums(dist: Path, version: str) -> Path:
 
 # ===== 打包 =====
 
-def run_pyinstaller() -> int:
+def run_pyinstaller(*, isolated_test: bool = False) -> int:
     """跑 PyInstaller，返回其退出码。**不吞 stderr**——pyinstaller 的错误信息是诊断的命脉。"""
     cmd = [sys.executable, "-m", "PyInstaller", SPEC, "--noconfirm", "--clean"]
+    if isolated_test:
+        cmd += ["--distpath", ISOLATED_DIST, "--workpath", "build/isolated-test/work",
+                "--", "--isolated-test"]
     print(f"[build] {' '.join(cmd)}")
     return subprocess.call(cmd, cwd=ROOT)
 
@@ -146,7 +151,7 @@ def finalize(dist: Path, version: str) -> list[Path]:
     return [target, sums] + [p for p in sorted(dist.glob("cc-wire-analyzer-*")) if p not in (target, sums)]
 
 
-def build(version: str, sync: bool) -> int:
+def build(version: str, sync: bool, *, isolated_test: bool = False) -> int:
     if sync:
         if sync_version_file(version):
             print(f"[build] 已同步 src/_version.py → {version}")
@@ -156,11 +161,11 @@ def build(version: str, sync: bool) -> int:
         print(f"[build] 目标版本 {version} 与打包配置读到的版本 {embedded} 不一致。{hint}", file=sys.stderr)
         return 2
     print(f"[build] 版本: {version}  平台: {PLATFORM}  spec: {SPEC}")
-    rc = run_pyinstaller()
+    rc = run_pyinstaller(isolated_test=isolated_test)
     if rc != 0:
         print(f"[build] PyInstaller 失败（exit={rc}）", file=sys.stderr)
         return rc
-    dist = ROOT / "dist"
+    dist = ROOT / (ISOLATED_DIST if isolated_test else "dist")
     try:
         products = finalize(dist, version)
     except (OSError, RuntimeError, FileNotFoundError) as e:
@@ -236,6 +241,8 @@ def main() -> int:
     ap.add_argument("--no-sync", action="store_true",
                     help="不写回 src/_version.py，所选版本与已有版本不一致时停止打包")
     ap.add_argument("--self-test", action="store_true", help="验规则不真打包")
+    ap.add_argument("--isolated-test", action="store_true",
+                    help="构建只允许隔离环境启动的测试包，输出到 build/isolated-test/dist")
     args = ap.parse_args()
 
     if args.self_test:
@@ -254,7 +261,7 @@ def main() -> int:
     else:
         version = VR.read_version()
 
-    return build(version, sync=not args.no_sync)
+    return build(version, sync=not args.no_sync, isolated_test=args.isolated_test)
 
 
 if __name__ == "__main__":

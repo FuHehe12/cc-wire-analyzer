@@ -39,7 +39,8 @@ def test_local_package_checks_embedded_version_before_build(tmp_path, monkeypatc
         source.write_bytes(before)
     calls = []
     monkeypatch.setitem(module, "version_from_git", lambda: "0.0.2")
-    monkeypatch.setitem(module, "run_pyinstaller", lambda: calls.append(versions.mac_info_plist()["CFBundleVersion"]) or 0)
+    monkeypatch.setitem(module, "run_pyinstaller",
+                        lambda *, isolated_test: calls.append(versions.mac_info_plist()["CFBundleVersion"]) or 0)
     monkeypatch.setitem(module, "finalize", lambda dist, version: calls.append(version) or [])
     monkeypatch.setattr(sys, "argv", ["build.py", *options])
 
@@ -54,6 +55,27 @@ def test_local_package_checks_embedded_version_before_build(tmp_path, monkeypatc
     else:
         assert result == 0
         assert calls == [expected, expected]
+
+
+@pytest.mark.parametrize("isolated", [False, True])
+def test_isolated_spec_arguments_and_output_do_not_mix_with_normal_build(tmp_path, monkeypatch, isolated):
+    main = build_script()["main"]
+    module = main.__globals__
+    monkeypatch.setitem(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module["VR"], "read_version", lambda: "dev")
+    outputs = []
+    monkeypatch.setitem(module, "finalize", lambda dist, version: outputs.append(dist) or [])
+    options = ["--isolated-test"] if isolated else []
+    monkeypatch.setattr(sys, "argv", ["build.py", "--no-sync", *options])
+    with patch.object(module["subprocess"], "call", return_value=0) as call:
+        assert main() == 0
+    command = call.call_args.args[0]
+    expected = [sys.executable, "-m", "PyInstaller", module["SPEC"], "--noconfirm", "--clean"]
+    if isolated:
+        expected += ["--distpath", "build/isolated-test/dist", "--workpath", "build/isolated-test/work",
+                     "--", "--isolated-test"]
+    assert command == expected
+    assert outputs == [tmp_path / ("build/isolated-test/dist" if isolated else "dist")]
 
 
 @pytest.mark.unit

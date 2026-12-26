@@ -27,7 +27,8 @@ from ccwa.app.update_journal import InstallJournal
 from ccwa.app.updates import file_digest
 
 
-@pytest.mark.parametrize("entry", ["prepared", "apply", "completed_cleanup_missing", "completed_cleanup_invalid"])
+@pytest.mark.parametrize("entry", ["prepared", "apply", "completed_cleanup_missing", "completed_cleanup_invalid",
+                                   "version_mismatch"])
 @pytest.mark.manual
 @pytest.mark.skipif(os.name != "nt", reason="Windows packaged process acceptance")
 def test_packaged_update_runs_supervisor_worker_and_window(isolated_env, entry):
@@ -46,7 +47,9 @@ def test_packaged_update_runs_supervisor_worker_and_window(isolated_env, entry):
     staged = root/(identity+".verified")
     shutil.copy2(new, staged)
     expected = file_digest(new)
-    write_json(root/"verified.json", {"download_id":identity, "version":new_version, "platform":"win32",
+    rollback = entry == "version_mismatch"
+    advertised = f"{int(new_version.split('.')[0])+1}.0.0" if rollback else new_version
+    write_json(root/"verified.json", {"download_id":identity, "version":advertised, "platform":"win32",
         "sha256":expected, "asset":{"name":"isolated-acceptance.exe", "size":new.stat().st_size}}, current_user_sid())
     if entry.startswith('completed_cleanup_'):
         write_json(root/'install-state.json', {'format': 1, 'ticket': str(uuid4()),
@@ -141,12 +144,17 @@ def test_packaged_update_runs_supervisor_worker_and_window(isolated_env, entry):
                         break
                     time.sleep(.05)
                 print(json.dumps({"native_update_phases":observations, "failure_context":state.get("failure_context")}, ensure_ascii=False))
-                assert state["phase"] == "completed", state
-                assert file_digest(target) == expected
+                assert state["phase"] == ("rolled_back" if rollback else "completed"), state
+                if rollback:
+                    assert state["error"] == "updated_version_mismatch"
+                assert file_digest(target) == (file_digest(old) if rollback else expected)
                 ready = read_json(root/("gui-ready-"+ticket+".json"))
                 assert ready and ready["process"] == state["gui_process"]
                 current = read_json(fixture.home/"runtime.json")
-                assert current["boot_id"] != runtime["boot_id"] and current["version"] == new_version
+                assert current["boot_id"] != runtime["boot_id"]
+                assert current["version"] == (old_version if rollback else new_version)
+                assert not (fixture.root / "user" / ".cc-wire-analyzer-v05").exists()
+                assert not (fixture.root / "user" / ".cc-wire-analyzer-instances").exists()
                 assert client.get(f"http://127.0.0.1:{current['port']}/api/runtime").status_code == 200
                 assert recovery.wait(timeout=20) == 0
                 if entry == "apply":

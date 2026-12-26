@@ -92,7 +92,7 @@ class IsolatedEnvironment:
         marker = root / "v04/fixture-untouched.txt"
         marker.write_bytes(b"synthetic old data - do not modify")
         sentinels[marker] = marker.read_bytes()
-        env.update(PYTHONIOENCODING="utf-8", PYTHONUTF8="1",
+        env.update(CCWA_V05_TEST_ROOT=str(root), PYTHONIOENCODING="utf-8", PYTHONUTF8="1",
                    PYTHONDONTWRITEBYTECODE="1", NO_PROXY="127.0.0.1,localhost,::1")
         return cls(root, env, sentinels)
 
