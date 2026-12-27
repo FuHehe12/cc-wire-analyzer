@@ -1,6 +1,17 @@
 # 变更历史
 
-这里记录 v0.5.0-rc.2 及更早版本的变化，最新一版见 [CHANGELOG.md](CHANGELOG.md)。一条一句，只说做了什么；想知道为什么这么定，顺着条目末尾的 issue 名去 `issues/closed/` 读（v0.4.27 及更早的条目大多没有 issue 名，那时还没有这个习惯，查 `git log` 或 `issues/closed/INDEX.md`）。本文件被整理过两次，原文都在 git 里：260913 改写前的那版取 `git show 71b1499~1:CHANGELOG-history.md`，260906 瘦身前那份最长的（含大量解释性正文）取 `git show 9b1673f:public/CHANGELOG-history.zh.md`，英文全文同一提交下的 `public/CHANGELOG-history.md`。历史路径与行为不代表当前状态。
+这里记录 v0.5.0-rc.5 及更早版本的变化，最新一版见 [CHANGELOG.md](CHANGELOG.md)。一条一句，只说做了什么；想知道为什么这么定，顺着条目末尾的 issue 名去 `issues/closed/` 读（v0.4.27 及更早的条目大多没有 issue 名，那时还没有这个习惯，查 `git log` 或 `issues/closed/INDEX.md`）。本文件被整理过两次，原文都在 git 里：260913 改写前的那版取 `git show 71b1499~1:CHANGELOG-history.md`，260906 瘦身前那份最长的（含大量解释性正文）取 `git show 9b1673f:public/CHANGELOG-history.zh.md`，英文全文同一提交下的 `public/CHANGELOG-history.md`。历史路径与行为不代表当前状态。
+
+## v0.5.0-rc.5 - 2026-12-19
+
+### 修复
+
+- Windows 运行时私密文件收权与用户 SID 获取改用原生 Win32 安全 API（`OpenProcessToken` / `SetNamedSecurityInfoW`），不再逐次拉起 `icacls.exe` / `whoami.exe` 子进程；替换整个 DACL 为受保护的仅当前用户权限，修复 Windows Server 2025 管理员环境下残留 `OW/SY/BA` 显式 ACE 的问题。（issue 261219_修复WindowsServer2025权限兼容并优化CI发版耗时）
+- 修复 Windows Server 2025 下 `ReplaceFileW` 替换用户配置文件时把原继承 ACE 额外复制为显式 ACE 的问题：替换前快照目标文件保护状态与显式 ACE，替换后精确还原原访问策略，继续保持权限保留失败即拒绝写入的 fail-closed 行为。（issue 261219_修复WindowsServer2025权限兼容并优化CI发版耗时）
+
+### 变更
+
+- `tools/checks/verify_all.py` 新增 `--shard K/N` 确定性测试切分，发版工作流 `.github/workflows/release.yml` 改为 4 台独立 Windows 虚拟机矩阵并行（每机单进程隔离），在不删减任何用例的前提下消除云端单机并发过载并将验证耗时压到数分钟内。（issue 261219_修复WindowsServer2025权限兼容并优化CI发版耗时）
 
 ## v0.5.0-rc.2 - 2026-12-19
 
