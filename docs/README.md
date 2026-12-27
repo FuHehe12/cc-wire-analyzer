@@ -15,6 +15,6 @@
 
 ## 详细资料
 
-精确接口由程序登记生成，通过程序 help、GET /api/ai-guide 和 Schema 按需读取。旧版文档的恢复方法在维护记录中，不作为当前接口要求。
+0.5 交付桌面应用、本机 HTTP 接口和命令行。使用说明和开发文档在这里维护。精确接口由程序登记生成，可用程序 help、GET /api/ai-guide 和 Schema 查阅。
 
-只有代码仓库时，运行 `uv run python tools/build/build_docs.py` 生成程序说明；完整工程工作区显式增加 `--planning-root ../planning`，生成统一阅读站。生成结果不作为另一份可编辑原件。
+运行 `uv run python tools/build/build_docs.py` 生成程序阅读站，打开 `build/docs/README.html` 阅读。完整工程工作区可加 `--planning-root ../planning` 一并生成规划与程序文档。修改时编辑源文件，重新生成网页。独立产品说明书及生成器已停用。旧官网暂停维护，待 0.5 稳定后再决定去留。

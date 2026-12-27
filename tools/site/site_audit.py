@@ -139,7 +139,7 @@ def check_manual() -> tuple[list[str], set[str], set[str]]:
     try:
         source = MANUAL_SOURCE.read_bytes()
         if not (b'<script id="bookData"' in source and b'<script id="data"' in source):
-            raise ValueError("build/manual/index.html is not a complete manual; run tools/build/build_manual.py")
+            raise ValueError("build/manual/index.html is not a complete historical manual")
         content = MANUAL.read_bytes()
         if content != source:
             errors.append("dist/site/manual.html differs from the built manual; run tools/site/build_site.py")

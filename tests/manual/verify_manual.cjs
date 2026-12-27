@@ -7,7 +7,7 @@ const root=path.resolve(__dirname,'../..'),out=path.join(root,'build/docs'),qa=p
 const pages=['README.md','操作/开发与验证.md','操作/发布与恢复.md','操作/维护记录.md','使用/0.5快速上手.md','使用/0.5Agent使用.md'];
 (async()=>{
  fs.mkdirSync(qa,{recursive:true});
- const browser=await chromium.launch({headless:true});
+ const browser=await chromium.launch({headless:true,...(process.argv.includes('--msedge')?{channel:'msedge'}:{})});
  const page=await browser.newPage(),errors=[],external=[];
  page.on('pageerror',error=>errors.push(error.message));
  await page.route('**/*',route=>{

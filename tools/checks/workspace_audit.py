@@ -44,6 +44,7 @@ def audit() -> dict:
                'qa', 'README.zh.md', 'README.ja.md', '.github/workflows/pages.yml', 'docs/开发',
                'docs/使用/AI_USAGE.md', 'docs/使用/API契约.md', 'docs/使用/界面导览.md',
                'src/legacy_resources', 'src/static/ui', 'src/templates/index.html', 'src/templates/view.html',
+               'tools/build/build_manual.py', 'tools/build/manual/build_product.py',
                'tools/checks/check_i18n_js.py', 'tools/checks/check_render.py', 'tools/checks/check_refs.py',
                'tools/checks/check_tokens.py', 'tools/checks/contrast_probe.js', 'tools/checks/smoke_probe.js',
                'tools/probes/agent_id_probe.py', 'tools/probes/lane_probe.py',

@@ -40,9 +40,9 @@ STEPS: list[tuple[str, list[str], str]] = [
     ("新架构", [PY, "tools/checks/architecture_audit.py"], "新包依赖白名单、功能编号、单一导入身份和500行限制"),
     ("合同生成", [PY, "tools/build/build_contracts.py"], "从实际登记生成并验证 JSON Schema 与 JSDoc"),
     ("合同生成", ["node", "--check", "build/contracts/api.types.js"], "生成的前端类型文件是合法 JavaScript"),
-    ("说明书", [PY, "tools/build/build_docs.py"], "只编译仓库内使用说明和开发操作；不要求本机规划材料"),
-    ("说明书", [PY, "tools/checks/docs_links_audit.py", "--self-test"], "生成网页链接检查可抓住改写后的断链和目录逃逸"),
-    ("说明书", [PY, "tools/checks/docs_links_audit.py"], "检查生成外壳和 Markdown 渲染后的链接、图片及脚本"),
+    ("程序文档", [PY, "tools/build/build_docs.py"], "生成仓库内的使用说明和开发文档，无需本机规划材料"),
+    ("程序文档", [PY, "tools/checks/docs_links_audit.py", "--self-test"], "生成网页链接检查可抓住改写后的断链和目录逃逸"),
+    ("程序文档", [PY, "tools/checks/docs_links_audit.py"], "检查生成外壳和 Markdown 渲染后的链接、图片及脚本"),
     ("静态对账", [PY, "tools/checks/design_audit.py", "--self-test"], "当前规划检查能发现缺入口、未登记正文、断链和缺标题"),
 
     ("静态对账", [PY, "tools/checks/doc_audit.py", "--self-test"], "文档检查自己的判据真会响"),
