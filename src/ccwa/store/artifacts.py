@@ -240,7 +240,7 @@ class ArtifactStore:
                 canonical(checkpoint if checkpoint is not None else current["checkpoint"]), next_unit, self.clock_us(), job_id))
             if target == "queued" and current["state"] != "queued":
                 connection.execute("UPDATE jobs SET cancel_requested=0,error_json=NULL WHERE job_id=?", (job_id,))
-                connection.execute("UPDATE idempotency_records SET state='running',finished_at=NULL,expires_at=NULL WHERE job_id=?", (job_id,))
+                connection.execute("UPDATE idempotency_records SET state='running',response_ref_json=NULL,finished_at=NULL,expires_at=NULL WHERE job_id=?", (job_id,))
             return self._job(connection, job_id)
 
     def cancel_job(self, job_id, *, expected_revision):

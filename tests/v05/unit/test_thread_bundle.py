@@ -220,6 +220,41 @@ def test_concurrent_conflict_before_first_move_finishes_rejected_intent(package,
     restarted.close()
 
 
+def test_deletion_preview_counts_current_marks_and_last_day_of_a_thread(system, package):
+    raw, artifacts = system[:2]
+    bundles = BundleManager(raw, artifacts)
+    first, second = (DayRef(raw.source_id, package[key].day) for key in ("first", "second"))
+    artifacts.save_annotation(package["second"].step_id, expected_revision=0, star=True, note="old")
+    artifacts.save_annotation(package["second"].step_id, expected_revision=1, star=False, note="new")
+    one = bundles.preview_delete([first, first])
+    assert one["annotation_impact"] == {"stars": 1, "step_notes": 1, "thread_notes": 0}
+    both = bundles.preview_delete([second, first])
+    assert both["annotation_impact"] == {"stars": 1, "step_notes": 2, "thread_notes": 1}
+    assert "step note" not in json.dumps(both)
+    artifacts.save_thread_annotation(package["thread"], raw.source_id, expected_revision=1, note="edit")
+    with pytest.raises(AppError) as error:
+        bundles.confirm_delete(both["preview_token"])
+    assert error.value.code == "revision_conflict"
+    assert len(raw.get_days()) == 3
+    artifacts.save_annotation(package["unrelated"].step_id, expected_revision=0, note="elsewhere")
+    assert bundles.confirm_delete(one["preview_token"])["state"] == "completed"
+    assert bundles.preview_delete([second])["annotation_impact"] == {
+        "stars": 0, "step_notes": 1, "thread_notes": 1}
+
+
+def test_imported_annotation_preview_marks_unpublished_threads_unknown(package, target):
+    raw, artifacts, bundles = target
+    bundles.confirm(bundles.preview(package["path"])["preview_token"])
+    ref = DayRef(package["first"].key.source_id, package["first"].day)
+    preview = bundles.preview_delete([ref])
+    assert preview["annotation_impact"] == {"stars": 1, "step_notes": 1, "thread_notes": None}
+    artifacts.save_annotation(package["first"].step_id, expected_revision=1, note="revised")
+    with pytest.raises(AppError) as caught:
+        bundles.confirm_delete(preview["preview_token"])
+    assert caught.value.code == "revision_conflict"
+    assert len(raw.get_days()) == 1
+
+
 def test_delete_closes_only_removed_thread_members_at_catalog_revision(system, package):
     raw, artifacts = system[:2]
     bundles = BundleManager(raw, artifacts)

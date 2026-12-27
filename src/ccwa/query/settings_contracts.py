@@ -2,6 +2,7 @@
 """One settings schema for persisted preferences and every UI control."""
 from ccwa.core.schema import object_schema
 from ccwa.query.registry import OperationSpec
+from ccwa.query.management_contracts import annotation_impact_schema
 
 COLUMNS = ("started_at", "status", "client", "protocol", "provider", "model", "kind", "duration", "usage", "preview", "annotation", "upstream", "changes")
 
@@ -74,6 +75,7 @@ def register_settings(registry, handler, retention_handler=None):
             "Preview local days affected by a saved retention policy change.", ("REC-06", "APP-02"), (), empty,
             object_schema({"preview_token": {"type": "string", "format": "uuid"}, "retention_days": count,
                 "settings_revision": count, "catalog_revision": count, "count": count, "bytes": count,
+                "annotation_impact": annotation_impact_schema(),
                 "first_day": {"type": ["string", "null"]}, "last_day": {"type": ["string", "null"]}, "expires_at": count}),
             audience="ui", capability="ui", formats=("json",), effect="write", idempotency="required",
             input_schema=object_schema({"expected_revision": count, "retention_days": {"type": "integer", "minimum": 0, "maximum": 36500}})), retention_handler)

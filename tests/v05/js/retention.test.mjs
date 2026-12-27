@@ -11,6 +11,16 @@ const preview={preview_token:'fixed-token',retention_days:3,settings_revision:4,
 const days={minimum:0,maximum:36500};
 const spec={input_schema:{properties:{changes:{properties:{retention:{properties:{retention_days:days,cache_days:days}}}}}}};
 const contracts={has:()=>true,get:()=>({spec})};
+test('retention confirmation includes the impact on step and session notes in all languages',()=>{
+  const retention={draft:settings.retention,preview:{...preview,annotation_impact:{stars:1,step_notes:3,thread_notes:2}}};
+  for(const language of ['zh','en','ja']){
+    const t=key=>ui(key,language);
+    const html=renderRetention({authorized:true,contracts,language,retention},t);
+    for(const [name,n] of Object.entries(retention.preview.annotation_impact)){
+      assert.ok(html.includes(t('affected_'+name)+' '+n));
+    }
+  }
+});
 test('typing two days digits updates the status in place, clears stale review and recognizes a reverted draft',async()=>{
   const state={language:'zh'},status={},previewCard={remove(){this.removed=true;}};
   const root={querySelector:selector=>({'#retention-form [role="status"]':status,'#retention-preview':previewCard})[selector]};

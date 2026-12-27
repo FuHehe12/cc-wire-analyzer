@@ -14,20 +14,23 @@ from ccwa.core.ids import DayRef, parse_uuid
 from ccwa.store.bundle import _read_json, file_hash, safe_child
 from ccwa.store.db import opened, transaction, canonical, now_us, backup
 from ccwa.store.day_versions import versions
+from ccwa.store.deletion_impact import deletion_impact
 from ccwa.store.snapshots import uses_days
 
 
 def move_directory(source, target):
-    for attempt in range(2):
+    # A Windows reader can briefly deny delete-sharing after its read finishes.
+    # Retry only the same atomic rename, for less than one second in total.
+    for delay in (.025, .05, .1, .2, .2, .2, .2, None):
         try:
             os.rename(source, target)
             return
         except OSError as error:
             if getattr(error, "winerror", None) not in (5, 32, 33):
                 raise
-            if attempt:
+            if delay is None:
                 raise AppError("file_in_use", retryable=True) from None
-            time.sleep(.05)
+            time.sleep(delay)
 
 
 class Maintenance:
@@ -98,7 +101,8 @@ class Maintenance:
             artifacts.update_job(job_id, state="running", phase="prepared", cancellable=False)
         return reservation, job_id
 
-    def delete(self, days, *, expected_catalog_revision, reservation=None, job_id=None, preview_token=None, automatic=False, expected_day_versions=None):
+    def delete(self, days, *, expected_catalog_revision, reservation=None, job_id=None, preview_token=None,
+               automatic=False, expected_day_versions=None, expected_impact=None):
         refs = sorted(set(days), key=lambda ref: (str(ref.source_id), ref.day))
         if not refs:
             raise AppError("bad_parameter", details={"field": "days"})
@@ -122,6 +126,8 @@ class Maintenance:
                         if uses_days(json.loads(row[0]), wanted):
                             raise AppError("day_busy", details={"reason": "snapshot_lease"})
                 if preview_token:
+                    if expected_impact != deletion_impact(self.bundles, connection, refs)[1]:
+                        raise AppError("revision_conflict", details={"reason": "delete_preview_changed"})
                     updated = connection.execute("UPDATE delete_previews SET used_intent_id=? WHERE preview_token=? AND used_intent_id IS NULL AND expires_at>?",
                                                  (intent_id, preview_token, self.bundles.clock_us()))
                     if updated.rowcount != 1:
@@ -145,11 +151,45 @@ class Maintenance:
             raise AppError("not_found")
         return dict(intent), [dict(item) for item in items]
 
+    def _cancel_unmoved_delete(self, intent, items):
+        # Before the first move the only published change was the 'deleting'
+        # flag. Keep the consumed preview invalid and require a fresh review.
+        if intent["operation"] != "ui.storage.delete" or intent["state"] != "prepared":
+            return False
+        for item in items:
+            original = safe_child(self.root, item["original_path"])
+            if (item["state"] != "prepared" or not (original / "raw.sqlite").is_file() or
+                    safe_child(self.root, item["staging_path"]).exists()):
+                return False
+        with opened(self.catalog.path) as connection, transaction(connection):
+            result = connection.execute("""UPDATE maintenance_intents SET state='failed',error='file_in_use'
+                WHERE intent_id=? AND state='prepared'""", (intent["intent_id"],))
+            if result.rowcount != 1:
+                return False
+            for item in items:
+                changed = connection.execute("""UPDATE days SET state='ready'
+                    WHERE source_id=? AND day=? AND state='deleting'""", (item["source_id"], item["day"]))
+                if changed.rowcount != 1:
+                    raise AppError("integrity_failed")
+        return True
+
     def apply(self, intent_id, *, recovering=False):
         intent, items = self._rows(intent_id)
         importing = intent["operation"] == "ui.storage.import"
         if intent["state"] == "failed":
             raise AppError("integrity_failed", details={"intent_id": intent_id})
+        retry_receipt = False
+        if recovering and self.bundles.artifacts:
+            job = self.bundles.artifacts.get_job(intent["job_id"])
+            if job["state"] == "failed":
+                if ((job["error"] or {}).get("code") != "file_in_use" or job["operation_id"] != intent["operation"]
+                        or job["idempotency_key"] != intent["idempotency_key"] or job["principal_scope"] != intent["principal_scope"]):
+                    raise AppError("integrity_failed")
+                # An older service could report failure before the first move
+                # and leave a prepared delete behind. Do not silently run it.
+                if self._cancel_unmoved_delete(intent, items):
+                    return {"intent_id": intent_id, "job_id": intent["job_id"], "state": "failed", "days": 0}
+                retry_receipt = True
         if importing and self.bundles.artifacts is None:
             from ccwa.store.artifacts import ArtifactStore
             self.bundles.artifacts = ArtifactStore(self.root).start(recover=False)
@@ -184,7 +224,17 @@ class Maintenance:
                     return self._failed(intent_id, "content_changed")
                 if source.exists():
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    move_directory(source, target)
+                    try:
+                        move_directory(source, target)
+                    except AppError as error:
+                        if error.code != "file_in_use" or importing or recovering:
+                            raise
+                        cancelled = item["item_no"] == 0 and self._cancel_unmoved_delete(intent, items)
+                        reason = "delete_not_started" if cancelled else "delete_pending_recovery"
+                        if cancelled and json.loads(intent["manifest_json"]).get("managed_job", True):
+                            self.bundles.artifacts.update_job(intent["job_id"], state="failed",
+                                error={"code": error.code, "details": {"reason": reason}}, cancellable=False)
+                        raise AppError(error.code, retryable=cancelled, details={"reason": reason}) from None
                 self._fault("after_move", item["item_no"])
                 with opened(self.catalog.path) as connection, transaction(connection):
                     connection.execute("UPDATE maintenance_items SET state='moved' WHERE intent_id=? AND item_no=?", (intent_id, item["item_no"]))
@@ -203,16 +253,21 @@ class Maintenance:
             staged = self.root/"imports"/".staging"/str(parse_uuid(preview))
             if staged.exists():
                 shutil.rmtree(staged)
-        with opened(self.catalog.path) as connection, transaction(connection):
-            connection.execute("UPDATE maintenance_intents SET state='completed' WHERE intent_id=?", (intent_id,))
         self.store.catalog_revision = self.catalog.revision
         result = {"intent_id": intent_id, "job_id": intent["job_id"], "state": "completed", "days": len(items)}
         if self.bundles.artifacts and (recovering or json.loads(intent["manifest_json"]).get("managed_job", True)):
+            if retry_receipt:
+                # The original operation is already durable. Reconcile its
+                # failed receipt without submitting any new work to the queue.
+                self.bundles.artifacts.update_job(intent["job_id"], state="queued", cancellable=False)
+                self.bundles.artifacts.update_job(intent["job_id"], state="running", cancellable=False)
             job = self.bundles.artifacts.get_job(intent["job_id"])
             if job["state"] != "succeeded":
                 self.bundles.artifacts.update_job(intent["job_id"], state="succeeded", phase="completed", completed_units=len(items),
                                                   total_units=len(items), cancellable=False, result_ref={"type": "job", "id": intent["job_id"]})
             self.bundles.artifacts.complete_job_reservation(intent["job_id"], result)
+        with opened(self.catalog.path) as connection, transaction(connection):
+            connection.execute("UPDATE maintenance_intents SET state='completed' WHERE intent_id=?", (intent_id,))
         return result
 
     def _publish(self, intent, items, importing):

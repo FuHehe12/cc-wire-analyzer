@@ -32,7 +32,7 @@ class RetentionPolicy:
         if affected:
             if not token:
                 raise AppError("revision_conflict", details={"reason": "retention_preview_required", "affected_days": len(affected)})
-            self.repository.validate_policy(token, days, revision)
+            self.repository.validate_policy(token, days, revision, affected)
 
     @contextmanager
     def deletion_guard(self, body):

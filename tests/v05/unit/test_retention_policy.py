@@ -42,6 +42,26 @@ def settled(manager, job_id):
     raise AssertionError("retention job did not settle")
 
 
+def test_retention_preview_rechecks_annotations_and_days_before_saving(management, tmp_path):
+    first = old_record(management.raw)
+    old_record(management.raw, "2026-06-25")
+    service, settings = policy(management, tmp_path)
+    changes = {"retention": {"retention_days": 7, "cache_days": 7}}
+    before = service.preview(7, 0)
+    assert before["annotation_impact"] == {"stars": 0, "step_notes": 0, "thread_notes": 0}
+    management.artifacts.save_annotation(first.step_id, expected_revision=0, star=True, note="keep")
+    with pytest.raises(AppError) as error:
+        settings.save(0, changes, before["preview_token"])
+    assert error.value.code == "revision_conflict"
+    after = service.preview(7, 0)
+    assert after["annotation_impact"] == {"stars": 1, "step_notes": 1, "thread_notes": 0}
+    service.today = lambda: date(2026, 7, 2)
+    with pytest.raises(AppError) as error:
+        settings.save(0, changes, after["preview_token"])
+    assert error.value.code == "revision_conflict"
+    assert settings.view()["revision"] == 0
+
+
 def test_shortening_requires_fixed_preview_and_preserves_settings_on_failure(management, tmp_path):
     old_record(management.raw)
     service, settings = policy(management, tmp_path)

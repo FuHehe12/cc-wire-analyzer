@@ -19,7 +19,7 @@ export function createManagementController({api,contracts,write,watchJob,onChang
   let state=freezeJson({upload:null,uploadDomain:null,phase:'idle',preview:null,previewJob:null,download:null,exportState:'idle',exportFile:null,error:null});
   const publish=patch=>{if(disposed)return;state=freezeJson({...state,...patch});onChange(state);};
   const fail=error=>publish({phase:'error',error:errorSnapshot(error)});
-  const observe=(job,finished)=>watchJob(job,async result=>{if(!disposed)try{await finished(result);}catch(error){fail(error);throw error;}},()=>publish({phase:'error',error:{code:'preparation_failed'}}));
+  const observe=(job,finished,failed)=>watchJob(job,async result=>{if(!disposed)try{await finished(result);}catch(error){fail(error);throw error;}},failed||(()=>publish({phase:'error',error:{code:'preparation_failed'}})));
   async function preparePreview() {
     if(state.previewJob)return;
     const domain=state.uploadDomain,epoch=importEpoch,uploadId=upload.snapshot().uploadId;
@@ -96,6 +96,11 @@ export function createManagementController({api,contracts,write,watchJob,onChang
           if(state.preview?.preview_token===preview.preview_token)finishPreview('complete');
           if(preview.domain==='storage'&&preview.kind==='import')await refreshSources();
           if(!disposed)await onFinished(preview.domain,preview.kind,job);
+        },job=>{
+          if(state.preview?.preview_token!==preview.preview_token)return;
+          if(preview.domain==='storage'&&preview.kind==='delete'&&job?.state==='failed'&&job.error?.code){
+            publish({phase:'error',preview:null,error:errorSnapshot(job.error)});
+          }else publish({phase:'error',error:{code:'preparation_failed'}});
         });
       }catch(error){fail(error);throw error;}
     },

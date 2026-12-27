@@ -11,6 +11,26 @@ import {deferred} from './support.mjs';
 const token='11111111-1111-4111-8111-111111111111';
 const preview=()=>({preview_token:token,object_ids:['original'],count:1,bytes:42,expires_at:1000000,can_commit:true,validation:{state:'verified'},conflicts:[]});
 
+test('a failed deletion retires its token and shows whether a restart will finish the original selection',async()=>{
+  for(const reason of ['delete_not_started','delete_pending_recovery','delete_preview_changed']){
+    let fail;
+    const manager=createManagementController({api:{},contracts:{},now:()=>0,
+      write:async op=>({data:op.endsWith('.preview')?preview():{job_id:'sample'}}),
+      watchJob:(_,done,error)=>{fail=error;}});
+    await manager.previewDelete('storage',{});
+    await manager.confirmPreview(token);
+    fail({state:'failed',error:{code:reason==='delete_preview_changed'?'revision_conflict':'file_in_use',details:{reason}}});
+    const management=manager.snapshot();
+    assert.equal(management.preview,null);
+    await assert.rejects(manager.confirmPreview(token),{code:'preview_expired'});
+    for(const language of ['zh','en','ja']){
+      const t=key=>ui(key,language);
+      assert.ok(renderTransfers({language,management},t).includes(t('fault_'+reason)));
+    }
+    manager.dispose();
+  }
+});
+
 test('only a completed recording import refreshes the source selector',async()=>{
   for(const [domain,succeeded] of [['storage',true],['storage',false],['snapshots',true]]){
     let complete,fail,refreshes=0;
@@ -73,6 +93,18 @@ test('delete preview shows frozen source name and origin, safely in every langua
     assert.ok(html.includes('Lab &lt;img&gt;'));
     assert.ok(!html.includes('source_id'));
     assert.ok(html.includes('2026-09-28'));
+  }
+});
+test('only recording deletion reports affected marks and never turns an unknown count into zero',()=>{
+  const data={...preview(),kind:'delete',domain:'storage',annotation_impact:{stars:0,step_notes:2,thread_notes:null}};
+  for(const language of ['zh','en','ja']){
+    const t=key=>ui(key,language);
+    const view=extra=>renderTransfers({language,management:{preview:{...data,...extra}}},t);
+    assert.ok(view({}).includes(t('affected_stars')+' 0'));
+    assert.ok(view({}).includes(t('affected_step_notes')+' 2'));
+    assert.ok(view({}).includes(t('affected_thread_notes')+' '+t('affected_unknown')));
+    assert.ok(!view({domain:'snapshots'}).includes(t('affected_stars')));
+    assert.ok(!view({kind:'import'}).includes(t('affected_stars')));
   }
 });
 test('transfer details scroll separately from preview actions for both import and delete',()=>{

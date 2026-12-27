@@ -25,15 +25,21 @@ def snapshot_schema():
         "normalization_version": TEXT, "provenance": {"type": "object"}})
 
 
-def preview_schema():
+def annotation_impact_schema():
+    return object_schema({"stars": COUNT, "step_notes": COUNT,
+                          "thread_notes": {"type": ["integer", "null"], "minimum": 0}})
+
+
+def preview_schema(*, recordings=False):
     # Storage and snapshot deletion share identity/version checks; each domain
     # supplies object metadata appropriate to its preview.
-    return object_schema({"preview_id": UUID, "preview_token": UUID,
+    impact = {"annotation_impact": annotation_impact_schema()} if recordings else {}
+    return object_schema({"preview_id": UUID, "preview_token": UUID, **impact,
         "object_ids": {"type": "array", "items": {"type": ["string", "object"]}},
         "source_id": {"type": ["string", "null"]}, "catalog_revision": COUNT,
         "count": COUNT, "bytes": COUNT, "expires_at": COUNT,
         "revisions": {"type": "object"}, "kind": TEXT},
-        ["preview_token", "object_ids", "count", "expires_at"])
+        ["preview_token", "object_ids", "count", "expires_at", *impact])
 
 
 def register_management(registry, handler, *, rebuild_enabled=False):
@@ -61,7 +67,7 @@ def register_management(registry, handler, *, rebuild_enabled=False):
         ("ui.storage.export", "/api/ui/storage/export", selection, job_schema()),
         ("ui.storage.import.preview", "/api/ui/storage/import-preview", {"upload_id": UUID}, job_schema()),
         ("ui.storage.import", "/api/ui/storage/import", token, job_schema()),
-        ("ui.storage.delete.preview", "/api/ui/storage/delete-preview", selection, preview_schema()),
+        ("ui.storage.delete.preview", "/api/ui/storage/delete-preview", selection, preview_schema(recordings=True)),
         ("ui.storage.delete", "/api/ui/storage/delete", token, job_schema()),
     ]
     if rebuild_enabled:
