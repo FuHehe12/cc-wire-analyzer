@@ -203,6 +203,24 @@ class Clients:
                 "launches": [item.record() for item in self.planner.plans.values()]}
         if operation == "ui.directories.list":
             return {"items": await asyncio.to_thread(self.directories.public)}
+        if operation in ("ui.clients.interrupted", "ui.clients.cleanup"):
+            active = {line.launch_id for line in self.capture.routes.lines.values()
+                      if line.origin_kind == "launch" and line.state == "active"}
+            # A release can still roll back until its durable write succeeds.
+            active.update(line.launch_id for line in self.capture.releasing_lines.values()
+                          if line.origin_kind == "launch")
+            local = {plan.plan_id: (plan.state == "outcome_unknown" and plan.handle is None
+                                    and plan.launch_owner is not None and plan.launch_owner == context.get("owner"))
+                     for plan in self.planner.plans.values()}
+            if operation == "ui.clients.interrupted":
+                return {"items": await asyncio.to_thread(self.artifacts.interrupted, active, local)}
+            if body.get("confirmed_exited") is not True:
+                raise AppError("outcome_unknown")
+            result = await asyncio.to_thread(self.artifacts.confirm_cleanup, body["plan_id"],
+                                             body["expected_revision"], active, local)
+            self.last_reap = 0
+            self.runtime.changed()
+            return result
         if operation == "clients.health":
             return await asyncio.to_thread(self.health, client)
         if operation == "clients.history":

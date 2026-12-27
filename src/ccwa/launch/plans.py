@@ -70,6 +70,7 @@ class LaunchPlan:
     expires_at: float
     deadline: float = field(repr=False)
     state: str = "prepared"
+    launch_owner: str | None = field(default=None, repr=False)
     handle: ProcessHandle | None = field(default=None, repr=False)
     capture_token: object = field(default=None, repr=False)
     exit_code: int | None = None
@@ -227,6 +228,7 @@ class LaunchPlanner:
                 plan.state = "expired"
                 raise AppError("config_changed", details={"reason": "launch_plan_expired"})
             plan.state = "starting"
+            plan.launch_owner = control
         registered, spawn_attempted = [], False
         try:
             current = await call(self.inspect_client, plan.spec)

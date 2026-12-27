@@ -26,6 +26,10 @@ def register_clients(registry, handler):
         "capability": {"enum": ["supported", "unsupported_checks"]}, "coverage": {"type": "object"}})
     history = object_schema({"history_id": uuid, "recorded_at": text, "upstream_host": nullable,
         "model": nullable, "credential_configured": flag, "fields": {"type": "array", "items": text}})
+    revision = {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+    interrupted = object_schema({"plan_id": uuid, "client": nullable, "recorded_at": text,
+        "state": {"enum": ["outcome_unknown"]}, "blocked": {"enum": [None, "active_line", "files_changed"]},
+        "revision": revision})
     prepare = object_schema({"plan_id": uuid, "launch_id": uuid, "client": text, "client_version": text, "executable_id": text,
         "line_ids": {"type": "array", "items": uuid}, "upstream_summary": {"type": "array", "items": text},
         "warnings": {"type": "array", "items": text}, "expires_at": {"type": "number"}, "state": text})
@@ -38,10 +42,14 @@ def register_clients(registry, handler):
             object_schema({"cwd_token": text, "label": text})}}), None),
         ("ui.clients.prepare", "POST", "/api/ui/clients/prepare", prepare, object_schema({"profile_id": uuid, "allow_unverified": flag}, ["profile_id"])),
         ("ui.clients.start", "POST", "/api/ui/clients/start", record, object_schema({"plan_id": uuid, "expected_runtime_revision": count})),
+        ("ui.clients.interrupted", "GET", "/api/ui/clients/interrupted",
+            object_schema({"items": {"type": "array", "items": interrupted}}), None),
+        ("ui.clients.cleanup", "POST", "/api/ui/clients/cleanup", object_schema({"status": {"enum": ["cleaned"]}}),
+            object_schema({"plan_id": uuid, "expected_revision": revision, "confirmed_exited": {"enum": [True]}})),
         ("clients.launch", "POST", "/api/clients/{name}/launch", record, object_schema({"profile_id": uuid, "expected_runtime_revision": count, "allow_unverified": flag}, ["profile_id", "expected_runtime_revision"])),
         ("clients.restore", "POST", "/api/clients/{name}/restore", object_schema({"status": text,
             "changed_fields": {"type": "array", "items": text}, "observed_config_revision": text, "requires_restart": flag}),
-            object_schema({"history_id": uuid, "expected_revision": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}))]
+            object_schema({"history_id": uuid, "expected_revision": revision}))]
     for operation, method, path, output, body in rows:
         ui = operation.startswith("ui.")
         registry.register(OperationSpec(operation, method, path,

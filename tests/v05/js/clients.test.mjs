@@ -9,6 +9,58 @@ import {ui} from '../../../src/static/v05/i18n/workspace.mjs';
 import {deferred,envelope} from './support.mjs';
 const profile={profile_id:'p',client:'claude',executable_id:'program',cwd_token:'directory',client_profile:null,argv:[],capture:true,upstreams:{}};
 const list={items:[{client:'claude',version:'verified',executable_id:'program',installed:true,verified:true}],profiles:[profile],launches:[]};
+const interrupted={plan_id:'attempt-id',client:'dsh',recorded_at:'2026-12-01T12:30:08.000000+00:00',
+  state:'outcome_unknown',blocked:null,revision:'a'.repeat(64)};
+test('interrupted launch cleanup requires a current, explicit and single confirmation',async()=>{
+  let items=[interrupted];const calls=[],pending=deferred();
+  const {controller}=setup({api:{read:async op=>envelope(op==='clients.list'?list:{items:op==='ui.clients.interrupted'?items:[]})},
+    write:async(op,body)=>{calls.push({op,body});return pending.promise;}});
+  await controller.load();controller.reviewCleanup(interrupted.plan_id);
+  controller.dismiss();await controller.cleanup();assert.equal(calls.length,0);
+  controller.reviewCleanup(interrupted.plan_id);
+  items=[{...interrupted,revision:'b'.repeat(64)}];
+  await controller.loadInterrupted();await controller.cleanup();
+  assert.equal(calls.length,0);assert.equal(controller.snapshot().error.code,'config_changed');
+  controller.reviewCleanup(interrupted.plan_id);
+  const action=controller.cleanup();await controller.cleanup();controller.dismiss();
+  assert.equal(controller.snapshot().review.kind,'cleanup');
+  assert.deepEqual(calls,[{op:'ui.clients.cleanup',body:{plan_id:'attempt-id',expected_revision:items[0].revision,confirmed_exited:true}}]);
+  items=[];pending.resolve(envelope({status:'cleaned'}));await action;
+  assert.equal(controller.snapshot().review,null);assert.equal(controller.snapshot().interrupted.length,0);
+  assert.equal(controller.snapshot().result.data.status,'cleaned');controller.dispose();
+});
+test('unknown launch is refreshed without retry, blocked actions stay hidden and a refused cleanup refreshes state',async()=>{
+  const calls=[];let blocked='active_line';
+  const {controller}=setup({api:{read:async op=>envelope(op==='clients.list'?list:{items:op==='ui.clients.interrupted'?[{...interrupted,blocked}]:[]})},
+    write:async op=>{calls.push(op);if(op==='ui.clients.prepare')return envelope({plan_id:'attempt-id',expires_at:9999999999});
+      if(op==='ui.clients.start')throw Object.assign(new Error(),{code:'outcome_unknown'});
+      blocked='files_changed';throw Object.assign(new Error(),{code:'config_changed'});}});
+  await controller.prepare('p');await controller.start();await controller.start();
+  assert.equal(controller.snapshot().error.code,'outcome_unknown');
+  controller.reviewCleanup('attempt-id');assert.equal(controller.snapshot().review,null);
+  blocked=null;await controller.loadInterrupted();controller.reviewCleanup('attempt-id');await controller.cleanup();
+  assert.deepEqual(calls,['ui.clients.prepare','ui.clients.start','ui.clients.cleanup']);
+  assert.equal(controller.snapshot().review,null);assert.equal(controller.snapshot().error.code,'config_changed');
+  assert.equal(controller.snapshot().interrupted[0].blocked,'files_changed');
+  controller.dispose();
+});
+test('interrupted files appear only in authorized windows, with no cleanup offer for a busy or changed target',()=>{
+  for(const language of ['zh','en','ja']){
+    const t=key=>ui(key,language);
+    const clients={...list,profiles:[],interrupted:[interrupted],review:{kind:'cleanup',item:interrupted}};
+    const state={language,authorized:true,clients,contracts:{has:()=>true}};
+    const html=renderClients(state,t);
+    for(const key of ['client_unknown_launch','client_cleanup','client_cleanup_review','client_cleanup_confirm'])
+      assert.ok(html.includes(t(key)));
+    assert.ok(!html.includes('undefined')&&!html.includes(interrupted.revision));
+    assert.ok(!renderClients({...state,authorized:false},t).includes('client-cleanup'));
+    for(const blocked of ['active_line','files_changed']){
+      const page=renderClients({...state,clients:{...clients,review:null,interrupted:[{...interrupted,blocked}]}},t);
+      assert.ok(!page.includes('client-cleanup-review'));
+      assert.ok(page.includes(t(blocked==='active_line'?'client_cleanup_active':'client_cleanup_changed')));
+    }
+  }
+});
 function setup(extra={}){let settings={revision:1,client_profiles:[profile]},runtime={runtime_revision:8,recording_sessions:[]};const writes=[];const contracts={has:()=>true};const api={read:async op=>envelope(op==='clients.list'?list:op==='ui.directories.list'?{items:[]}:{})};const controller=createClientsController({contracts,api,write:async(op,body,path)=>{writes.push({op,body,path});if(op==='ui.clients.prepare')return envelope({plan_id:'plan',expires_at:9999999999});if(op==='ui.clients.start')throw Object.assign(new Error('changed'),{code:'runtime_changed'});return envelope({...settings,revision:2,client_profiles:body.changes.client_profiles});},getSettings:()=>settings,onSettings:value=>{settings=value;},getRuntime:()=>runtime,readRuntime:async()=>runtime,...extra});return {controller,writes,getSettings:()=>settings,setRuntime:value=>{runtime=value;}};}
 test('client profiles expose only registered identities and array arguments, preserving route query equals',()=>{
   const draft=clientDraft(profile);draft.resume='session & test';draft.continue=true;draft.upstreams_text='entry:provider=https://example.invalid/v1?a=b';const value=clientProfile(draft);assert.deepEqual(value.argv,['--continue','--resume','session & test']);assert.equal(value.upstreams['entry:provider'],'https://example.invalid/v1?a=b');assert.equal(Object.hasOwn(value,'command'),false);draft.upstreams_text+='\nentry:provider=https://other.invalid';assert.throws(()=>clientProfile(draft));assert.equal(hasUnsavedChanges({clients:{dirty:true}}),true);

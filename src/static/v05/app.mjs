@@ -264,7 +264,11 @@ async function action(name,value,element) {
   if(name==='special-part'){const options=continuation(state.contracts,'steps.part',value,location.origin);return selectContentPart(state.controllers,state.cache,{stepId:options.path.id,partId:options.path.part,field:options.params.field,snapshotId:options.params.snapshot_id});}
   if(name==='connections-refresh')return state.connectionsController.load();
   if(name==='connection-start')return state.connectionsController.start(value);
-  if(name==='connection-release')return state.connectionsController.release(value);
+  if(name==='connection-release'){
+    await state.connectionsController.release(value);
+    if(state.clients?.interrupted?.length)await state.clientsController.loadInterrupted();
+    return;
+  }
   if(name==='recording-discard')return state.connectionsController.discard();
   if(name==='system-refresh')return Promise.all([refreshRuntime(),loadSystem()]);
   if(name==='locate-conversation')return locateConversation();
@@ -294,7 +298,7 @@ async function action(name,value,element) {
   }
   if(name==='scope-day'){const range=recordedDayRange(discoveryItems(state.discovery,'dates')[Number(value)]);if(range){state.filters.source=range.source;state.filters.since=localDate(new Date(range.since));state.filters.until=localDate(new Date(range.until));state.customRange=true;state.filterPanelOpen=false;return navigation.perform(applyScope);}return;}
   if(name==='clients-refresh')return state.clientsController.load();
-  if(name.startsWith('client-')){const controller=state.clientsController;const method={'client-new':'edit','client-edit':'edit','client-remove':'requestRemove','client-remove-confirm':'remove','client-discard':'discard','client-discard-confirm':'confirmDiscard','client-review-cancel':'dismiss','client-directory':'chooseDirectory','client-health':'health','client-history':'history','client-prepare':'prepare','client-start':'start','client-restore-review':'reviewRestore','client-restore-confirm':'restore'}[name];if(method)return controller[method](value||null);}
+  if(name.startsWith('client-')){const controller=state.clientsController;const method={'client-new':'edit','client-edit':'edit','client-remove':'requestRemove','client-remove-confirm':'remove','client-discard':'discard','client-discard-confirm':'confirmDiscard','client-review-cancel':'dismiss','client-directory':'chooseDirectory','client-health':'health','client-history':'history','client-prepare':'prepare','client-start':'start','client-restore-review':'reviewRestore','client-restore-confirm':'restore','client-cleanup-review':'reviewCleanup','client-cleanup-confirm':'cleanup'}[name];if(method)return controller[method](value||null);}
   if(name==='compare-add'){
     let candidate;if(value==='snapshot'){const item=state.snapshots.detail?.data.snapshot;if(!item)return;candidate={type:'prompt_snapshot',id:item.prompt_snapshot_id,label:item.name,source:item.source_id||'snapshots'};}
     else{const pane=value.split(':')[1],detail=state.readers[pane];if(!detail?.ref)return;const step=state.cache.get(state.controllers.preview.snapshot().outlineKey)?.data.step;candidate={type:'step',id:detail.ref.id,source:detail.ref.source_id,label:step?.preview||detail.ref.id};}

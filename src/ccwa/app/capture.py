@@ -22,6 +22,7 @@ class Capture:
         self.artifacts = None
         self.forwarder = None
         self.line_specs = {}
+        self.releasing_lines = {}
         self.line_warnings = {}
         self.known_listeners = ()
         self.guard = None
@@ -352,6 +353,7 @@ class Capture:
             specification = self.line_specs.get(line_id)
             self.routes.retire(line_id)
             self.line_specs.pop(line_id, None)
+            self.releasing_lines[line_id] = previous
             try:
                 await self._save_lines()
             except BaseException:
@@ -359,6 +361,8 @@ class Capture:
                 if specification is not None:
                     self.line_specs[line_id] = specification
                 raise
+            finally:
+                self.releasing_lines.pop(line_id, None)
             self.runtime.changed()
             return self.runtime.view()
         if operation == "recording.start":
